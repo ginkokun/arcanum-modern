@@ -217,7 +217,7 @@ jobs:
           export PATH="$RUNNER_TEMP/rust-windows/bin:$PATH"
           bash ./build-windows.sh
           test -s build/windows-x64/libmap_tiles.a
-          cmake --build build/windows-x64 --target check-utf8-files check-name-input check-gamepad check-brightness check-hd-slide check-movie check-movie-replacement check-save-directory worlded-native-inventory movie-worker-audit check-movie-worker
+          cmake --build build/windows-x64 --target check-utf8-files check-name-input check-gamepad check-brightness check-hd-slide check-movie check-movie-replacement check-save-directory movie-worker-audit check-movie-worker
           python3 tests/test_movie_worker_runtime.py --audit build/windows-x64
       - run: ccache -s
       - name: Build setup and verify ZIP
@@ -225,11 +225,6 @@ jobs:
           python3 tests/test_windows_package.py
           python3 tests/test_dependency_source_packages.py dist/ArcanumModern-windows-x64.zip dist/ArcanumModern-dependency-sources-windows-x64.zip
           python3 tools/package-windows-setup.py
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: worlded-native-runtime
-          path: build/windows-x64/worlded-native-inventory.exe
-          if-no-files-found: error
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: windows-checks
@@ -255,84 +250,90 @@ jobs:
           if-no-files-found: error
 
   worlded-windows:
-    needs: windows
+    needs: plan
+    if: needs.plan.outputs.run_id == ''
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      WORLDED_TEST_PYTHON: python
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.12'
+      - name: Build native Renaissance package reader
+        run: |
+          cmake -S tests/world_updates_codec -B build/editor-codec -A x64
+          if ($LASTEXITCODE) { throw 'Codec configure failed' }
+          cmake --build build/editor-codec --config Release
+          if ($LASTEXITCODE) { throw 'Codec build failed' }
+          "WORLDED_TEST_CODEC=$PWD/build/editor-codec/Release/world-update-codec-check.exe" >> $env:GITHUB_ENV
+      - name: Build WorldEd and ScrEditor for Windows x64
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p worlded-renaissance-v2 -p screditor-renaissance
+      - name: Test WorldEd and ScrEditor
+        run: cargo test --locked --release --target x86_64-pc-windows-msvc -p worlded-renaissance-v2 -p screditor-renaissance
+      - run: python tools/worlded-renaissance-v2/docs/reference.py --binary target/x86_64-pc-windows-msvc/release/worlded-renaissance-v2.exe
+      - run: python tests/test_world_updates.py
+      - run: python tests/test_world_update_gui.py
+      - run: python tests/test_worlded_windows_package.py
+      - name: Package Rust editors and test the extracted programs and guides
+        env:
+          WORLDED_TEST_MESA: '1'
+        run: python tools/package-worlded-windows.py --smoke-test
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'
           arch: win64_msvc2022_64
           cache: true
-      - name: Install zlib
+      - name: Install zlib for ART Editor
         run: vcpkg install zlib:x64-windows
-      - name: Build and test WorldED
-        shell: pwsh
-        env:
-          PYTHONUTF8: '1'
+      - name: Build ART Editor separately
         run: |
-          cmake -S tools/worlded -B build/worlded-release -DWORLDED_BUILD_GUI=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
-          if ($LASTEXITCODE) { throw 'WorldED configure failed' }
-          cmake --build build/worlded-release --config Release --parallel 4
-          if ($LASTEXITCODE) { throw 'WorldED build failed' }
-          ctest --test-dir build/worlded-release -C Release --output-on-failure
-          if ($LASTEXITCODE) { throw 'WorldED tests failed' }
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: worlded-native-runtime
-          path: build/worlded-native-runtime
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: windows-release
-          path: dist/engine
-      - name: Package editor and offline tutorial
-        shell: pwsh
+          cmake -S tools/worlded -B build/art-release -DWORLDED_BUILD_GUI=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
+          if ($LASTEXITCODE) { throw 'ART Editor configure failed' }
+          cmake --build build/art-release --config Release --target art-editor art-editor-check --parallel 4
+          if ($LASTEXITCODE) { throw 'ART Editor build failed' }
+          ctest --test-dir build/art-release -C Release -R '^art_editor' --output-on-failure --no-tests=error
+      - name: Package standalone ART Editor and test the extracted program
         run: |
-          python tests/test_world_updates.py
-          if ($LASTEXITCODE) { throw 'World-update package tests failed' }
-          python tests/test_world_update_gui.py
-          if ($LASTEXITCODE) { throw 'World-update GUI tests failed' }
-          python tests/test_worlded_windows_package.py
-          if ($LASTEXITCODE) { throw 'WorldED packaging tests failed' }
-          $runtimeDlls = @(Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin" -Filter '*.dll')
-          if (!$runtimeDlls.Count) { throw 'No Release runtime DLLs found in the vcpkg installation' }
-          $runtimeArgs = @()
-          foreach ($dll in $runtimeDlls) { $runtimeArgs += @('--extra-dll', $dll.FullName) }
-          python tools/package-worlded-windows.py --build-dir build/worlded-release --inventory-helper build/worlded-native-runtime/worlded-native-inventory.exe --engine-package dist/engine/ArcanumModern-windows-x64.zip --qt-bin "$env:QT_ROOT_DIR/bin" @runtimeArgs --smoke-test
-          if ($LASTEXITCODE) { throw 'WorldED package verification failed' }
+          $zlib = @(Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin" -Filter 'zlib*.dll')
+          if ($zlib.Count -ne 1) { throw 'Expected one zlib runtime DLL for ART Editor' }
+          python tools/package-worlded-windows.py --art --qt-bin "$env:QT_ROOT_DIR/bin" --extra-dll $zlib[0].FullName --smoke-test
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: worlded-release
-          path: dist/worlded-renaissance-win.zip
+          path: |
+            dist/worlded-renaissance-win.zip
+            dist/worlded-renaissance-art-editor-win.zip
           if-no-files-found: error
 
-  script-editor-linux:
+  editors-linux:
     needs: plan
     if: needs.plan.outputs.run_id == ''
-    runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      WORLDED_TEST_PYTHON: python3
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.8.3'
-          cache: true
       - name: Install build and desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ccache ninja-build zlib1g-dev libgl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0
-      - uses: ./.github/actions/build-cache
-        with:
-          target: script-editor
-      - name: Build and test script editor
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev
+      - name: Build native Renaissance package reader
         run: |
-          cmake -S tools/worlded -B build/script-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DWORLDED_BUILD_GUI=ON
-          cmake --build build/script-release --target script-editor script-editor-check art-editor art-editor-check --parallel 4
-          ctest --test-dir build/script-release -R '^(script_editor|art_editor)' --output-on-failure
+          cmake -S tests/world_updates_codec -B build/editor-codec -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/editor-codec --config Release
+          echo "WORLDED_TEST_CODEC=$GITHUB_WORKSPACE/build/editor-codec/world-update-codec-check" >> "$GITHUB_ENV"
+      - name: Build and test WorldEd and ScrEditor
+        run: |
+          cargo build --locked --release -p worlded-renaissance-v2 -p screditor-renaissance
+          cargo test --locked --release -p worlded-renaissance-v2 -p screditor-renaissance
+          python3 tests/test_worlded_v2_cli.py target/release
+          python3 tests/test_script_editor_cli.py target/release/screditor-renaissance
+          xvfb-run -a python3 tests/test_rust_editors.py target/release
 
   windows-install:
     needs: windows
@@ -557,14 +558,14 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [plan, engine-regressions, windows-install, worlded-windows, script-editor-linux, update-compatibility]
+    needs: [plan, engine-regressions, windows-install, worlded-windows, editors-linux, update-compatibility]
     # A validated run intentionally skips all build jobs. A fresh build must pass every gate.
     if: >-
       !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
       needs.plan.result == 'success' &&
       (needs.plan.outputs.run_id != '' ||
        (needs.engine-regressions.result == 'success' && needs.windows-install.result == 'success' &&
-        needs.worlded-windows.result == 'success' && needs.script-editor-linux.result == 'success' &&
+        needs.worlded-windows.result == 'success' && needs.editors-linux.result == 'success' &&
         needs.update-compatibility.result == 'success'))
     runs-on: ubuntu-24.04
     permissions:
@@ -614,7 +615,8 @@ jobs:
           files=(
             renaissance-update.json
             "${runtime_zips[@]}"
-            ArcanumModern-windows-x64-setup.exe worlded-renaissance-win.zip
+            ArcanumModern-windows-x64-setup.exe
+            worlded-renaissance-win.zip worlded-renaissance-art-editor-win.zip
             ArcanumModern-dependency-sources-windows-x64.zip
             ArcanumModern-dependency-sources-macos-arm64.zip
             ArcanumModern-dependency-sources-macos-x86_64.zip

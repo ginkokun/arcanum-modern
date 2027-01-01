@@ -1,4 +1,7 @@
-# Starting inventories and equipment
+# Starting inventories and equipment (legacy Qt editor)
+
+> These instructions apply to `worlded-explorer`. For `worlded-renaissance-v2`,
+> see the [current WorldEd guide](../tools/worlded-renaissance-v2/docs/users/workspace.md).
 
 Select a container or character in an editable zone, then choose **Edit >
 Inventory…**. This edits the objects supplied with your project. It does not

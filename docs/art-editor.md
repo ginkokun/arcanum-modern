@@ -2,9 +2,8 @@
 
 ART Editor opens Arcanum's indexed sprites and animations, edits their anchors,
 offsets and palettes, and converts PNG sequences into game-ready `.art` files.
-It is included in the WorldED Windows package alongside WorldED and Script Editor.
-The three programs share the resource library and Qt runtime. The editor uses
-C++17 and Qt 6 and builds on Windows, Linux and macOS with the WorldED project.
+Download `worlded-renaissance-art-editor-win.zip` and extract the whole archive
+into its own folder. Keep the Qt libraries and plugin folders beside the program.
 
 ## Open a sprite
 
@@ -15,10 +14,10 @@ the same priority order as WorldED. Filter by resource path and double-click to
 open a sprite. Files opened from this list are saved to a location you choose;
 the editor does not write back into DAT archives.
 
-In WorldED, select an ART resource and choose **Resources > ART editor**. The
-editor opens that resource with the same installation. Script Editor's **Tools**
-menu also opens ART Editor. ART Editor's **Tools** menu opens WorldED and Script
-Editor with the current installation.
+To use **Tools > WorldEd** or **Tools > ScrEditor**, extract
+`worlded-renaissance-win.zip` separately and copy `art-editor.exe`, its DLLs
+and plugin folders into the folder containing both Rust editors.
+The selected installation carries over when opening either editor.
 
 ```text
 art-editor [FILE.art] [--game DIRECTORY] [--resource art/PATH.art]
@@ -84,12 +83,14 @@ the ART file when those properties need to be preserved.
 
 ## Build and checks
 
-Follow [Building WorldED](worlded-build.md) with `WORLDED_BUILD_GUI=ON`.
-This builds `art-editor` and the `art-editor-check` test executable using the
-existing `worlded_formats` library. No Go or Fyne runtime is needed.
+Install a C++17 compiler, CMake, zlib and Qt 6 with Widgets and Test.
+From a source checkout, run
 
 ```sh
-ctest --test-dir build/worlded -C Release -R art_editor --output-on-failure
+cmake -S tools/worlded -B build/art-release -DWORLDED_BUILD_GUI=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/art-release --config Release --target art-editor art-editor-check
+ctest --test-dir build/art-release -C Release -R art_editor --output-on-failure --no-tests=error
+
 ```
 
 The tests cover lossless edits, raw and RLE data, malformed input, four palettes,

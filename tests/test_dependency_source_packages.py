@@ -55,7 +55,18 @@ class DependencySourceTests(unittest.TestCase):
         rust = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(rust)
         crate = Path(self.temp.name)
-        metadata = {'packages': [{'name': 'demo', 'id': 'demo', 'version': '1',
+        metadata = {'workspace_members': ['game', 'editor'],
+                    'resolve': {'nodes': [
+                        {'id': 'game', 'dependencies': ['common']},
+                        {'id': 'common', 'dependencies': ['demo']},
+                        {'id': 'editor', 'dependencies': ['common', 'extra']},
+                        {'id': 'extra', 'dependencies': []},
+                        {'id': 'demo', 'dependencies': []}]},
+                    'packages': [{'id': 'game', 'name': 'map-tiles', 'source': None},
+                                 {'id': 'editor', 'name': 'worlded-renaissance-v2', 'source': None},
+                                 {'id': 'common', 'name': 'common', 'source': None},
+                                 {'id': 'extra', 'name': 'graphics', 'source': 'registry'},
+                                 {'name': 'demo', 'id': 'demo', 'version': '1',
                                  'source': 'registry', 'license': 'MIT',
                                  'manifest_path': str(crate/'Cargo.toml')}]}
         output = crate/'Rust.txt'

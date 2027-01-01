@@ -1,4 +1,7 @@
-# Exporting updates for existing saves
+# Exporting updates for existing saves (legacy Qt editor)
+
+> These instructions apply to `worlded-explorer`. For `worlded-renaissance-v2`,
+> see the [current WorldEd guide](../tools/worlded-renaissance-v2/docs/users/distribution.md).
 
 Use **File > Export Renaissance update package…** to distribute changes that
 Renaissance can apply to a world the player has already visited. For example,

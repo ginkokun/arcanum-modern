@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Script Editor Renaissance — Guide</title>
+<title>Script Editor — Legacy Qt guide</title>
 <style>
 :root{color-scheme:light dark}body{font:17px/1.65 system-ui,sans-serif;max-width:960px;margin:3rem auto;padding:0 1.5rem}
 h1,h2{line-height:1.2}h2{margin-top:2.5rem}a{color:light-dark(#12599b,#86bfff)}
@@ -8,18 +8,16 @@ code{font-size:.92em}pre{overflow:auto;padding:1.2rem;background:light-dark(#f0f
 table{border-collapse:collapse;width:100%;font-size:.94em}td,th{padding:.65rem;border:1px solid #8885;text-align:left}
 @media print{body{font-size:11pt;margin:0;max-width:none}pre{white-space:pre-wrap}h2{break-after:avoid}}
 </style><main><h1 id="script-editing">Script editing</h1>
+<p>For <code>screditor-renaissance.exe</code>, open the <a href="worlded-renaissance-guide.html#language">ScrEditor guide</a>.</p>
+<p>The remaining sections describe the source-only <code>script-editor</code> program.</p>
 <p>Script Editor Renaissance edits Arcanum scripts and conversations without opening
 a map. It runs on Windows and Linux and shares its script editor and compiler with
 WorldED. New scripts use structured <code>.wscript</code> source. Existing <code>.scr</code> files open
 as native instructions, with their condition, then action and else action visible
 on each row.</p>
 <h2 id="start-a-project">Start a project</h2>
-<p>On Windows, extract <code>worlded-renaissance-win.zip</code> and run <code>script-editor.exe</code>
-from the same folder as <code>worlded-explorer.exe</code>. The archive contains both editors,
-their shared runtime and this guide. Keep the libraries and plugin folders beside
-the executables. You can launch the script editor without opening WorldED.</p>
-<p>On Linux, build the <code>script-editor</code> target with the instructions below and run
-it from the build folder. It uses the Qt libraries installed for that build.</p>
+<p>Build <code>script-editor</code> using the <a href="docs/worlded-build.md#legacy-qt-tools">Qt instructions</a>
+and run it from the build folder.</p>
 <p>Choose <strong>File &gt; Open project folder</strong> for a folder containing your scripts and
 dialogues. <strong>Choose Arcanum installation</strong> adds campaign resources to the library
 and loads the game's operation descriptions. The installation is remembered.
@@ -350,8 +348,7 @@ Windows or Linux. The same CMake project provides <code>script-editor</code> and
 <pre><code class="language-sh">cmake --build build/worlded-linux --target script-editor script-editor-check
 ctest --test-dir build/worlded-linux -R script_editor --output-on-failure
 </code></pre>
-<p>On Windows add <code>--config Release</code> to the build and <code>-C Release</code> to CTest.
-The script editor and its guide are included in <code>worlded-renaissance-win.zip</code>.
-Follow the Windows packaging steps in <a href="docs/worlded-build.md">Building WorldED</a> to
-produce that shared archive. The packager checks executable startup and the Qt
-platform plugin without the SDK on PATH.</p></main></html>
+<p>On Windows add <code>--config Release</code> to the build and <code>-C Release</code> to CTest.</p>
+<h2 id="companion-editors">Companion editors</h2>
+<p>The <strong>Tools</strong> menu opens WorldED or <a href="docs/art-editor.md">ART Editor</a> with the current
+Arcanum installation. Build the Qt tools in the same folder to use this menu.</p></main></html>

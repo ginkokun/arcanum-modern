@@ -69,6 +69,7 @@ jobs:
             /tools/language-packs/
             /tools/package-windows.py
             /tools/launcher/src/
+            /tools/launcher-ui/window_fit.h
             /tests/
       # The headers alone: the same version that source/first_party/tig builds the game with.
       - uses: actions/checkout@v7.0.1
@@ -267,6 +268,11 @@ jobs:
       - name: Check the manual HD files cursor and its restoration
         if: ${{ !cancelled() }}
         run: python3 tests/test_hd_files_cursor.py
+      - name: Check launcher placement on smaller and high-DPI displays
+        if: ${{ !cancelled() }}
+        run: |
+          $CC -std=c17 -Wall -Wextra -Werror -Ibuild/sdl/include tests/test_launcher_window_fit.c -o build/test-launcher-fit
+          build/test-launcher-fit
       - name: Check that the menu's table fills every screen
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_scene.py

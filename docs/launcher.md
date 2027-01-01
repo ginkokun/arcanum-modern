@@ -25,6 +25,8 @@ On a large screen the window opens at 1170 × 806 instead of 900 × 620, except 
 mode of a Steam Deck, where it fills the screen. Drag a window edge or corner to enlarge
 it at its original 45:31 aspect ratio. The panel fits more text across and shows more
 lines without enlarging the font.
+The launcher follows each display's scale setting and shrinks to fit the
+available desktop when you move it to a smaller screen.
 Scroll with the wheel, arrow keys, Page Up, Page Down or the scrollbar.
 The launcher formats Markdown headings, lists, emphasis, strikethrough and code.
 Links show their destination as text. No external images or HTML are loaded.

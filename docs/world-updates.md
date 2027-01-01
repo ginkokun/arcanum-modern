@@ -6,11 +6,13 @@ should be created again: the player may have destroyed it or taken it elsewhere.
 
 ## Export and install
 
-In WorldED, use **File > Export Renaissance update package…**. Review the listed
-operations before choosing a new output folder. The [authoring guide](worlded-updates.md)
-explains how to capture a reference, import an existing chest and publish later
-revisions. Ordinary campaign export still produces replacement resources for a
-separate installation; it is not this workflow.
+Choose **Arcanum campaign** in WorldEd. Make your edits, then press
+**Ctrl+S** and open **Activity â†’ Changes**. Use **Compare** to check each
+change. Select the operations to include, choose **Export selectedâ€¦** and
+name a new folder. Its name becomes the package ID. Keep `manifest.json`,
+`runtime.rwp` and any resource files together. Follow the
+[distribution guide](../tools/worlded-renaissance-v2/docs/users/distribution.md)
+to create a mod ZIP or prepare sources for review.
 
 For a graphical workspace, run `python tools/world-updates/package_gui.py` with
 Python 3 and Tk installed. Use **Manifest** to edit JSON and refresh resource
@@ -20,12 +22,12 @@ operations, resource verification and dependencies. In **Installation**, choose
 the package and game folders, review the preflight, then confirm the installation.
 **Game Registry** shows installed and bundled revisions and checks their composition.
 
-Close the game before changing installed packages. From the repository, validate
-and install an exported folder:
+Close the game before changing installed packages. From the extracted
+editor ZIP or the repository, validate and install an exported folder.
 
 ```powershell
 python tools/world-updates/package.py check "C:/Mods/my-update-r1"
-python tools/world-updates/package.py install "C:/Mods/my-update-r1" "D:/Jeux/Arcanum"
+python tools/world-updates/package.py install "C:/Mods/my-update-r1" "C:/Games/Arcanum"
 ```
 
 The installer copies into `ArcanumModern/world-updates/<package-id>/<revision>`
@@ -49,7 +51,7 @@ hash detects changed bytes, not a malicious or structurally invalid game asset.
 ## What happens to a saved game
 
 On the first load with pending changes, Renaissance copies the selected save and
-package resources into the module's `Save/WorldUpdates/before-…` directory.
+package resources into the module's `Save/WorldUpdates/before-â€¦` directory.
 Failure to make that backup refuses the update. It does not silently proceed.
 
 Each operation has a recorded result. A different saved value or missing target
@@ -155,20 +157,15 @@ its immutable digest and outcome, rather than storing only the highest version.
 
 ## Authoring reference and review
 
-A zone update project must retain an immutable original reference independently
-of its last-save/undo baseline. It contains the selected SEC or generated-template
-bytes, relevant original mobile records and prototypes, source hashes and an
-origin record for each original object. Authoring selection IDs are persisted in
-this reference but never substitute for native GUIDs.
+Compare the intended campaign edits with the loaded map before export.
+Resolve unsupported changes and keep unrelated edits out of the selected
+operations. Review the exported manifest and test with both a new game and
+a copy of a save that has visited the affected sector. Never replace the
+campaign SEC file to install an update.
 
-Before export, WorldED compares against that reference and displays additions,
-cell changes, targeted field changes, preserved fields, conflicts and unsupported
-changes. Unsupported changes block package export; the editor must not silently
-omit them. Old projects need explicit reference adoption and ambiguity checks.
-Reference blobs remain authoring data and are not distributed as replacement SECs.
-
-Campaign export remains a separate replacement-resource workflow for independent
-installations. It does not claim general compatibility with existing saves.
+WorldEd exports revision 1. To revise a published package, preserve the
+original manifest, resources and operation IDs, then append the new
+operations with a higher revision. See the [package format](../tools/world-updates/FORMAT.md).
 
 ## Housing adoption
 

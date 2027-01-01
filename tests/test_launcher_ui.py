@@ -432,6 +432,31 @@ def test_a_larger_window_has_more_text_not_larger_letters(ui):
     assert first[-1] == 'play' and first[-2] != second[-2]
 
 
+def test_the_window_follows_the_desktop_scale(ui):
+    """Windows and X11 size windows in pixels: a 200% desktop needs twice as many."""
+    large, full_hd = '0,0,3840,2160', '-1920,0,1920,1040' # The second one has a taskbar.
+    state = ui.state('An ordinary line\n' + 'Long ' * 950)
+    def moved(*desktops, before=()):
+        lines = ui.run(state, *before, *(step for desktop in desktops for step in (f'desktop={desktop}', 'text')))
+        sizes = [tuple(map(int, re.findall(r'\d+', line))) for line in lines if line.startswith('window')]
+        return sizes, [line for line in lines if line.startswith('text')]
+
+    # The same layout covers more pixels.
+    sizes, rows = moved(f'1.5,{large}', f'2,{large}', f'1,{large}')
+    assert sizes == [(1350, 930, 900, 620, 1755, 1209), (1800, 1240, 900, 620, 2340, 1612), (900, 620, 900, 620, 1170, 806)], sizes
+    assert len(set(rows)) == 1, rows
+    # A larger window keeps its lines on a display of another scale.
+    sizes, rows = moved(f'1,{large}', f'2,{large}', f'1,{large}', before=('size=1350x930',))
+    assert [size[:4] for size in sizes] == [(1350, 930, 1350, 930), (2700, 1860, 1350, 930), (1350, 930, 1350, 930)], sizes
+    assert len(set(rows)) == 1, rows
+    # Where there is no room it shrinks as a whole, and back on the large display it has the size from before.
+    sizes, rows = moved(f'1,{large}', f'2,{full_hd}', f'1,{large}', before=('size=1350x930',))
+    assert sizes[1] == (1350, 930, 900, 620, 1350, 930) and sizes[0] == sizes[2] and rows[0] == rows[2], sizes
+    # Smaller than the normal minimum at 200%, and Play can still be pressed.
+    lines = ui.run(state, 'desktop=2,0,0,1280,680', 'click=play')
+    assert lines[0].startswith('window 855 by 589, 900 by 620 units') and lines[-1] == 'play', lines
+
+
 def test_a_wide_window_has_one_lamp_and_one_orb(ui):
     folder = Path(ui.folder.name)
     for name in ('menu-board-wide.png', 'menu-plaques.png', 'Book.ttf', 'Heading.ttf'):

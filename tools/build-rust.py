@@ -55,7 +55,20 @@ def cargo_binary(package, destination, target, macos_arch, test_destination=None
     return destination
 
 
-def rust_notices(output, target, macos_arch):
+def editor_licenses(metadata, triple):
+    """Match Cargo's enabled editor features, excluding unrelated optional crates."""
+    tree = subprocess.check_output(
+        ["cargo", "tree", "--locked", "--target", triple, "--prefix", "none",
+         "--edges", "normal,build", "-p", "worlded-renaissance-v2", "-p", "screditor-renaissance"],
+        cwd=ROOT, encoding="utf-8")
+    keys = {tuple(line.split()[:2]) for line in tree.splitlines() if line}
+    selected = [p for p in metadata["packages"] if (p["name"], "v" + p["version"]) in keys]
+    if len(selected) != len(keys) or not keys:
+        raise RuntimeError("Cannot match the editor dependency list to Cargo metadata")
+    return {p["id"] for p in selected}
+
+
+def rust_notices(output, target, macos_arch, *, for_editors=False):
     """Include the license texts for Rust and the locked crates for this target."""
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version=1", "--filter-platform",
@@ -65,14 +78,41 @@ def rust_notices(output, target, macos_arch):
     rust = ROOT / "resources/rust"
     sections = {(rust / filename).read_text(encoding="utf-8").strip(): ["Rust standard library"]
                 for filename in ("LICENSE-MIT", "LICENSE-APACHE")}
+    if for_editors:
+        included = editor_licenses(metadata, target_triple(target, macos_arch))
+    else:
+        # The game and its native helpers ship separately from the editors.
+        # Trace the resolved target graph so shared dependencies remain included.
+        dependencies = {node["id"]: node["dependencies"] for node in metadata["resolve"]["nodes"]}
+        editors = {"worlded-renaissance-v2", "screditor-renaissance"}
+        pending = [item["id"] for item in metadata["packages"]
+                   if item["id"] in metadata["workspace_members"]
+                   and item["name"] not in editors]
+        if not pending:
+            raise RuntimeError("No matching packages in Cargo metadata")
+        included = set()
+        while pending:
+            current = pending.pop()
+            if current not in included:
+                included.add(current)
+                pending.extend(dependencies[current])
     packages = []
     for item in sorted(metadata["packages"], key=lambda p: p["id"]):
-        if item["source"]:
+        if item["source"] and item["id"] in included:
             packages.append((f'{item["name"]} {item["version"]} ({item["license"]})',
                              Path(item["manifest_path"]).parent))
     for name, folder in packages:
         paths = [p for p in sorted(folder.iterdir()) if p.is_file()
                  and p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE"))]
+        if for_editors and not paths:
+            # Several crates publish SPDX metadata without the workspace license text.
+            if "(MIT OR Apache-2.0)" in name or "(Apache-2.0)" in name:
+                paths = [rust / "LICENSE-APACHE"]
+            elif name.startswith("epaint_default_fonts "):
+                paths = [rust / "LICENSE-APACHE", *(folder / "fonts" / f for f in (
+                    "emoji-icon-font-mit-license.txt", "Hack-Regular.txt", "OFL.txt", "UFL.txt"))]
+            elif name.startswith("clipboard-win ") and "(BSL-1.0)" in name:
+                paths = [rust / "LICENSE-BSL-1.0"]
         if not paths:
             raise RuntimeError(f"Missing license for {name} in {folder}")
         for path in paths:

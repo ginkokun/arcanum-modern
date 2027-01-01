@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "window_fit.h"
 #include "paint.h"
 #include "notes.h"
 
@@ -1668,10 +1669,27 @@ static Uint64 stage_due; // When the table and the board are painted for a new s
 
 // Window points keep the text at a stable size across Retina and standard
 // displays. Only scale down when the original layout cannot fit.
+enum { COMFORTABLE = 26, SMALL = 20, SMALLEST = 14 }; // Times 45 by 31.
+
+/* SDL sizes a window in points on macOS and Wayland, and in pixels on Windows and X11, where the
+ * desktop scale (150%, 200%) is left to the application. Window units for each unit of the
+ * launcher: 1 wherever the system already scales. */
+static float forced_scale; // A check chooses it.
+static float window_scale(SDL_Window* window)
+{
+    if (forced_scale > 0) return forced_scale;
+    float points = SDL_GetWindowPixelDensity(window);
+    float scale = points > 0 ? SDL_GetWindowDisplayScale(window) / points : 1;
+    return SDL_max(scale, 1);
+}
+
 static bool update_layout(SDL_Window* window)
 {
     int w, h;
     if (!SDL_GetWindowSize(window, &w, &h)) return false;
+    float scale = window_scale(window);
+    w = (int)(w / scale + .5f);
+    h = (int)(h / scale + .5f);
     int width = SDL_max(900, SDL_min(w, (h * 45 + 15) / 31));
     int height = (width * 31 + 22) / 45;
     if (!SDL_SetRenderLogicalPresentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX)) return false;
@@ -1694,6 +1712,44 @@ static bool update_layout(SDL_Window* window)
     set_stage();
     arrange();
     return true;
+}
+
+static SDL_Rect window_area(SDL_Window* window)
+{
+    SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    SDL_Rect work;
+    if (!SDL_GetDisplayUsableBounds(display, &work) && !SDL_GetDisplayBounds(display, &work))
+        work = (SDL_Rect){0, 0, 1000, 760};
+    int top, left, bottom, right;
+    SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
+    return launcher_client_area(work, top, left, bottom, right);
+}
+
+/* The size that was asked for is remembered only while there is no room for it. A size that the
+ * player chooses on the smaller display replaces it with the next move. */
+static float layout_scale = 1;
+static SDL_Point shrunk;
+static SDL_FPoint preferred;
+static void follow_display_scale(SDL_Window* window, SDL_Rect area)
+{
+    float scale = window_scale(window);
+    SDL_Rect current = {0};
+    if (!SDL_GetWindowSize(window, &current.w, &current.h)) return;
+    if (current.w != shrunk.x || current.h != shrunk.y) {
+        if (scale == layout_scale && current.w <= area.w && current.h <= area.h) return;
+        preferred = (SDL_FPoint){current.w / layout_scale, current.h / layout_scale};
+    }
+    bool placed = SDL_GetWindowPosition(window, &current.x, &current.y);
+    SDL_Point wanted = {(int)(preferred.x * scale + .5f), (int)(preferred.y * scale + .5f)};
+    SDL_Rect next = launcher_fit_window(current, wanted, area);
+    int minimum = SDL_min(next.w / 45, (int)(SMALLEST * scale));
+    if (!SDL_SetWindowMinimumSize(window, 45 * minimum, 31 * minimum) || !SDL_SetWindowSize(window, next.w, next.h)) {
+        SDL_Log("Window scale: %s", SDL_GetError());
+        return;
+    }
+    shrunk = next.w != wanted.x || next.h != wanted.y ? (SDL_Point){next.w, next.h} : (SDL_Point){0};
+    layout_scale = scale;
+    if (placed) SDL_SetWindowPosition(window, next.x, next.y);
 }
 
 /* While the window changes its size, the last picture of the board is stretched. */
@@ -1749,11 +1805,10 @@ static bool game_mode(void)
     return (desktop && !SDL_strcasecmp(desktop, "gamescope")) || SDL_getenv("GAMESCOPE_WAYLAND_DISPLAY") || SDL_getenv("SteamGamepadUI");
 }
 
-static int first_size(SDL_Rect usable)
+static int first_size(SDL_Rect area, float scale)
 {
-    enum { COMFORTABLE = 26, SMALL = 20 };
-    int units = SDL_min((usable.w - 20) / 45, (usable.h - 60) / 31);
-    return units >= COMFORTABLE && !game_mode() ? COMFORTABLE : SDL_clamp(units, 1, SMALL);
+    int units = SDL_min(area.w / 45, area.h / 31), comfortable = (int)(COMFORTABLE * scale);
+    return units >= comfortable && !game_mode() ? comfortable : SDL_min(units, (int)(SMALL * scale));
 }
 
 // False when the window closes, or cannot be drawn any more.
@@ -1761,7 +1816,9 @@ static bool handle_events(const char* path, SDL_Window* window)
 {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
-        if (event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+        bool moved = event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED;
+        if (moved && !forced_scale) follow_display_scale(window, window_area(window));
+        if (moved || event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
             if (!update_layout(window)) return false;
             continue;
         }
@@ -1794,16 +1851,26 @@ int main(int argc, char** argv)
         fprintf(stderr, "%s\n", SDL_GetError());
         return 1;
     }
-    SDL_Rect usable = {0, 0, 1000, 760};
-    SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable);
-    // Whole multiples of 45:31, from 900 by 620 logical units.
-    int units = check ? 20 : first_size(usable);
-    SDL_Window* window = SDL_CreateWindow("Arcanum Renaissance", 45 * units, 31 * units,
-        SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE | (check ? SDL_WINDOW_HIDDEN : 0));
+    // The desktop scale is known once the window exists: it gets its size before it is shown.
+    SDL_Window* window = SDL_CreateWindow("Arcanum Renaissance", 45 * SMALL, 31 * SMALL,
+        SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
     if (!window) return 1;
+    if (check) forced_scale = 1;
+    layout_scale = window_scale(window);
+    SDL_Rect area = window_area(window);
+    // Whole multiples of 45:31, from 900 by 620 logical units.
+    int units = check ? SMALL : first_size(area, layout_scale);
+    if (units < (int)(SMALL * layout_scale)) {
+        shrunk = (SDL_Point){45 * units, 31 * units};
+        preferred = (SDL_FPoint){45 * SMALL, 31 * SMALL};
+    }
+    if (units != SMALL) {
+        if (!SDL_SetWindowSize(window, 45 * units, 31 * units)) SDL_Log("Window size: %s", SDL_GetError());
+        SDL_SetWindowPosition(window, area.x + (area.w - 45 * units) / 2, area.y + (area.h - 31 * units) / 2);
+    }
     const float ratio = 45.f / 31.f;
     if (!SDL_SetWindowAspectRatio(window, ratio, ratio)) SDL_Log("Window aspect: %s", SDL_GetError());
-    int minimum = SDL_min(units, 14);
+    int minimum = SDL_min(units, (int)(SMALLEST * layout_scale));
     SDL_SetWindowMinimumSize(window, 45 * minimum, 31 * minimum);
     renderer = SDL_CreateRenderer(window, NULL);
     if (!renderer) return 1;
@@ -1816,6 +1883,7 @@ int main(int argc, char** argv)
     load_pictures(argv[3]);
     if (check && !signs.rgba) return 1;
     if (!update_layout(window)) return 1;
+    if (!check) SDL_ShowWindow(window);
     /* The launcher suggests a movie size for this screen. */
     const SDL_DisplayMode* mode = check ? NULL : SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window));
     if (mode) {

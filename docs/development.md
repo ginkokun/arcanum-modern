@@ -5,7 +5,7 @@
 ## IntelliJ IDEA
 
 Open the repository root as a project. The shared `.idea/` configuration separates
-the engine and platform code, WorldED and Script Editor, Python automation and
+the engine and platform code, WorldEd and ScrEditor, Python automation and
 tests, the Rust workspace, the browser save editor, game content and documentation.
 Generated builds, packages, game archives, saves and caches are excluded from
 project indexing; `game/modern-ui/` remains available as a separate content root.
@@ -26,7 +26,7 @@ JDK name `21`, and requires the Android SDK/NDK and Android support if you choos
 to sync it. Android resources do not imply Renaissance runtime support.
 
 The Run menu contains the repository build scripts, local game launcher,
-WorldED configure/build/CTest commands, Cargo tests, the save editor's
+legacy Qt editor configure/build/CTest commands, Cargo tests, the save editor's
 Node tests and HTML packager, keyboard capture regression, and a Python current-file
 configuration. Working directories are set explicitly. Shell configurations use
 Bash and tools from `PATH`; Windows requires Git Bash and selecting its `bash.exe` as the interpreter
@@ -37,10 +37,12 @@ blanket unittest discovery.
 
 ### Native code index
 
-The engine and WorldED are independent CMake projects. For completion in both
+[WorldEd and ScrEditor](worlded-build.md) use the Rust workspace.
+
+The engine and the Qt tools are independent CMake projects. For completion in both
 within the same IntelliJ window, the project uses a combined compilation database
 at `build/ide/compile_commands.json`. Configure/build the engine with `./build.sh`
-and WorldED using the [WorldED build guide](worlded-build.md), then run
+and the Qt tools using the [legacy build instructions](worlded-build.md#legacy-qt-tools), then run
 **IDE - Refresh C and C++ index**, or:
 
 ```sh

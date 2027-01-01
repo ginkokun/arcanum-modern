@@ -13,7 +13,7 @@ spec=importlib.util.spec_from_file_location('house',ROOT/'tools/house/build-cont
 house=importlib.util.module_from_spec(spec);spec.loader.exec_module(house)
 
 class Catalogue(unittest.TestCase):
-    def setUp(self):self.catalog=json.loads((ROOT/'resources/house/catalog.json').read_text())
+    def setUp(self):self.catalog=json.loads((ROOT/'resources/house/catalog.json').read_text(encoding='utf-8'))
     def test_optional_overlay_validation(self):
         with tempfile.TemporaryDirectory() as folder:
             scenes=Path(folder)/'scenes'
@@ -30,6 +30,8 @@ class Catalogue(unittest.TestCase):
         spec=importlib.util.spec_from_file_location('packaging',ROOT/'tools/package-windows.py')
         packaging=importlib.util.module_from_spec(spec);spec.loader.exec_module(packaging)
         files=packaging.house_files()
+        dialogue = files['ArcanumModern/house/fr/dlg/48301_estate_agent.dlg'].decode('cp1252')
+        self.assertIn(self.catalog['properties'][0]['text']['fr']['description'],dialogue)
         self.assertIn('ArcanumModern/world-updates/bundled.mes',files)
         self.assertNotIn('ArcanumModern/world-updates/index.mes',files)
         self.assertIn('ArcanumModern/world-updates/housing.0/1/runtime.rwp',files)

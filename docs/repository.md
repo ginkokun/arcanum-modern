@@ -28,8 +28,10 @@ assembles distributions; `tools/build-ffmpeg.py` manages the movie dependency.
 `tools/launcher/` contains the updater, `tools/uap/` the UAP integration and
 `tools/hd-media/` the downloader of [optional HD files](hd-media.md).
 
-`tools/worlded/` and `tools/script-editor/` implement and support the authoring
-tools. `tools/house/`, `tools/tutorial/` and `tools/world-updates/` generate or
+[WorldEd](../tools/worlded-renaissance-v2/README.md) and
+[ScrEditor](../tools/screditor-renaissance/README.md) are Rust workspace members.
+`tools/worlded/` also contains ART Editor and the legacy Qt tools.
+`tools/house/`, `tools/tutorial/` and `tools/world-updates/` generate or
 validate content. `generate-*`, `map_archive.py` and the map-cache utilities
 support repeatable resource generation and inspection.
 
@@ -45,7 +47,7 @@ workflow does not run every probe. Preserve these alongside the tests in `tests/
 - [Save and crash diagnostics](save-diagnostics.md)
 - [Combat diagnostics](combat-diagnostics.md)
 - [Follower animation diagnostics](follower-diagnostics.md)
-- [WorldED build instructions](worlded-build.md)
+- [WorldEd and ScrEditor build instructions](worlded-build.md)
 
 Documentation describes current behavior, interfaces, constraints and reusable
 verification procedures. Keep session logs, completed implementation plans and

@@ -159,6 +159,19 @@ static bool push_mouse(SDL_Window* window, SDL_EventType type, float x, float y)
     return SDL_PushEvent(&e);
 }
 
+/* As when the window comes to a desktop of this scale, with the title bar that it has at 200%. */
+static bool move_to(const char* desktop, SDL_Window* window)
+{
+    SDL_Rect work;
+    if (sscanf(desktop, "%f,%d,%d,%d,%d", &forced_scale, &work.x, &work.y, &work.w, &work.h) != 5) return false;
+    SDL_Rect area = launcher_client_area(work, 64, 16, 16, 16);
+    int units = first_size(area, forced_scale), w, h;
+    follow_display_scale(window, area);
+    if (!SDL_SyncWindow(window) || !update_layout(window) || !SDL_GetWindowSize(window, &w, &h)) return false;
+    printf("window %d by %d, %d by %d units, would open at %d by %d\n", w, h, canvas_w, canvas_h, 45 * units, 31 * units);
+    return true;
+}
+
 static bool check_step(const char* step, const char** path, SDL_Window* window)
 {
     const char* value = strchr(step, '=');
@@ -199,6 +212,7 @@ static bool check_step(const char* step, const char** path, SDL_Window* window)
                 items[i].r.w, items[i].r.h, items[i].is & ENABLED ? "on" : "off");
     } else if (!strcmp(name, "size") && value && sscanf(value, "%dx%d", &w, &h) == 2)
         return SDL_SetWindowSize(window, w, h) && SDL_SyncWindow(window) && update_layout(window);
+    else if (!strcmp(name, "desktop") && value) return move_to(value, window);
     else if (!strcmp(name, "key") && value) return push_key(value, false);
     else if (!strcmp(name, "held") && value) return push_key(value, true);
     else if (!strcmp(name, "type") && value) {

@@ -26,27 +26,25 @@ architecture and inhabitants belong in content, not in the exporter or engine.
 
 ## Creating a house
 
-You need an Arcanum installation, WorldED with `worlded-house-export`, Python 3,
-and a Renaissance executable for playtesting. See [Building WorldED](worlded-build.md)
-and the [editor guide](worlded.md) if you are starting from source.
+Follow the [Edwin Harrow walkthrough](../tools/worlded-renaissance-v2/docs/users/scenarios.md)
+in WorldEd. Use your own Arcanum installation. Purchase tests require a
+playable Renaissance installation and Python 3.
 
-1. Open Arcanum's main map in WorldED and choose a sector. The current housing
-   runtime supports one property per sector, on `arcanum1-024-fixed`. It does not
-   support a separate interior map or a house spanning several sectors.
-2. Save the project outside the game installation. Keep the source installation
-   unchanged: the exporter compares your project against this baseline.
-3. Build from the object library. Add floors, walls, a doorway,
-   roof pieces and storage. Keep the doorway and its approaches clear. Windows
-   are portals too; check them before and after purchase.
-4. Add furniture and any inhabitants. Create new instances in the project.
-   To change an existing campaign object for housing, duplicate it and remove
-   the original. Housing must not take over an existing campaign object's GUID.
-5. Add object, tile or sector scripts and dialogues if needed, then save.
-   The estate runtime controls the
-   guard's dialogue event and bed use event; use other objects for custom events.
-6. Test the layout in a WorldED copy with an unvisited sector. Walk through the
-   doorway in both directions with every companion, including a dog or another
-   companion that cannot jump through windows.
+1. Choose **Edwin Harrow** at startup. Pick an unused sector on
+   `arcanum1-024-fixed`. A property must fit in one sector on the main map.
+2. Place the house, doors, furniture and storage. Keep campaign objects intact.
+   A property requires at least one new object. New NPCs can serve as guards.
+3. Open **Price, keys and guards…** and select `resources/house/catalog.json`
+   if prompted. Enter a unique scene ID, a price and the localized listing.
+   Check the slot, key and both global variables against other projects.
+4. Choose **Test purchase**. In the temporary game, Edwin appears near the
+   player. Buy the property, check the key and walk through each doorway
+   in both directions with companions. Check guard behavior and revisit the house.
+5. Choose **Export for review…** and select a fresh folder. In a source
+   checkout, add the exported `resources/house/<scene_id>/` directory and
+   merge the new entry into `resources/house/catalog.json`. Preserve other
+   entries. Follow the [distribution guide](../tools/worlded-renaissance-v2/docs/users/distribution.md#edwin-harrow-property)
+   to build and test the complete catalog.
 
 Keep a clean copy of the authored project. Once a house has shipped, editing
 its existing object GUIDs does not migrate objects already stored in saves.
@@ -54,9 +52,9 @@ Test updates against an old save as well as a fresh discovery.
 
 ### Clear trees and plants
 
-Deleting baseline scenery produces removal records during export. A saved
-sector can also contain vegetation variants that do not match that baseline.
-For areas that must stay clear, create `vegetation.mes` in the project root.
+A saved sector can contain vegetation variants that differ from the original
+scene. For a custom scene maintained in the source checkout, use
+`vegetation.mes` in the scene directory to mark areas that must stay clear.
 It uses local ground-cell coordinates:
 
 ```text
@@ -71,47 +69,6 @@ to remove vegetation: it also hides vegetation you placed yourself on those
 cells. Furniture and inventory items are unaffected. The runtime disables the
 hidden vegetation's shadows as well.
 
-### Export the saved project
-
-The exporter is built with WorldED's GUI option. It reads the map and sector
-from `building.json`; no house coordinates are compiled into it. Run it against
-the same installation used to author the project:
-
-```powershell
-& ./build/worlded-windows/Release/worlded-house-export.exe `
-  'D:/Games/Arcanum' 'D:/WorldEDProjects/riverside-house' `
-  'D:/WorldEDExports/riverside-house'
-```
-
-On Linux:
-
-```sh
-build/worlded-linux/worlded-house-export \
-  /path/to/Arcanum /path/to/riverside-project /path/to/new-riverside-export
-```
-
-The output directory must not already exist. Use a new directory for each
-export and review the differences before replacing a published scene.
-
-To give an NPC the estate guard dialogue, append `--guard GUID`. Obtain the
-persistent instance ID from the saved object's data: `worlded decode FILE.mob`
-or `worlded decode FILE.sec` prints object identities. Use the 36-character
-instance ID beginning with `0200`, not the numeric prototype ID. You can repeat
-`--guard` for multiple NPCs. Omitting it gives no NPC the guard role; creature
-species and prototype numbers do not imply a role.
-
-The exporter writes new objects, changes to ground and roofs, manual blockers,
-sector settings, script attachments and records of removed baseline scenery.
-It rejects reused campaign GUIDs, missing guard IDs, guards that are not NPCs,
-and objects outside the sector. Object scripts remain in their instances.
-Project-owned files from `exports/scr`, `exports/dlg` and `exports/proto` are
-copied under the scene's `resources` folder.
-
-Review this output, then copy the whole exported directory to a new folder such
-as `resources/house/riverside_house` in the repository. Do not install the raw
-WorldED SEC file over the campaign sector; the housing pack is applied additively
-so existing save differences keep referring to the correct original objects.
-
 ### Updates for existing saves
 
 New exports include `update-template.json`. The content builder assigns the
@@ -122,14 +79,13 @@ The game distribution lists these packages in `bundled.mes`; it leaves the
 manual installer's `index.mes` intact. An explicitly installed package takes
 precedence over the bundled package with the same ID.
 
-For the next version of a published house, append
-`--previous-update /path/to/previous-house-export` to the export command. Keep
-the complete previous export, including its template and object files. The new
-template retains published operations and resources, then appends changes with
-the next revision number. Unchanged exports keep their revision. Ground, roof
-and blocking corrections use the last published value as their precondition.
-Changing an already published MOB or removing an added object requires an
-explicit migration; the housing exporter rejects those changes.
+WorldEd's house export creates a new listing. Updating a published property
+requires a migration that preserves its identifiers and prior operations.
+For existing projects that use the legacy Qt `worlded-house-export` helper,
+pass `--previous-update /path/to/previous-house-export`. Keep the complete
+previous export, including its template and object files. The helper appends
+revisions for changed cells and rejects changes to published MOBs or removal
+of added objects. Build this helper separately from `tools/worlded`.
 
 The shared engine installs new objects, changes terrain/roofs/blocking, hides
 original scenery and records which operations have already run. The housing
@@ -363,7 +319,7 @@ coordinates are `sectorX * 64 + localX` and `sectorY * 64 + localY`.
 
 ### Authored inventories and lights
 
-Use [the inventory editor](worlded-inventory.md) to give a new house container
+Use [WorldEd’s inventory tools](../tools/worlded-renaissance-v2/docs/users/workspace.md) to give a new house container
 or NPC its initial items. All owners and items load before their references are
 resolved. Initial contents are installed once with the new owner. Taking,
 consuming or destroying an item does not refill the container on the next
@@ -379,9 +335,9 @@ changing a previously distributed light requires a migration of the old proxy.
 ## Test before distribution
 
 Use copies of saves for both first discovery and a sector visited before the
-house pack was installed. The WorldED test-copy dialog covers the unvisited
-case; install the additive housing pack into another disposable game copy for
-the visited case. Do not overwrite a player's save to make the test pass.
+house pack was installed. Use **Test purchase** to check the listing, then
+test the built catalog in a disposable game copy for both cases. Keep
+players’ original saves outside the test installation.
 
 For each new house, check:
 

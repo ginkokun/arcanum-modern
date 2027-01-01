@@ -354,6 +354,8 @@ extern int dword_5A5700[3];
 
 bool script_init(GameInitInfo* init_info);
 void script_reset(void);
+void script_preview_begin(void);
+void script_preview_tick(void);
 void script_exit(void);
 bool script_mod_load(void);
 void script_mod_unload(void);

@@ -1,6 +1,7 @@
 /build/
 /target/
 /review/
+/game-en/
 /game/*
 !/game/modern-ui/
 /game/modern-ui/*

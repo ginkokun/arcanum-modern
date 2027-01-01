@@ -1,4 +1,45 @@
-# Building WorldED
+# Build WorldEd and ScrEditor
+
+Run these commands from the repository root with a current stable Rust
+toolchain, Cargo and Python 3. On Windows, install the Visual Studio C++
+build tools with a Windows SDK and use the MSVC Rust toolchain. On macOS,
+install the Xcode command line tools. On Ubuntu, install `build-essential`,
+`pkg-config`, `libxkbcommon-dev`, `libxkbcommon-x11-0` and `libwayland-dev`.
+
+```sh
+cargo build --locked --release -p worlded-renaissance-v2 -p screditor-renaissance
+cargo test --locked --release -p worlded-renaissance-v2 -p screditor-renaissance
+```
+
+Keep the two programs together in `target/release/`. Launch
+`worlded-renaissance-v2` or `screditor-renaissance` with `--game GAME_DIR`.
+Append `.exe` on Windows. The editors read resources from your installation.
+See [WorldEd](../tools/worlded-renaissance-v2/README.md) for loading the original
+editor resources and [ScrEditor](../tools/screditor-renaissance/README.md)
+for compiling scripts and dialogues.
+
+## Package the Windows x64 editors
+
+Use PowerShell on Windows with the x64 MSVC target installed. Build the
+executables with a statically linked C runtime. The packaging test starts
+both programs from an extracted copy and compiles the examples.
+
+```powershell
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
+cargo build --locked --release --target x86_64-pc-windows-msvc -p worlded-renaissance-v2 -p screditor-renaissance
+python -X utf8 tests/test_worlded_windows_package.py
+python -X utf8 tools/package-worlded-windows.py --smoke-test
+```
+
+`dist/worlded-renaissance-win.zip` contains the two programs, the HTML guide,
+Markdown manuals for users and agents, script examples, the housing catalog,
+mod packaging tools and licenses. No Qt SDK or engine build is required.
+[ART Editor](art-editor.md) ships in `worlded-renaissance-art-editor-win.zip`.
+
+## Legacy Qt tools
+
+These instructions apply only to `worlded-explorer`, `script-editor` and their
+companion utilities for older projects.
 
 Run these commands from the `arcanum-modern-source` repository root. WorldED
 has its own CMake project in `tools/worlded`; you do not need to prepare or
@@ -10,7 +51,7 @@ Widgets and Concurrent. GUI tests use Qt Test, supplied with the Qt base package
 Original Arcanum files are needed to use the editor, but not for the synthetic
 format and GUI tests below.
 
-## Windows with Visual Studio
+### Windows with Visual Studio
 
 Install Git, CMake, Python 3 and Visual Studio Build Tools with **Desktop
 development with C++** and a Windows SDK. Install a 64-bit MSVC Qt kit. Keep the
@@ -65,30 +106,7 @@ and [ART editing](art-editor.md) for standalone use.
 tests and housing export tests. Keep the Qt DLL directory on PATH while running
 these executables from the build tree.
 
-### Package the Windows editor
-
-Build the native inventory helper described below, then run:
-
-```powershell
-python tools/package-worlded-windows.py `
-  --build-dir build/worlded-windows `
-  --inventory-helper build/engine/Release/worlded-native-inventory.exe `
-  --qt-bin "$qt/bin" --smoke-test
-```
-
-This creates `dist/worlded-renaissance-win.zip` with the five editor programs,
-native helper, Qt plugins, Microsoft C++ runtime DLLs, FFmpeg DLLs, documentation
-and [offline tutorial](../worlded-tutorial.html). Keep Visual Studio C++ build tools
-installed so the packager can locate its redistributable DLLs. Use `--extra-dll`
-for a dynamically linked zlib. Use `--engine-package` with the matching engine ZIP
-to include its FFmpeg libraries and notices; otherwise the DLLs are read beside
-the helper.
-
-The packager checks the archive manifest and, with `--smoke-test`, extracts it
-and starts all six tools with the Qt SDK removed from PATH. The release workflow
-builds this archive on Windows and includes it with every tagged release.
-
-## Linux
+### Linux
 
 On Ubuntu 24.04, install the distribution's compiler and Qt development packages:
 
@@ -129,7 +147,7 @@ This installs the executables, not a bundled Qt runtime. The destination machine
 must have compatible Qt and zlib libraries. The automated GUI test uses an
 offscreen platform; the interactive editor needs a graphical desktop.
 
-## CLI without Qt
+### CLI without Qt
 
 If you only need resource inspection, omit the GUI and exporter:
 
@@ -143,7 +161,7 @@ ctest --test-dir build/worlded-cli -C Release --output-on-failure
 zlib and a C++17 compiler are still required. Set `BUILD_TESTING=OFF` if you
 intentionally want a build without Python or tests.
 
-## Native object and inventory helper
+### Native object and inventory helper
 
 The object library on a fresh installation and tests containing NPCs with
 generated inventories require `worlded-native-inventory` beside
@@ -169,8 +187,7 @@ Replace `build/engine` with your engine build directory. Visual Studio writes
 `Release/worlded-native-inventory.exe`; Ninja writes `worlded-native-inventory`
 directly in the build directory. Copy it beside the editor. On Windows, also
 copy the FFmpeg DLLs emitted beside the helper (`avformat-*.dll`,
-`avcodec-*.dll`, `avutil-*.dll`). Include these files in the distributed WorldED
-ZIP: placing the helper only in the development build is not enough.
+`avcodec-*.dll`, `avutil-*.dll`). Keep them beside the helper when moving a legacy installation.
 
 The native scene regression still uses the Linux Ninja helper script:
 

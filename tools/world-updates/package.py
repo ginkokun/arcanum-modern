@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile and install bounded Renaissance world-update packages.
+"""Compile, prepare and install Renaissance world-update packages.
 
 Installation publishes the registry last and retains earlier package revisions.
 It never opens or modifies personal saves; the engine backs up the selected save
@@ -17,6 +17,7 @@ import struct
 import tempfile
 import time
 import uuid
+import zipfile
 
 KINDS = dict(add_object=1, move_object=2, set_field=3, set_flags=4,
              set_ground=5, set_roof=6, set_block=7, hide_scenery=8, global_=9)
@@ -189,6 +190,51 @@ def compile_package(manifest_path, destination):
     return destination
 
 
+def prepare_package(folder, destination):
+    """Build matching contribution sources and a standalone mod from a verified export."""
+    manifest, runtime = load_package(folder)
+    identity = manifest["package_id"]
+    revision = integer(manifest["revision"])
+    if identity.startswith("housing."):
+        raise ValueError("Use the house catalog and scene export to include the seller")
+    destination = Path(destination)
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(destination)
+    # Copy only declared resources, never the surrounding project or installation.
+    with tempfile.TemporaryDirectory(prefix=".prepare-", dir=destination.parent) as temp:
+        stage = Path(temp) / "output"
+        source = stage / "contribution" / "resources" / "world-updates" / identity
+        source.mkdir(parents=True)
+        for entry in manifest.get("resources", []):
+            path = entry["path"]
+            target = source / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(resource_file(folder, path), target)
+        spec = source / "manifest.json"
+        spec.write_bytes((json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode())
+        # Rebuild from exactly what reviewers will receive.
+        compiled = compile_package(spec, Path(temp) / "compiled")
+        if load_package(compiled)[1] != runtime:
+            raise ValueError("Rebuilt package differs from the original export")
+        archive = stage / f"{identity}-r{revision}.zip"
+        with zipfile.ZipFile(archive, "x") as bundle:
+            for path in sorted(p for p in compiled.rglob("*") if p.is_file()):
+                name = f"{identity}/{path.relative_to(compiled).as_posix()}"
+                if path == compiled / "manifest.json":
+                    path = spec
+                info = zipfile.ZipInfo(name)
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with path.open("rb") as src, bundle.open(info, "w") as dst:
+                    shutil.copyfileobj(src, dst)
+        with zipfile.ZipFile(archive) as bundle:
+            if bundle.testzip() is not None:
+                raise ValueError("Unreadable mod ZIP")
+        stage.rename(destination)
+    return destination
+
+
 def registry_read(root, name="index.mes"):
     file=root/name
     if not file.exists(): return {}
@@ -351,10 +397,15 @@ def install_package(package, game, *, expected_runtime=None, progress=None):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);commands=parser.add_subparsers(dest='command',required=True)
     compile_=commands.add_parser('compile');compile_.add_argument('manifest');compile_.add_argument('destination')
+    prepare = commands.add_parser("prepare", help="Prepare a mod ZIP and pull request sources")
+    prepare.add_argument("package")
+    prepare.add_argument("destination")
     install=commands.add_parser('install');install.add_argument('package');install.add_argument('game')
     check=commands.add_parser('check');check.add_argument('package')
     args=parser.parse_args()
     if args.command=='compile':print(compile_package(args.manifest,args.destination))
+    elif args.command == "prepare":
+        print(prepare_package(args.package, args.destination))
     elif args.command=='install':print(install_package(args.package,args.game))
     else:
         manifest,_=load_package(args.package);print(f"Valid: {manifest['package_id']} revision {manifest['revision']}")

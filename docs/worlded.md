@@ -1,12 +1,24 @@
-# Using WorldED Renaissance
+# Arcanum Renaissance World Editor
 
-For a complete offline tutorial, open [worlded-tutorial.html](../worlded-tutorial.html).
+Extract `worlded-renaissance-win.zip` and open `worlded-renaissance-v2.exe`.
+Choose a module, **Arcanum campaign** or **Edwin Harrow**. Open the
+[HTML guide](../worlded-renaissance-guide.html) in a browser for a walkthrough.
+
+- [Workspace and controls](../tools/worlded-renaissance-v2/docs/users/workspace.md)
+- [Project walkthroughs](../tools/worlded-renaissance-v2/docs/users/scenarios.md)
+- [Sharing and installing mods](../tools/worlded-renaissance-v2/docs/users/distribution.md)
+- [Agent workflows](../tools/worlded-renaissance-v2/docs/agents/README.md)
+- [Build instructions](worlded-build.md)
+
+## Legacy Qt editor
+
+The remaining sections describe the source-only `worlded-explorer` program.
 
 WorldED edits Arcanum sectors, objects, scripts and dialogues in a separate
 project. It reads art and other resources from your own game installation.
 The interface is in English; names taken from the game keep the game's language.
 
-To build the editor, start with [Building WorldED](worlded-build.md).
+To build the editor, see [Legacy Qt tools](worlded-build.md#legacy-qt-tools).
 To sell a finished house through the estate agent, follow
 [Creating and selling houses](housing.md#creating-a-house).
 For world terrain, map connections and campaign tables, see
@@ -385,6 +397,4 @@ to an idle sprite or a marker.
 
 Select an ART resource and choose **Resources > ART editor** to open it in the
 [ART Editor](art-editor.md). Edit palettes, anchors and movement offsets, preview
-animations and character mirroring, or import and export PNG frames. ART Editor
-is included alongside WorldED and Script Editor and shares their resource library
-and Qt runtime.
+animations and character mirroring, or import and export PNG frames. Build `art-editor` beside `worlded-explorer` to use this shortcut.

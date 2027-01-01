@@ -214,7 +214,7 @@ public:
         file->addSeparator();add(file,"Save",QKeySequence::Save,[this]{save(false);});add(file,"Save as…",QKeySequence::SaveAs,[this]{save(true);});
         add(file,"Export frame as PNG…",{},[this]{exportPng(false);});add(file,"Export all frames as PNG…",{},[this]{exportPng(true);});
         file->addSeparator();add(file,"Quit",QKeySequence::Quit,[this]{close();});
-        auto tools=menuBar()->addMenu("Tools");add(tools,"WorldED…",{},[this]{launch_editor(this,"worlded-explorer",game_);});add(tools,"Script Editor…",{},[this]{launch_editor(this,"script-editor",game_);});
+        auto tools=menuBar()->addMenu("Tools");add(tools,"WorldEd…",{},[this]{launch_editor(this,"worlded-renaissance-v2",game_);});add(tools,"ScrEditor…",{},[this]{launch_editor(this,"screditor-renaissance",game_);});
         auto help=menuBar()->addMenu("Help");add(help,"ART editing guide",{},[this]{
             auto p=QCoreApplication::applicationDirPath()+"/docs/art-editor.md";
             if(QFileInfo::exists(p))QDesktopServices::openUrl(QUrl::fromLocalFile(p));

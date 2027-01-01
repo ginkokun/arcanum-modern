@@ -5,6 +5,9 @@ Cargo.lock text eol=lf
 # Signed bytes.
 tools/hd-media/testdata/catalogue -text
 *.bat text eol=crlf
+# World update resource hashes must survive checkout on every platform.
+resources/world-updates/** -text
+resources/world-updates/*/manifest.json text eol=lf
 # Housing templates verify these authoring files by their exact SHA-256 bytes.
 resources/house/scene/*.mes text eol=lf
 # Tutorial CP1252 dialogs and engine binary assets must preserve exact bytes.

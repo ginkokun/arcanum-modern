@@ -1,4 +1,7 @@
-# Create a mod for Arcanum Renaissance
+# Create a mod for Arcanum Renaissance (legacy Qt editor)
+
+> These instructions apply to `worlded-explorer`. For `worlded-renaissance-v2`,
+> see the [current WorldEd guide](../tools/worlded-renaissance-v2/docs/users/distribution.md).
 
 A mod needs authored content, an installation method and a test that exercises
 what the player will do. Start with a small change that you can recognize in the
@@ -6,8 +9,7 @@ game. This walkthrough adds an unlocked chest that awards 50 coins on its first
 use, then remains an ordinary storage chest.
 
 You need an Arcanum installation, a Renaissance executable compatible with world
-updates, WorldED, and Python 3 for the package installer. The Windows editor ZIP
-contains WorldED, Script Editor, the installer and the example sources.
+updates, WorldED, and Python 3 for the package installer. Build the [legacy Qt tools](worlded-build.md#legacy-qt-tools) from source.
 
 ## Choose the export before building the mod
 

@@ -1,0 +1,3178 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#130f0a">
+<title>Editor’s Guide · Arcanum Renaissance</title>
+<link rel="icon" href="https://arcanum-renaissance.org/media/seal.webp">
+<style>
+
+:root{color-scheme:dark;--gold:#e9c587;--dim:#cbbaa2;--cream:#f4e9d2;--line:#795631;--font:Cinzel,Georgia,serif;--head:76px;--rule:linear-gradient(90deg,#51371b,#946437 18%,#f7cd8a 50%,#795331 82%,#51371b);scroll-padding-top:calc(var(--head) + 22px);scrollbar-color:#97693b #1d140d}
+*{box-sizing:border-box}
+body,h1,h2,h3,h4,p,figure,pre{margin:0}
+body{background:var(--grain),#100d0a;color:var(--cream);font:18px/1.58 Georgia,'Times New Roman',serif}
+a{color:var(--gold);text-decoration-color:#a17b49;text-underline-offset:.2em}
+a:hover,button:hover,summary:hover{color:#fff3ce}
+button,summary{cursor:pointer}
+button,input{font:inherit;color:inherit}
+button{border:none;background:none;padding:0}
+input{min-width:0;background:#100c09;border:1px solid #825931;padding:.45em .7em;border-radius:2px}
+:focus-visible{outline:2px solid #ffdc86;outline-offset:3px}
+::selection{background:#82452b;color:white}
+h1,h2,h3,h4,.bar,.cta,.kicker,.chapter{font-family:var(--font);color:var(--gold);font-weight:570;line-height:1.28;text-shadow:0 2px 3px #000}
+.icon{display:inline-block;width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex:none}
+.interactive,[hidden]{display:none!important}.js .interactive:not([hidden]){display:flex!important}
+.skip{position:fixed;left:8px;top:-150px;background:#120d09;z-index:15;padding:12px}.skip:focus{top:8px}
+.wrap,.bar{width:min(89%,1320px);margin:auto}
+header{position:sticky;top:0;background:linear-gradient(#231a125c,#0d0906bb),var(--grain),#140f0b;z-index:9;box-shadow:0 3px 12px #0009}
+header:after,.rail,.book:before{content:"";position:absolute;left:0;right:0;height:3px;bottom:-2px;background:var(--rule);border-block:1px solid #211406}
+.bar,.brand,nav,.commands,.brand span,.search,.go,.cta,.legend h3,.kicker,.paths h2,.asidehead,.searchHead,.listing>div{display:flex;align-items:center}
+.bar{height:var(--head);justify-content:space-between;gap:26px}
+.bar a,.cards a,.go a,aside a,footer a{text-decoration:none}
+.brand{font-size:21px;text-transform:uppercase;gap:11px;font-weight:650;letter-spacing:1px}
+.brand img{border-radius:50%;filter:drop-shadow(0 1px 5px #000)}
+.brand span{flex-direction:column;align-items:start;line-height:1}
+.brand small{font-size:10px;letter-spacing:3.25px;margin:6px 0 0 1px}
+nav{gap:clamp(23px,2.7vw,47px)}
+nav a{font-size:16px;position:relative;color:#e7d8ba}
+nav a:is(:hover,[aria-current]){color:#ffd691}
+nav a[aria-current]:after{content:"";position:absolute;background:linear-gradient(90deg,transparent,#ebb869,transparent);height:1px;left:0;right:0;bottom:-10px}
+nav a[aria-current]:before,.kicker i{content:"";background:#ffd18b;transform:rotate(45deg);width:6px;height:6px;box-shadow:0 0 6px #f807}
+nav a[aria-current]:before{position:absolute;bottom:-13px;left:calc(50% - 3px)}
+.commands{gap:20px}
+.commands button,.menu,.asidehead button{min-height:40px;align-items:center;justify-content:center;min-width:30px}
+.search{width:218px;background:#0c09069c;border:1px solid #705133;gap:10px;font:16px Georgia,serif;color:#d9c7aa;padding:8px 11px;text-align:left;box-shadow:inset 0 2px 8px #0007;border-radius:3px}
+.search:hover{border-color:var(--gold)}
+.search kbd{margin-left:auto;font-size:13px;padding:1px 6px}
+.search .icon{width:18px;color:var(--gold)}
+.menu{display:none}
+#progress{position:absolute;bottom:-2px;left:0;height:3px;width:0;z-index:1;background:#ffd998;box-shadow:0 0 7px #d69723}
+.hero{isolation:isolate;position:relative;background:#110d09}
+.hero .wrap{min-height:clamp(370px,30.5vw,515px);display:flex;align-items:center}
+.world,.hero:before{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:58% 39%;z-index:-2}
+.hero:before{content:"";z-index:-1;background:linear-gradient(90deg,#090604dc,#0d0906ac 31%,#100c0840 52%,transparent 73%),linear-gradient(0deg,#08060480,transparent 25%)}
+.intro{padding:53px 0 60px;text-shadow:0 2px 5px #000,0 0 14px #000}
+.kicker,.chapter{text-transform:uppercase;font-size:14px;letter-spacing:3px;font-weight:660;gap:16px}
+.kicker:after{content:"";width:98px;height:1px;background:linear-gradient(90deg,#ce9951,transparent)}
+h1{font-size:clamp(53px,5.25vw,82px);letter-spacing:-.03em;color:#ffe1a3;font-weight:600;line-height:1.18;margin:15px 0 10px;text-shadow:0 3px 4px #180a03,0 0 24px #100905}
+.intro p{font-size:clamp(20px,1.56vw,24px);max-width:23em;line-height:1.46;text-wrap:pretty}
+.go{gap:32px;margin-top:30px}
+.cta{display:inline-flex;position:relative;gap:20px;justify-content:center;color:#ffdf9e;letter-spacing:.55px;font-weight:690;font-size:17px;padding:15px 29px;border:2px solid;border-image:linear-gradient(176deg,#6e3d12,#ffda8b 22%,#ac6b25 58%,#ffcf76 80%,#744015) 1;background:var(--grain),radial-gradient(ellipse,#982f21,#69160f 75%,#3e0f08);box-shadow:inset 0 0 12px #240702,0 0 0 2px #241003,0 5px 16px #000b;text-shadow:0 2px 2px #330500}
+.cta:after{content:"";position:absolute;inset:4px;border:1px solid #e8ab598c;background:linear-gradient(45deg,#ffcf70 4px,transparent 5px),linear-gradient(135deg,#ffcf70 4px,transparent 5px),linear-gradient(225deg,#ffcf70 4px,transparent 5px),linear-gradient(315deg,#ffcf70 4px,transparent 5px)}
+.cta:hover{filter:brightness(1.25)}
+.index{color:var(--cream);border-bottom:1px solid #b78a54;font-size:18px}
+.rail{height:6px;background:linear-gradient(#ce9d5a,#674626 38%,#25140b 65%,#9f6b32)}
+.rail svg{display:block;width:244px;height:auto;margin:-21px auto 0;filter:drop-shadow(0 2px 3px #000)}
+.paths{padding:44px 0 56px}
+.paths h2{justify-content:center;font-size:clamp(26px,2.3vw,34px);gap:22px;margin-bottom:26px;text-align:center}
+.paths h2:before,.paths h2:after{content:"";width:min(14vw,170px);height:9px;background:linear-gradient(90deg,transparent,#ae783e) left center/100% 1px no-repeat,conic-gradient(from 45deg,#d5a759,#855629,#f6cd7c,#855629,#d5a759) right center/9px 9px no-repeat;clip-path:polygon(0 45%,calc(100% - 9px) 45%,calc(100% - 4.5px) 0,100% 50%,calc(100% - 4.5px) 100%,calc(100% - 9px) 55%,0 55%)}
+.paths h2:after{transform:scaleX(-1)}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(16px,1.85vw,30px)}
+.cards a{display:block;position:relative;isolation:isolate;border:1px solid #ac7840;box-shadow:0 4px 14px #0007,inset 0 0 8px #000;background:#160e08;overflow:hidden}
+.cards a:before{content:"";position:absolute;inset:4px;border:1px solid #cc95546e;pointer-events:none;z-index:2}
+.scene{height:clamp(113px,10.6vw,170px);position:relative;overflow:hidden}
+.scene img{width:100%;height:100%;object-fit:cover;object-position:50% 46%;transform:scale(1.11);transition:transform .28s}
+.cards a:nth-child(2) img{object-position:50% 38%;transform:scale(1.18)}
+.cards a:nth-child(3) img{object-position:50% 45%}
+.scene:after{position:absolute;inset:0;content:"";background:linear-gradient(transparent 62%,#160e08)}
+.legend{padding:1px clamp(17px,1.55vw,26px) 23px}
+.legend h3{font-size:clamp(18px,1.6vw,25px);justify-content:space-between;gap:10px;margin-bottom:6px;color:#f6d69d}
+.legend p{font-size:17px;line-height:1.42;color:#e0d3bd}
+.cards a:hover{border-color:#f8cc7f}
+.cards a:hover img{transform:scale(1.23);filter:brightness(1.16)}
+.book{position:relative;display:grid;grid-template-columns:clamp(240px,22vw,305px) minmax(0,855px);justify-content:space-between;gap:clamp(38px,5.5vw,92px);padding:48px 0 24px;max-width:1260px}
+.book:before{bottom:auto;top:0;height:1px;border:0}
+aside{position:sticky;top:calc(var(--head) + 18px);align-self:start;max-height:calc(100vh - var(--head) - 36px);overflow:auto;padding-right:10px;scrollbar-width:thin}
+.asidehead,.searchHead,.listing>div{justify-content:space-between;gap:15px}
+.asidehead{margin-bottom:10px;color:var(--gold)}
+.asidehead h2{font-size:23px}
+aside details{border-top:1px solid #4d3623}
+aside summary{display:flex;align-items:baseline;font:590 15px/1.38 var(--font);gap:10px;padding:13px 0;list-style:none;color:#f3dec0}
+summary::-webkit-details-marker{display:none}
+aside summary span{font:14px Georgia;color:#c3915e}
+aside summary:after{content:'+';font:18px Georgia;color:#d1a069;margin-left:auto}
+aside details[open] summary:after{content:'−'}
+aside details div{margin:0 0 14px 7px}
+aside a{display:block;font:16px/1.32 Georgia,serif;color:var(--dim);padding:6px 8px 6px 16px;border-left:1px solid #523b26}
+aside a[aria-current],aside a:hover{color:#ffe0a6;border-color:#ffc56b;background:linear-gradient(90deg,#a16b2c33,transparent)}
+article{overflow-wrap:anywhere;line-height:1.65;font-size:19px}
+article+article{padding-top:46px;border-top:1px solid #704f32;margin-top:42px}
+.chapter{font-size:13px;color:#cfa573;margin:6px 0 8px}
+article h2{font-size:clamp(32px,3vw,46px);margin-bottom:20px;color:#ffe0a9}
+article h3{font-size:clamp(24px,2vw,30px);margin:2em 0 .65em}
+article h4{font-size:22px;margin:1.6em 0 .5em}
+article h2+h3{margin-top:24px}
+article p,article ul,article ol{margin:0 0 1em}
+article ol,article ul{padding-left:1.4em}
+article li{margin:.65em 0;padding-left:.3em}
+li::marker{font-weight:bold;color:#edc27f}
+strong{color:#ffe6bb;font-weight:700}
+.note,.calc{background:linear-gradient(100deg,#32221899,#2d201077);border-left:3px solid #bd884c;padding:18px 22px}
+.scroll{overflow:auto;margin:22px 0 28px;border:1px solid #60472d;scrollbar-width:thin}
+table{width:100%;border-collapse:collapse;font:17px/1.5 Georgia,serif}
+td,th{padding:11px 14px;text-align:left;vertical-align:top}
+td{border-top:1px solid #463323}
+td:first-child{color:#f5d399}
+tr:nth-child(even){background:#67472a1e}
+th{background:#302216;color:#f4d197;font-weight:bold}
+td+td,th+th{border-left:1px solid #423226}
+tbody tr:hover{background:#83502833}
+#operations table{font-size:16px;overflow-wrap:normal}
+#operations td{padding:8px 12px}
+#operations td:first-child{width:4em}
+#operations td:nth-child(2){min-width:11em;overflow-wrap:anywhere}
+#operations td:nth-child(3){min-width:13em;overflow-wrap:anywhere}
+#operations td:nth-child(4){min-width:8em;overflow-wrap:anywhere}
+code,kbd,pre{font: .84em/1.52 Consolas,'Liberation Mono',monospace}
+code{color:#eed6aa;background:#a1764b20;padding:.13em .25em}
+kbd{border:1px solid #715236;border-bottom-width:2px;background:#291e15;border-radius:4px;color:#f4dbaf;font-size:.81em;padding:1px 5px}
+.listing{margin:18px 0 24px;background:#0a0907;border:1px solid #59422a}
+.listing>div{background:#281d13;font:15px/1.6 Georgia,serif;color:#efd19b;padding:6px 17px}
+.listing button{color:#ffe4af;padding:2px 6px}
+.listing pre{padding:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+pre code{font:inherit;padding:0;background:none;color:#e9ddc9}
+.sample{display:block;margin:10px 0;font:16px/1.6 Consolas,monospace}
+.sample .icon{margin-right:12px}
+figure{margin:25px 0;padding:16px;background:#16120e;border:1px solid #6d4c30}
+figure svg{width:100%;display:block}
+figcaption{font-size:16px;color:#dfc69e;margin:10px 0 0;line-height:1.4;text-align:center}
+.calc,.filters{flex-wrap:wrap;gap:15px;align-items:center;margin:15px 0 30px}
+.calc h3{font-size:20px;flex-basis:100%;margin:0}
+.calc div{display:flex;flex-wrap:wrap;gap:14px}
+.calc input{width:8em;margin-left:6px}
+.calc output{color:#f8d493;flex-basis:100%}
+.filters input{flex:1;min-width:12em}
+.filters output{font-size:16px;color:#e1c192}
+.end{text-align:right;margin-top:32px;font-size:16px}
+footer{padding:26px 5%;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:15px;flex-wrap:wrap;font-size:16px}
+footer pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:70ch}
+dialog{background:var(--grain),#18110d;width:min(670px,94%);max-height:85dvh;border:1px solid #b7864d;box-shadow:0 12px 80px #000b;color:var(--cream);padding:24px}
+dialog::backdrop{background:#060403cf}
+dialog input{width:100%;margin:16px 0 9px}
+#close{font:30px/1 Georgia;color:var(--gold);padding:5px}
+#results{max-height:48dvh;overflow:auto}
+#results a{display:block;padding:13px 8px;text-decoration:none;border-top:1px solid #583e24;font-size:17px;line-height:1.45;overflow-wrap:anywhere}
+#results a:focus-visible{outline-offset:-2px}
+#results a:hover,#results a:focus-visible{background:#392818}
+#results span,#count{display:block;color:#dacbb4;font-size:16px}
+#count{margin-bottom:12px}
+
+@media(max-width:1120px){
+.wrap,.bar{width:93%}.bar{gap:14px}.commands{gap:12px}.search{width:190px}.book{gap:35px}
+.brand{font-size:18px}.brand small{font-size:9px;letter-spacing:2.55px}
+.brand img{width:44px;height:44px}nav{gap:20px}nav a{font-size:14px}
+.legend p{font-size:16px}.intro p{max-width:21em}
+}
+@media(max-width:930px){
+:root{--head:66px}.search{width:38px;border:none;box-shadow:none;background:none;justify-content:center;padding:0}.search kbd,.search span{display:none}.search .icon{width:21px}
+.menu{display:flex}.book{display:block;padding-top:25px;max-width:780px}
+aside{position:static;max-height:none;overflow:visible;margin-bottom:42px;padding:0}
+aside summary{font-size:17px}.asidehead button{display:none!important}.hero:before{background:linear-gradient(90deg,#090604e3 0%,#090604b5 39%,transparent 87%)}
+.hero .wrap{min-height:360px}.paths{padding-bottom:32px}.cards{gap:14px}
+.legend{padding:0 16px 16px}.legend h3{font-size:18px}.legend .icon{display:none}
+}
+@media(max-width:790px){
+nav{display:none}
+.wrap,.bar{width:90%}.hero .wrap{min-height:345px}.intro p{max-width:20em}.go{gap:21px}
+.cards{grid-template-columns:1fr}.cards a{display:grid;grid-template-columns:33% 1fr}.legend{align-self:center;padding:14px 18px}.legend h3{font-size:21px}.legend .icon{display:block}.scene{height:100%;min-height:120px}.scene:after{background:linear-gradient(90deg,transparent 71%,#160e08)}.scene img{position:absolute;inset:0}
+.paths h2{gap:14px}.paths h2:before,.paths h2:after{width:10vw}
+}
+@media(max-width:560px){
+:root{--head:62px}.brand{gap:7px;font-size:16px}.brand small{font-size:8px;letter-spacing:2.3px}.brand img{width:38px;height:38px}.commands{gap:10px}
+.js #printGuide{display:none!important}
+.hero .wrap{min-height:405px;align-items:end}.world{object-position:72% center}
+.hero:before{background:linear-gradient(0deg,#0b0705fa 3%,#0e0a06a8 52%,transparent 92%),linear-gradient(90deg,#0f0b096e,transparent 93%)}
+.intro{padding:104px 0 49px}.kicker{font-size:12px;gap:11px;letter-spacing:2.25px}.kicker:after{width:48px}
+h1{font-size:clamp(34px,10.3vw,54px);margin:13px 0}.intro p{font-size:18px;line-height:1.45;max-width:19em}
+.go{gap:17px;flex-wrap:wrap;margin-top:22px}.cta{gap:10px;padding:13px 17px;font-size:14px}.cta .icon{width:17px}.index{font-size:16px}
+.rail svg{width:184px;margin-top:-15px}
+.paths{padding-top:36px}.paths h2{font-size:23px;margin-bottom:20px;gap:10px}
+.cards a{grid-template-columns:30% 1fr}.legend h3{font-size:17px}.legend .icon{display:none}.legend p{font-size:15px;line-height:1.36}.legend{padding:16px 13px 16px 9px}.scene{min-height:116px}
+article{font-size:18px}article h2{font-size:30px}article h3{font-size:23px}article ol,article ul{padding-left:1.1em}
+td,th{padding:8px 9px}table{font-size:16px}table:has(th:nth-child(3)){min-width:470px}
+figure{padding:7px;overflow:auto}figure svg{min-width:495px}figcaption{text-align:left;font-size:15px}
+.sample{font-size:14px}.calc input{width:7em}.listing pre{padding:12px}.filters input{width:100%;min-width:0;flex:0 1 100%}
+dialog{padding:16px}#findTitle{font-size:22px}
+}
+@media(max-width:360px){.cta{padding:12px 14px}.cta .icon{display:none}.index{font-size:15px}.paths h2:before,.paths h2:after{width:6vw}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{
+:root{color-scheme:light}
+body,*{color:#111!important;background:none!important;box-shadow:none!important;text-shadow:none!important}
+body,article{font:11pt/1.4 Georgia,serif}header,.world,.go,.paths,.end,.rail,.skip,footer,aside,.js .interactive,dialog,.hero:before,.book:before,.listing>div{display:none!important}
+.book,.hero .wrap{display:block;min-height:0;padding:0;width:100%}.wrap{width:100%}.intro{padding:0 0 14pt}.intro p{max-width:none}
+h1{font-size:28pt}article h2{font-size:22pt}article h3{font-size:17pt}article h4{font-size:14pt}
+h1,h2,h3,h4,.chapter{break-after:avoid}article+article{break-before:page;border:none;padding:0;margin:0}
+.scroll{overflow:visible;border:none}table,#operations table,table:has(th:nth-child(3)){width:100%;font-size:9pt;min-width:0;overflow-wrap:anywhere;table-layout:fixed}td,th,#operations td{padding:3pt;border:1px solid #bbb;overflow-wrap:anywhere;min-width:0!important}
+#operations th:first-child{width:9%}#operations tr[hidden]{display:table-row!important}
+tr,figure,.listing{break-inside:avoid}
+figure{background:#17110e!important;print-color-adjust:exact}figure svg{min-width:0}figcaption{color:white!important}
+a{text-decoration:none}pre{white-space:pre-wrap}.note{border-color:#444}
+}
+
+@font-face{font-family:Cinzel;src:url("https://arcanum-renaissance.org/media/cinzel.ttf") format("truetype");font-weight:400 900;font-display:swap}
+:root{--grain:url("https://arcanum-renaissance.org/media/grain.svg")}
+/* Sharing your work */
+.share-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:12px 0 24px}
+.share-options.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.share-options a{display:flex;flex-direction:column;gap:10px;padding:17px 16px 15px;border:1px solid #8a643b;background:linear-gradient(125deg,#3b291a99,#1b110a77);text-decoration:none;color:var(--cream);font:17px/1.48 Georgia,serif}
+.share-options a:hover,.share-options a:focus-visible{border-color:var(--gold);background-color:#392614}
+.share-options a strong{color:var(--gold);font-size:20px;line-height:1.28}
+.share-options a b{margin-top:auto;padding-top:10px;border-top:1px solid #715032;color:var(--gold);font-size:16px}
+.share-options code{word-break:normal;overflow-wrap:anywhere;white-space:normal}
+#distribution ol li::marker{font-weight:bold;color:var(--gold)}
+@media(max-width:1110px) and (min-width:931px), (max-width:720px){.share-options,.share-options.two{grid-template-columns:1fr;gap:10px}.share-options a{padding:13px 15px;gap:5px}.share-options a b{border:0;padding:0}}
+@media print{.share-options{break-inside:avoid}.share-options a{padding:6pt;font-size:10pt;border-color:#aaa}.share-options a strong{font-size:12pt}.share-options a b{display:none}}
+/* End sharing */
+.cards.no-art .scene{display:none}
+.cards.no-art a{display:block}
+.cards.no-art .legend{padding:20px}
+.brand img[hidden],.world[hidden]{display:none}
+@media(max-width:600px){.hero:has(.world[hidden]) .intro{padding-top:36px}.hero:has(.world[hidden]) .wrap{min-height:0}}
+</style></head>
+<body id="top">
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+<symbol id="glass" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+<symbol id="print" viewBox="0 0 24 24"><path d="M6 8V3h12v5M6 17H2V8h20v9h-4M6 14h12v7H6zM17 11h1"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+<symbol id="menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></symbol>
+</svg>
+<a class="skip" href="#start">Skip to getting started</a>
+<header><div class="bar">
+<a class="brand" href="#top"><img src="https://arcanum-renaissance.org/media/seal.webp" width="52" height="52" alt=""><span>Arcanum<small>Renaissance</small></span></a>
+<nav aria-label="Guide sections"><a href="#top" aria-current="location">Overview</a><a href="#workspace">WorldEd</a><a href="#language">ScrEditor</a><a href="#shortcuts">Reference</a></nav>
+<div class="commands"><button type="button" class="search interactive" aria-label="Search the guide"><svg class="icon" aria-hidden="true"><use href="#glass"/></svg><span>Search the guide</span><kbd>/</kbd></button>
+<button type="button" id="printGuide" class="interactive" title="Print the guide" aria-label="Print the guide"><svg class="icon" aria-hidden="true"><use href="#print"/></svg></button><a href="#contents" class="menu" aria-label="Table of contents"><svg class="icon" aria-hidden="true"><use href="#menu"/></svg></a></div>
+</div><div id="progress"></div></header>
+<main>
+<section class="hero"><img class="world" alt="" src="https://arcanum-renaissance.org/media/tarant.webp">
+<div class="wrap"><div class="intro"><div class="kicker">WorldEd <i></i> ScrEditor</div>
+<h1>Editor’s Guide</h1>
+<p>Make a new adventure, change the Arcanum campaign or build a house for Edwin Harrow to sell.</p>
+<div class="go"><a class="cta" href="#start">Get started <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a><a class="index" href="#contents">Table of contents</a></div>
+</div></div><div class="rail"><svg xmlns="http://www.w3.org/2000/svg" width="270" height="52" viewBox="0 0 270 52">
+ <defs>
+ <linearGradient id="gold" x2="0" y2="1"><stop stop-color="#fff4b1"/><stop offset=".18" stop-color="#9d6026"/><stop offset=".42" stop-color="#f6c073"/><stop offset=".62" stop-color="#714015"/><stop offset=".85" stop-color="#e8a94b"/><stop offset="1" stop-color="#62320e"/></linearGradient>
+ <radialGradient id="gem" cx=".35" cy=".25" r=".75"><stop stop-color="#d1fbff"/><stop offset=".26" stop-color="#38c4e7"/><stop offset=".54" stop-color="#05749e"/><stop offset=".85" stop-color="#052738"/><stop offset="1" stop-color="#2ab9d1"/></radialGradient>
+ <g id="wing" fill="url(#gold)" stroke="#220f05" stroke-width=".7">
+ <path d="M0 26 77 23Q87 13 102 20L122 27 122 30C103 32 91 17 81 24L116 30Q96 29 86 31L0 27Z"/>
+ <path d="M125 14C101 42 79 30 88 24C91 22 96 24 93 27C100 28 110 24 115 18Q118 15 125 14M124 37Q100 30 108 17C112 10 101 11 103 16C100 14 106 5 111 11C117 19 99 23 125 32Z"/>
+ <path d="M90 26Q74 37 64 29L53 27Q68 25 74 31Z"/><circle cx="51" cy="26.4" r="3"/>
+ </g></defs>
+ <use href="#wing"/><use href="#wing" transform="translate(270 0) scale(-1 1)"/>
+ <path fill="url(#gold)" stroke="#241402" stroke-width="1.3" d="M135 1Q141 12 158 26Q141 40 135 51Q129 40 112 26Q129 12 135 1Z"/>
+ <circle cx="135" cy="26" r="14" fill="#211109" stroke="url(#gold)" stroke-width="3"/><circle cx="135" cy="26" r="10.5" fill="url(#gem)" stroke="#e5ab4f" stroke-width="1.4"/>
+ <path fill="none" stroke="#a9f7fe" stroke-opacity=".42" d="m125 26 10-10 10 10-10 10zM128 19l14 14m0-14-14 14"/>
+</svg></div></section>
+<section class="wrap paths" aria-labelledby="pick"><h2 id="pick">Choose a project</h2><div class="cards"><a href="#create-a-standalone-adventure"><div class="scene"><img src="https://arcanum-renaissance.org/media/thumb/map.webp" alt=""></div><div class="legend"><h3>Create a module<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></h3><p>Lay a trail and place a chest on your first map.</p></div></a><a href="#create-a-campaign-mod"><div class="scene"><img src="https://arcanum-renaissance.org/media/thumb/journal.webp" alt=""></div><div class="legend"><h3>Make a campaign mod<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></h3><p>Add a hidden chest and package the change for players.</p></div></a><a href="#build-a-house-for-sale"><div class="scene"><img src="https://arcanum-renaissance.org/media/thumb/streets.webp" alt=""></div><div class="legend"><h3>Build a house<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></h3><p>Choose a plot and test the sale with Edwin Harrow.</p></div></a></div></section>
+<div class="wrap book"><aside id="contents"><div class="asidehead"><h2>Contents</h2><button class="interactive" type="button" title="Search the guide" aria-label="Search the guide"><svg class="icon" aria-hidden="true"><use href="#glass"/></svg></button></div>
+<details open><summary><span>01</span>Getting started</summary><div><a href="#start">Overview</a><a href="#open-your-first-project">Open your first project</a><a href="#setup">Game files and optional tools</a><a href="#before-you-place-anything">Before you place anything</a><a href="#build-the-editors">Build the editors from source</a></div></details><details ><summary><span>02</span>WorldEd workspace</summary><div><a href="#workspace">Overview</a><a href="#maps-and-modules">Maps and modules</a><a href="#the-map-window">The map window</a><a href="#navigate-and-search">Navigate and search</a><a href="#find-a-campaign-landmark">Find a campaign landmark</a><a href="#tile-to-sector">Tile to sector</a></div></details><details ><summary><span>03</span>Objects and terrain</summary><div><a href="#tools">Overview</a><a href="#choose-a-tool">Choose a tool</a><a href="#edit-groups-and-inventories">Edit groups and inventories</a><a href="#paint-a-shoreline">Paint a shoreline</a><a href="#scatter-scenery">Scatter scenery</a><a href="#build-and-reuse-a-room">Build and reuse a room</a><a href="#set-up-a-guard">Set up a guard</a><a href="#edit-scripts-and-sector-settings">Edit scripts and sector settings</a></div></details><details ><summary><span>04</span>Testing and recovery</summary><div><a href="#testing">Overview</a><a href="#check-and-recover-work">Check and recover work</a><a href="#test-a-change-in-game">Test a change in game</a><a href="#recover-a-draft">Recover a draft</a><a href="#troubleshooting">Troubleshooting</a></div></details><details ><summary><span>05</span>Project walkthroughs</summary><div><a href="#projects">Overview</a><a href="#create-a-standalone-adventure">Create a standalone adventure</a><a href="#create-a-campaign-mod">Create a campaign mod</a><a href="#build-a-house-for-sale">Build a house for sale</a><a href="#give-a-reward-once">Give a reward once</a><a href="#connect-two-maps">Connect two maps</a><a href="#review-a-proposed-change">Review a proposed change</a></div></details><details ><summary><span>06</span>ScrEditor</summary><div><a href="#language">Overview</a><a href="#choose-a-document">Choose a document</a><a href="#read-a-compiled-script">Read and edit a compiled script</a><a href="#edit-structured-code">Edit code and update references</a><a href="#follow-a-dialogue-call">Follow a dialogue call</a><a href="#sample-files">Sample files</a><a href="#create-a-chest-that-pays-once">Create a chest that pays once</a><a href="#language-essentials">Language essentials</a><a href="#read-a-value-from-the-engine">Read a value from the engine</a><a href="#connect-a-conversation-to-a-reward">Connect a conversation to a reward</a><a href="#edit-native-instructions-and-defaults">Edit native instructions and defaults</a><a href="#work-with-worlded">Work with WorldEd</a><a href="#build-and-verify-from-a-terminal">Build and verify from a terminal</a><a href="#screditor-shortcuts">ScrEditor shortcuts</a></div></details><details ><summary><span>07</span>Sharing your work</summary><div><a href="#distribution">Choose a format</a><a href="#campaign-change">Campaign update</a><a href="#export-the-change-from-worlded">Export from WorldEd</a><a href="#prepare-the-zip-and-review-files">Prepare both outputs</a><a href="#share-the-zip">Share the ZIP</a><a href="#standalone-renaissance-mod">Install a mod</a><a href="#pull-request">Submit a campaign PR</a><a href="#custom-module">Standalone module</a><a href="#edwin-harrow-property">Edwin Harrow property</a><a href="#test-a-house-before-distribution">Test a purchase</a><a href="#recover-a-campaign-save">Recover a campaign save</a></div></details><details ><summary><span>08</span>Keyboard shortcuts</summary><div><a href="#shortcuts">Overview</a><a href="#worlded-shortcuts">WorldEd shortcuts</a></div></details><details ><summary><span>09</span>Tool reference</summary><div><a href="#tool-reference">Overview</a><a href="#camera-and-palette">Camera and palette</a><a href="#sector-terrain-and-map-files">Sector terrain and map files</a><a href="#selection-travel-and-scripts">Selection, travel and scripts</a><a href="#objects-inventories-and-characters">Objects, inventories and characters</a><a href="#construction-and-tools">Construction and tools</a><a href="#limitations">Limitations</a></div></details><details ><summary><span>10</span>Script reference</summary><div><a href="#operations">Overview</a><a href="#events">Events</a><a href="#conditions">Conditions</a><a href="#actions">Actions</a></div></details>
+</aside>
+<div id="chapters"><article id="start"><div class="chapter">Chapter 01</div><h2>Getting started</h2><p>Use <strong>WorldEd</strong> to place objects and edit maps. Use <strong>ScrEditor</strong> to decide what happens when someone opens a chest, steps on a tile or starts a conversation.</p>
+<h3 id="open-your-first-project">Open your first project</h3>
+<ol>
+<li>On Windows, extract <code>worlded-renaissance-win.zip</code> to a folder outside the game. Keep both editors, this guide and the accompanying folders together. If you have the source code instead, <a href="#build-the-editors">build the editors</a>.</li>
+<li>Run <code>worlded-renaissance-v2.exe</code>. If prompted, select a test copy of your game containing <code>arcanum1.dat</code> and <code>modules/</code>. Use a playable Renaissance installation for in-game tests.</li>
+<li>In <strong>Open project</strong>, choose a project from the table below. If you’re new to WorldEd, start with <a href="#create-a-standalone-adventure">Willow Trail</a>. You’ll draw a path, place a chest and walk the route with a new character.</li>
+</ol>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Project</th>
+<th>Choose</th>
+<th>What happens when you save</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#create-a-standalone-adventure">Your own adventure</a></td>
+<td>+ New module</td>
+<td>WorldEd writes the map to your working module.</td>
+</tr>
+<tr>
+<td><a href="#create-a-campaign-mod">A change to the main story</a></td>
+<td>Arcanum campaign</td>
+<td><kbd>Ctrl+S</kbd> opens a review. Export the changes you want players to receive.</td>
+</tr>
+<tr>
+<td><a href="#build-a-house-for-sale">A property for sale</a></td>
+<td>Edwin Harrow</td>
+<td>Use <strong>Export for review…</strong> to write the scene and its catalog entry to a fresh folder.</td>
+</tr>
+</tbody>
+</table></div>
+<p class="note"><strong>Before editing</strong> · Use a working copy and disposable saves. Direct edits to a module can affect existing saves. For the main campaign, choose <strong>Arcanum campaign</strong> and export a world update. Save or export before switching projects.</p>
+<h3 id="setup">Game files and optional tools</h3>
+<ul>
+<li><strong>WorldEd resources.</strong> The original <code>WorldEd.exe</code> from Arcanum 1.0.7.4 supplies additional menus and property sheets. WorldEd looks in parent folders and checks the file before reading it. If menus are missing, use <strong>File → Load WorldEd resources</strong> and select that file. You never need to run it.</li>
+<li><strong>ScrEditor.</strong> Choose <strong>Open in ScrEditor</strong> next to a script in WorldEd, or start <code>screditor-renaissance.exe</code>. Use <strong>File → Open project folder…</strong> for your working files and <strong>Select game folder…</strong> for game resources.</li>
+<li><strong>Python.</strong> Install Python 3 for campaign package checks, installation and the house purchase test. On Windows, make sure <code>python</code> or <code>py</code> runs it. Use the same command throughout this guide.</li>
+<li><strong>Working offline.</strong> The text, search and examples work locally. The artwork and title font load from <a href="https://arcanum-renaissance.org/">arcanum-renaissance.org</a> when you’re online.</li>
+</ul>
+<h3 id="before-you-place-anything">Before you place anything</h3>
+<ul>
+<li>A <strong>module</strong> contains maps, rules and resources. Each map has its own ID. A jump connects one map to another.</li>
+<li>A <strong>tile</strong> is a position on a map. A <strong>sector</strong> contains 64 × 64 tiles. The <a href="#tile-to-sector">sector calculator</a> shows which sector a tile belongs to.</li>
+<li>A <strong>prototype</strong> supplies defaults for a kind of object. An <strong>instance</strong> is one copy on your map. Change the instance when only one chest should be locked.</li>
+<li>An <strong>event</strong> determines when a script runs. Attach a chest script to <strong>Use</strong> and an NPC conversation to <strong>Dialog</strong>.</li>
+</ul>
+<h3 id="build-the-editors">Build the editors from source</h3>
+<p>Skip this section if you extracted the Windows ZIP. To compile the native editors on Windows, Linux or macOS, install Rust with Cargo and open a terminal in the <a href="https://github.com/adraenor/arcanum-modern">Renaissance source folder</a> containing <code>Cargo.toml</code>.</p>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">cargo build --locked --release -p worlded-renaissance-v2 -p screditor-renaissance
+</code></pre></div>
+<p>The executables appear in <code>target/release/</code>. In the examples below, replace <code>GAME_DIR</code> with the path to your game and <code>MODULE</code> and <code>MAP</code> with installed names. Run one command at a time. On Windows, the executable names end in <code>.exe</code>.</p>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">./target/release/worlded-renaissance-v2 --game "GAME_DIR" --module "MODULE" --map "MAP"
+./target/release/worlded-renaissance-v2 --game "GAME_DIR" --campaign
+./target/release/worlded-renaissance-v2 --game "GAME_DIR" --house
+./target/release/screditor-renaissance --game "GAME_DIR" --module Arcanum examples/scripts
+</code></pre></div>
+<p>To specify the original editor resources at launch, add <code>--reference "PATH_TO_WORLDED_EXE"</code> to a WorldEd command.</p>
+<div class="end"><a href="#top">Back to top ↑</a></div></article><article id="workspace"><div class="chapter">Chapter 02</div><h2>WorldEd workspace</h2><h3 id="maps-and-modules">Maps and modules</h3>
+<p>Work on a copy of a module. Direct map edits can make existing saves
+incompatible.</p>
+<ol>
+<li>Choose <strong>+ New module</strong>, enter a name and select <strong>Create module</strong> to
+start from the game template. <strong>Allow multiplayer</strong> adds <code>mp.txt</code>.</li>
+<li><strong>File → Open map…</strong> loads a map. <strong>File → New map…</strong> lets you choose
+dimensions and base terrain. Each sector contains 64 × 64 tiles.</li>
+<li>Pick a prototype from the library. Right-click a free tile to inspect
+sector properties or choose <strong>Set as start location</strong>.</li>
+<li><strong>Save</strong> writes working files to <code>modules/&lt;module&gt;/maps</code> and updates
+<code>rules/maplist.mes</code> when needed. <strong>Save as…</strong> takes a new map name.
+<strong>Revert</strong> reloads the saved map and discards current edits.</li>
+<li>Closing or switching a saved module can offer to build its <code>.dat</code> archive
+once a start location exists. WorldEd asks before replacing an archive
+and verifies the contents entry by entry. Loose working files take
+precedence. Vormantown and modules with <code>.patch0</code> through <code>.patch9</code>
+keep changes as loose files. Archives exclude Save, Players and TIGCache.</li>
+</ol>
+<p>To remove a map, close its tab and open another saved map in the module.
+In <strong>File → Open map…</strong>, select the map to remove and choose <strong>Delete map…</strong>.
+Check incoming jump points before confirming. Other map IDs stay unchanged.
+Set a new start location if you removed the starting map.</p>
+<p><strong>Tools → Generate town maps</strong> can produce missing plans or rebuild them
+all. At the replacement prompt, <strong>No</strong> keeps existing plans. <strong>Yes</strong> asks
+for a final confirmation before rebuilding. Progress counts empty areas
+even when they produce no BMP file.</p>
+<h3 id="the-map-window">The map window</h3>
+<p>The <strong>Library</strong> lists what you can place. The <strong>Inspector</strong> shows the active tool, tile and selection. Open <strong>Activity</strong> below the map to review changes, check routes and investigate errors.</p>
+<h3 id="navigate-and-search">Navigate and search</h3>
+<p><kbd>Ctrl+N</kbd> starts a map. <kbd>Ctrl+O</kbd> opens the map picker. Use <strong>+ Open map</strong>
+to bring another map into the workspace. Each tab has its own camera,
+history and pending changes. Check the tab before using <kbd>Ctrl+S</kbd>.
+In a module it saves a map. In the campaign it opens the change review.</p>
+<p><strong>View → Workspace</strong> controls the library, inspector, activity panel,
+side-panel positions, UI scale, keyboard layout, pan speed and edge speed.
+Set edge speed to zero to disable edge scrolling. On a small display,
+switch between <strong>Library</strong> and <strong>Inspector</strong> in the footer. Press <kbd>Tab</kbd>
+to hide or restore the panels. The <strong>Overview</strong> can expand into a larger
+map. Choose <strong>View → Light theme</strong> for a brighter workspace. WorldEd remembers the setting.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Goal</th>
+<th>Control</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pan without changing tools</td>
+<td>Middle drag or <kbd>Space</kbd> and left drag</td>
+</tr>
+<tr>
+<td>Pan with keys</td>
+<td>Numeric keypad with Num Lock on, <kbd>WASD</kbd> or <kbd>ZQSD</kbd>. Hold <kbd>Shift</kbd> to speed up or <kbd>Alt</kbd> to slow down.</td>
+</tr>
+<tr>
+<td>Inspect detail</td>
+<td>Scroll over the target to zoom from 25% to 400%, subject to display limits. <kbd>Ctrl+0</kbd> resets zoom.</td>
+</tr>
+<tr>
+<td>Locate a tile</td>
+<td><kbd>Ctrl+G</kbd>, enter X and Y, then <kbd>Enter</kbd>. <kbd>F</kbd> centers on the selection or current location.</td>
+</tr>
+<tr>
+<td>Visit a settlement</td>
+<td>In the campaign use <kbd>Ctrl+M</kbd> and the <a href="#find-a-campaign-landmark">atlas</a>.</td>
+</tr>
+<tr>
+<td>Keep a viewpoint</td>
+<td><kbd>Ctrl+1</kbd> through <kbd>Ctrl+9</kbd> stores a bookmark. Tap the digit to return. Manage slots under <strong>View → Bookmarks</strong>.</td>
+</tr>
+<tr>
+<td>Revisit views</td>
+<td><kbd>Alt+Left</kbd> or <kbd>Alt+Right</kbd> with no object selected. With a selection the same keys nudge the objects.</td>
+</tr>
+<tr>
+<td>Find content</td>
+<td><kbd>Ctrl+P</kbd> searches the project. Try a map name, prototype, script number, coordinates or <code>global(41)</code>.</td>
+</tr>
+<tr>
+<td>Find an action</td>
+<td><kbd>Ctrl+Shift+P</kbd> opens commands. Try <strong>Switch projection</strong>, <strong>Toggle grid</strong>, <strong>Toggle roofs</strong> or a tool name.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Finish typing in a field before using map shortcuts. Holding a number can
+pan the view even when tapping the same key recalls a bookmark. Map tiles
+use absolute X and Y. Sector coordinates are the integer parts of X/64 and
+Y/64. A pixel offset affects drawing within a tile. It does not identify a
+different tile.</p>
+<h3 id="find-a-campaign-landmark">Find a campaign landmark</h3>
+<p>Use the WorldEd atlas to move the editor view to a location
+on Arcanum’s outdoor map. Browsing the atlas leaves the campaign unchanged.</p>
+<ol>
+<li>Open <strong>Arcanum campaign</strong> and choose <strong>View → World map…</strong> (<kbd>Ctrl + M</kbd>).</li>
+<li>Search by place name, landmark ID or sector. For example, to find <strong>Tarant</strong>
+in the base campaign, enter <code>#21</code> or <code>972, 1026</code> (west then south).</li>
+<li>Check the destination name and coordinates. Results include matches in descriptions as well as names.</li>
+<li>Click the destination or use <kbd>↑</kbd> and <kbd>↓</kbd> to select it and press <kbd>Enter</kbd>.
+Press <kbd>Esc</kbd> to close the atlas without moving the editor view.</li>
+</ol>
+<p>Scroll to zoom and drag to pan. <strong>Fit</strong> shows the whole map. When the outdoor
+map is open, <strong>Current view</strong> centers the atlas on the blue marker that shows
+your position in the editor.</p>
+<p>Click a landmark on the map to visit its arrival tile. If the landmark only
+specifies a sector, WorldEd takes you to the center of that sector. To visit
+a sector without a landmark, double-click an empty spot in the sector.</p>
+<h4 id="tile-to-sector">Tile to sector</h4>
+<p>Enter the tile coordinates shown in WorldEd to find the sector and its boundaries. A tile on a boundary can have neighbors in the next sector.</p>
+<div class="calc interactive"><div><label>Tile X <input type="number" id="tx" min="0" max="2147483647" value="62810"></label><label>Tile Y <input type="number" id="ty" min="0" max="2147483647" value="64024"></label></div><output for="tx ty" id="sector" aria-live="polite"></output></div>
+<div class="end"><a href="#top">Back to top ↑</a></div></article><article id="tools"><div class="chapter">Chapter 03</div><h2>Objects and terrain</h2><h3 id="choose-a-tool">Choose a tool</h3>
+<p>The <strong>Tools</strong> menu groups tools by task. <strong>Select</strong> and <strong>Erase</strong> are
+available in every group. To inspect overlapping sprites, use <kbd>Alt+click</kbd>.
+Hover over a row to highlight its object. Depending on the tile, you can
+also reach its script, light, jump point or ground from the list.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Group</th>
+<th>Tool</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Edit</td>
+<td>Script</td>
+<td>Click a tile to edit the ground script. Use an object’s event list for object scripts.</td>
+</tr>
+<tr>
+<td>Edit</td>
+<td>Jump</td>
+<td>Choose a destination map and arrival tile. Verify the return trip.</td>
+</tr>
+<tr>
+<td>Edit</td>
+<td>Block</td>
+<td>Mark tiles that movement must avoid. Confirm the result with collision display and an access check.</td>
+</tr>
+<tr>
+<td>Build</td>
+<td>Structure</td>
+<td>Choose a style and drag a room or draw one wall.</td>
+</tr>
+<tr>
+<td>Build</td>
+<td>Door, Window, Arch</td>
+<td>Aim at a straight wall. Inspect the opening preview before placing it.</td>
+</tr>
+<tr>
+<td>Build</td>
+<td>Damage</td>
+<td>Target a wall, opening or object. Check the resulting breach and any dropped contents.</td>
+</tr>
+<tr>
+<td>Environment</td>
+<td>Ground</td>
+<td>Choose a material and brush shape. The preview includes neighboring transitions.</td>
+</tr>
+<tr>
+<td>Environment</td>
+<td>Scenery</td>
+<td>Place individual props or use <strong>Scatter</strong> to distribute scenery along a path.</td>
+</tr>
+<tr>
+<td>Environment</td>
+<td>Container</td>
+<td>Place a chest or other storage object, then inspect its inventory and lock.</td>
+</tr>
+<tr>
+<td>Environment</td>
+<td>Trap</td>
+<td>Place the trap on its tile and test the trigger in game.</td>
+</tr>
+<tr>
+<td>Environment</td>
+<td>Facade</td>
+<td>Choose a facade by its available art and check how it covers the underlying scene.</td>
+</tr>
+<tr>
+<td>Environment</td>
+<td>Light</td>
+<td>Choose a light shape and color. Review it at night and check its position.</td>
+</tr>
+<tr>
+<td>Items</td>
+<td>Generic, Weapon, Armor, Food, Written, Scroll, Ammo, Gold, Key</td>
+<td>Choose a prototype and variant. For gold set the amount before placing. Check equipment, text or key properties as appropriate.</td>
+</tr>
+<tr>
+<td>Critters</td>
+<td>NPC</td>
+<td>Place a character and edit its instance, equipment, events and route.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Find a prototype.</strong> Choose a tool and a category, then search the library by name or ID. Choose <strong>All</strong> to search beyond the category, including unassigned prototypes. Enable <strong>All types</strong> to include other object types. Use <strong>Variants</strong> to compare appearances.</p>
+<p>The library’s <strong>…</strong> menu can load names from another game folder. Choose <strong>Use this edition only</strong> to clear the extra names. The current module supplies the artwork.</p>
+<p><strong>Organize favorites.</strong> Right-click a thumbnail to toggle a favorite. Under
+<strong>Collections</strong>, create or choose a group. <kbd>Shift+click</kbd> thumbnails to
+change membership. Leave the collection with <strong>×</strong>. Remove an empty
+collection from its menu.</p>
+<p><strong>Place and sample.</strong> Select a thumbnail, point at the map, then click once
+per copy. <kbd>R</kbd> rotates the preview, <kbd>Shift+R</kbd> reverses the direction.
+Hold <kbd>I</kbd> and click to sample an object with its instance settings or a
+ground material. Check the sample before placing copies. <kbd>Esc</kbd> returns to
+selection and cancels an active stroke. If placement warns that the tile is
+blocked, inspect the cause. <kbd>Alt</kbd> overrides that warning for intentional
+placement. Check access afterward.</p>
+<p>If a thumbnail shows <strong>?</strong>, hover over it to read the resource error.
+Check the selected module, its archives and the requested art ID. A missing
+graphic does not mean the underlying object is absent. Inspect the tile
+before placing another copy.</p>
+<h3 id="edit-groups-and-inventories">Edit groups and inventories</h3>
+<ol>
+<li><strong>Select</strong> an object, <kbd>Shift+click</kbd> to extend the selection or drag a
+rectangle. Double-click an object for its full sheet. Right-click for
+contextual actions. Inspect the object ID when two copies look alike.</li>
+<li>Drag to move or hold <kbd>Ctrl</kbd> while dragging to copy. Disable <strong>Snap to
+tile centre</strong> for free positioning in isometric view. Use arrow keys for
+single-tile movement and <kbd>Alt+Arrow</kbd> for one-pixel offsets.</li>
+<li>Use <kbd>R</kbd> or <kbd>Shift+R</kbd> to rotate, <kbd>Ctrl+D</kbd> to duplicate and <kbd>Delete</kbd>
+to remove. <kbd>Ctrl+C</kbd>, <kbd>Ctrl+X</kbd> and <kbd>Ctrl+V</kbd> copy, cut and paste.
+Point at the destination before pasting.</li>
+<li>In <strong>Properties</strong>, filter for a common field. <strong>≠</strong> means the selection
+contains different values. The last selected value is shown. Editing a
+common field affects the whole group. <strong>Reset</strong> restores each object’s
+inherited value. <strong>Last object's properties…</strong> opens just that instance.</li>
+</ol>
+<p class="note"><strong>Prototype changes have wider effects.</strong> Choose <strong>Edit prototype</strong> only
+when changing defaults across the module. Review inherited fields and the
+affected maps and inventories. Explicit instance overrides survive. Writing
+a prototype takes effect immediately and sits outside map undo. In the
+campaign, use <strong>View prototype</strong> to inspect defaults.</p>
+<p>To stock a chest, drag one item onto the container. To equip an NPC, hold
+<kbd>Shift</kbd> when dropping a compatible item on the character. Check the
+inventory and any displaced equipment. Confirm both the inventory window
+and its parent sheet. A destroyed container may leave items or a pile on
+the ground. Inspect the tile before clearing it.</p>
+<h3 id="paint-a-shoreline">Paint a shoreline</h3>
+<p>For a shoreline, work one tile at a time. For the base landscape of an unbuilt module, use <a href="#sector-terrain-and-map-files">Sector terrain</a> instead.</p>
+<ol>
+<li>Find a grassy area on a test map. Choose <strong>Tools → Environment → Ground</strong>, select deep water (<code>dwr</code>) and choose <strong>Brush</strong>.</li>
+<li>Leave <strong>Manual edges</strong> off. Hold <kbd>Ctrl</kbd> and scroll to set the width from 1 to 64 tiles. Release <kbd>Ctrl</kbd> before painting.</li>
+<li>Drag a short channel through the grass. Inspect the preview along both banks and release to paint. Leave space for the surrounding tiles to form the banks.</li>
+</ol>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Shape or setting</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Brush</td>
+<td>Paint a continuous stroke.</td>
+</tr>
+<tr>
+<td>Line, Rectangle, Circle</td>
+<td>Drag between the defining points and review the outline.</td>
+</tr>
+<tr>
+<td>Polygon</td>
+<td>Click successive corners, double-click to finish or press <kbd>Esc</kbd> to cancel.</td>
+</tr>
+<tr>
+<td>Flood fill</td>
+<td>Fill connected tiles of the starting material. Check the boundary first.</td>
+</tr>
+<tr>
+<td>Replace in rectangle</td>
+<td>Change matching material from the first tile within the dragged rectangle.</td>
+</tr>
+<tr>
+<td>Capture stamp, Place stamp</td>
+<td>Drag over a pattern to copy its ground, then switch to placement.</td>
+</tr>
+<tr>
+<td>Manual edges</td>
+<td>Limit the stroke to the target cells. Hold <kbd>Ctrl</kbd> to skip neighboring transitions for a stroke.</td>
+</tr>
+<tr>
+<td>Repair edges</td>
+<td>Drag over an area to rebuild transitions. Compare the result before saving.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Press <kbd>F7</kbd> after crossing a sector boundary. For a flagged seam, choose
+<strong>Preview repair</strong> in <strong>Problems</strong>. Each proposed corner must agree with the
+three neighboring tiles. Choose <strong>Apply repair</strong> for the single tile or
+<strong>Cancel</strong> to preserve an intentional edge. Review both sides of the border.</p>
+<h4 id="scatter-scenery">Scatter scenery</h4>
+<p>Choose a scenery collection, enable <strong>Scatter</strong>, then adjust radius,
+density, spacing and rotation. <strong>Shuffle</strong> changes the seed. Compare the
+result, especially near entrances. Use the same seed and brush
+settings to repeat a layout on an unchanged map. The brush skips occupied
+tiles, blockers, jumps and scripted ground. Check paths after each stroke.</p>
+<h3 id="build-and-reuse-a-room">Build and reuse a room</h3>
+<ol>
+<li>Select <strong>Structure</strong> and a building style. Drag diagonally across the
+intended room. Hold <kbd>Shift</kbd> or choose <strong>Single wall</strong> for a wall.</li>
+<li>Inspect the snapped bounds. Adjust <strong>Width</strong> and <strong>Depth</strong> and use
+<strong>Hide roofs temporarily</strong> to see inside. Keep <strong>Clear contents</strong> off
+to preserve furnishings and characters. Press <kbd>Enter</kbd> to build or
+choose <strong>Cancel</strong>.</li>
+<li>Select <strong>Door</strong>, <strong>Window</strong> or <strong>Arch</strong> and point at a straight wall.
+Click to insert the opening. Click again to cycle supported variants.
+Check the wall joints and walkable space on both sides.</li>
+<li>Furnish the room. To reuse the objects, select them and press <kbd>Ctrl+C</kbd>.
+To include terrain, draw a rectangle and choose <strong>Edit → Clipboard and
+prefabs → Copy area including terrain</strong>.</li>
+<li>Choose <strong>Save prefab…</strong> and pick a new <code>.weprefab</code> file. In another
+location choose <strong>Load prefab…</strong>, point at the destination and press
+<kbd>Ctrl+V</kbd>. Verify doors, lights, inventories, scripts and access on
+the pasted copy. Prefab files must be at most 32 MiB to load.</li>
+</ol>
+<h3 id="set-up-a-guard">Set up a guard</h3>
+<p>Choose <strong>NPC</strong>, place the guard, then open the instance sheet.
+Configure the level scheme before manual adjustments. Confirming <strong>Level…</strong>
+can recalculate statistics, skills, spells and damage even at the same level.
+Use <strong>Cancel</strong> when only inspecting it.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Sheet</th>
+<th>Check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Basic Stats, Derived Stats, Hit Points</td>
+<td>Review base values, effective values and existing damage.</td>
+</tr>
+<tr>
+<td>Skills, Spells</td>
+<td>Check attributes and training requirements. Changing a spell may change earlier or later spells in its school.</td>
+</tr>
+<tr>
+<td>Inventory</td>
+<td>Check equipment slots, ammunition and carried weight.</td>
+</tr>
+<tr>
+<td>Generator</td>
+<td>Set activity period, frequency, simultaneous count and optional lifetime limit.</td>
+</tr>
+<tr>
+<td>Scripts</td>
+<td>Select an event for each behavior. A dialogue and a use interaction are distinct events.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Right-click the NPC and choose <strong>Waypoints</strong>. Click walkable tiles in order, then right-click to finish. Test the route in both directions. Use <strong>Clear waypoints</strong> to remove it. To assign this NPC as a property guard, select it in the <a href="#build-a-house-for-sale">Edwin Harrow listing</a>.</p>
+<h3 id="edit-scripts-and-sector-settings">Edit scripts and sector settings</h3>
+<ul>
+<li><strong>Tile.</strong> Choose <strong>Attach script…</strong> in the inspector. To inspect an existing attachment, click it with <strong>Select</strong>. Drag it to move it. To reuse its flags and counters, choose <strong>Scripts → Tile script</strong> and click an empty tile. Hold <kbd>Shift</kbd> to replace an existing attachment. Review and click <strong>Apply</strong>.</li>
+<li><strong>Object.</strong> Double-click the object, choose <strong>Scripts</strong> and select an event. A number in brackets identifies the attached script. Use <strong>Open in ScrEditor</strong> to edit it or <strong>Dialogue…</strong> to open its conversation. For an unused ID, choose <strong>Create in ScrEditor</strong>. Confirm both the script and the object sheet.</li>
+<li><strong>Sector.</strong> Right-click a free tile to inspect the sector script, ambience,
+music, lighting, aptitude, town map and world travel settings. Confirm the
+parent sheet after editing nested controls.</li>
+</ul>
+<p><strong>Reset locals</strong> copies initial flags and counters from the SCR header.
+<strong>Detach</strong> removes the attachment. Check <strong>Find uses</strong> in ScrEditor before
+replacing shared behavior. See <a href="#language">scripts and dialogues</a>.</p>
+<div class="end"><a href="#top">Back to top ↑</a></div></article><article id="testing"><div class="chapter">Chapter 04</div><h2>Testing and recovery</h2><h3 id="check-and-recover-work">Check and recover work</h3>
+<p><strong>Inspector → Layers</strong> separates visibility, focus and protection. <strong>Show</strong>
+controls drawing. <strong>Focus</strong> isolates a layer and <strong>Dim others</strong> keeps visual
+context. <strong>Lock</strong> protects a layer during editing. <strong>Unlock all</strong> removes
+locks. If a composite edit touches a locked layer it fails as a unit.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Activity tab</th>
+<th>When to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>History</td>
+<td>Review the operations on this tab. <kbd>Ctrl+Z</kbd> undoes a gesture. <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> redoes it.</td>
+</tr>
+<tr>
+<td>Changes</td>
+<td>Click <strong>Compare</strong> and switch between <strong>Original</strong>, <strong>Edited</strong> and <strong>Highlight differences</strong>. Click coordinates to visit a change. <kbd>Esc</kbd> leaves the read-only preview.</td>
+</tr>
+<tr>
+<td>Scripts</td>
+<td>Open ScrEditor and inspect script connections.</td>
+</tr>
+<tr>
+<td>Problems</td>
+<td>Run <kbd>F7</kbd>, advance with <kbd>F8</kbd> and inspect the reported tile or script.</td>
+</tr>
+<tr>
+<td>Access</td>
+<td>Select a tile, choose <strong>Set start</strong>, select a destination and click <strong>Find path to tile</strong>. Repeat with <strong>Closed doors</strong>. <strong>Clear</strong> removes the overlay.</td>
+</tr>
+<tr>
+<td>Script trace</td>
+<td>Inspect conditions, counters and variables while testing. Resume the trace after pausing.</td>
+</tr>
+<tr>
+<td>Agents</td>
+<td>Review local proposals and accept or decline each one.</td>
+</tr>
+</tbody>
+</table></div>
+<p>For a campaign export, select entries under <strong>Changes</strong>. Use <strong>All</strong> or
+<strong>None</strong> to start a selection, then <strong>Preview selection</strong> to see only the
+checked changes over the original. <strong>Export selected…</strong> writes a new package.
+<strong>Revert selected</strong> removes the checked edits from the working map and can
+be undone. Follow the <a href="#create-a-campaign-mod">campaign scenario</a>
+before distribution.</p>
+<h4 id="test-a-change-in-game">Test a change in game</h4>
+<p>Choose a character and hour under <strong>Project → Test settings</strong>. Save a newly
+created map once so it has a registered ID. Press <kbd>F5</kbd> to start at the
+view center or <kbd>Ctrl+F5</kbd> to start under the pointer. The test uses a
+temporary installation and separate saves with the active map’s current
+edits. Sector deletions represented by <code>.sec.del</code> cannot be tested this way.
+Stop with <kbd>Shift+F5</kbd> and use the reported player position to revisit a site.</p>
+<h4 id="recover-a-draft">Recover a draft</h4>
+<p>After an interruption, reopen the same module. <strong>Restore</strong> opens the draft
+as unsaved work. Review it before saving. <strong>Later</strong> keeps the draft for a
+future session, which is useful when another editor is running. <strong>Discard
+copy</strong> deletes the recovery copy. If the original map changed, the editor
+keeps the recovery copy and refuses to apply it over a different baseline.</p>
+<h3 id="troubleshooting">Troubleshooting</h3>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>First checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The keypad does not pan the map.</td>
+<td>Turn on Num Lock. Finish editing the active field and click back on the map with <strong>Select</strong>. See <a href="#navigate-and-search">navigation controls</a>.</td>
+</tr>
+<tr>
+<td>The prototype list seems too short.</td>
+<td>Clear the search, leave the current collection and choose <strong>All</strong>, then <strong>All types</strong>. Check unassigned categories and <a href="#choose-a-tool">variants</a>.</td>
+</tr>
+<tr>
+<td>Grass stops abruptly at water.</td>
+<td>Check <strong>Manual edges</strong> and release <kbd>Ctrl</kbd>. Preview <a href="#paint-a-shoreline">shoreline repairs</a> across both sides of the sector boundary.</td>
+</tr>
+<tr>
+<td>A room or prefab refuses to place.</td>
+<td>Look for a locked layer or an object under the footprint. In house mode, check the plot boundary, including the edges of the terrain.</td>
+</tr>
+<tr>
+<td>A character can enter a building in the editor but cannot get inside during play.</td>
+<td>Repeat the access test with closed doors. Test key ownership and scripts with the actual character.</td>
+</tr>
+<tr>
+<td>ScrEditor opens an unexpected resource.</td>
+<td>Compare the project and game entries for that ID. A local source can take precedence. Check <a href="#work-with-worlded">Find uses</a>.</td>
+</tr>
+<tr>
+<td>A dialogue opens the wrong instruction after a script edit.</td>
+<td>Build the <a href="#connect-a-conversation-to-a-reward">paired sources</a> together and install both outputs.</td>
+</tr>
+<tr>
+<td>A campaign edit is missing after export.</td>
+<td>Export creates a package. <a href="#standalone-renaissance-mod">Check and install it</a>, then visit the target sector and inspect the update log.</td>
+</tr>
+</tbody>
+</table></div>
+<div class="end"><a href="#top">Back to top ↑</a></div></article><article id="projects"><div class="chapter">Chapter 05</div><h2>Project walkthroughs</h2><p>Start with a working copy of the game and disposable saves. The first three exercises cover separate projects. <a href="#give-a-reward-once">The reward</a> and <a href="#connect-two-maps">the cellar</a> extend the Willow Trail module.</p>
+<h3 id="create-a-standalone-adventure">Create a standalone adventure</h3>
+<p>Start a new character on a small map with a trail leading to a chest.</p>
+<ol>
+<li>Choose <strong>+ New module</strong> in <strong>Open project</strong>. Enter an unused name such as
+<code>WillowTrail</code>, leave multiplayer off and choose <strong>Create module</strong>. The game
+installation must include its module template.</li>
+<li>Choose <strong>File → New map…</strong>. Make a 128 × 128 tile map with grass as its
+base terrain. This gives you four 64 × 64 sectors.</li>
+<li>Press <kbd>Ctrl+G</kbd>, enter <code>24, 24</code> and press <kbd>Enter</kbd>. Right-click that empty tile and choose <strong>Set as start location</strong>.</li>
+<li>Choose <strong>Tools → Environment → Ground</strong>. Select dirt, choose <strong>Line</strong> and drag from <code>24, 24</code> to <code>38, 24</code>.</li>
+<li>Switch to <strong>Tools → Environment → Container</strong>. Choose <strong>All</strong> in the library, search for <code>3044</code> and select the wooden chest. Click <code>39, 24</code> to place it just beyond the path.</li>
+<li>Press <kbd>Ctrl+S</kbd> and name the map <code>Landing</code>. Check that the start tile is clear and the chest is beside the end of the trail.</li>
+<li>Press <kbd>F7</kbd> and review <strong>Activity → Problems</strong>. Start a test with <kbd>F5</kbd>
+near the trail. Walk to the chest, open it and stop the test with <kbd>Shift+F5</kbd>.
+Also start a new character in the module to check the actual spawn point.</li>
+<li>Save the map. Choose <strong>File → Pack saved module</strong> when available, or switch modules and accept the packing prompt. Look for <code>modules/WillowTrail.dat</code>. Test it in a clean installation where loose files cannot hide missing resources.</li>
+</ol>
+<figure><svg role="img" aria-label="Willow Trail seen from above. Follow increasing X along row 24. Leave the chest off the painted path." viewBox="0 0 700 173"><g fill="#20332a" stroke="#58442b"><rect x="30" y="31" width="40" height="36" fill="#203228"/><rect x="30" y="67" width="40" height="36" fill="#875833"/><rect x="30" y="103" width="40" height="36" fill="#203228"/><rect x="70" y="31" width="40" height="36" fill="#253c2e"/><rect x="70" y="67" width="40" height="36" fill="#875833"/><rect x="70" y="103" width="40" height="36" fill="#253c2e"/><rect x="110" y="31" width="40" height="36" fill="#203228"/><rect x="110" y="67" width="40" height="36" fill="#875833"/><rect x="110" y="103" width="40" height="36" fill="#203228"/><rect x="150" y="31" width="40" height="36" fill="#253c2e"/><rect x="150" y="67" width="40" height="36" fill="#875833"/><rect x="150" y="103" width="40" height="36" fill="#253c2e"/><rect x="190" y="31" width="40" height="36" fill="#203228"/><rect x="190" y="67" width="40" height="36" fill="#875833"/><rect x="190" y="103" width="40" height="36" fill="#203228"/><rect x="230" y="31" width="40" height="36" fill="#253c2e"/><rect x="230" y="67" width="40" height="36" fill="#875833"/><rect x="230" y="103" width="40" height="36" fill="#253c2e"/><rect x="270" y="31" width="40" height="36" fill="#203228"/><rect x="270" y="67" width="40" height="36" fill="#875833"/><rect x="270" y="103" width="40" height="36" fill="#203228"/><rect x="310" y="31" width="40" height="36" fill="#253c2e"/><rect x="310" y="67" width="40" height="36" fill="#875833"/><rect x="310" y="103" width="40" height="36" fill="#253c2e"/><rect x="350" y="31" width="40" height="36" fill="#203228"/><rect x="350" y="67" width="40" height="36" fill="#875833"/><rect x="350" y="103" width="40" height="36" fill="#203228"/><rect x="390" y="31" width="40" height="36" fill="#253c2e"/><rect x="390" y="67" width="40" height="36" fill="#875833"/><rect x="390" y="103" width="40" height="36" fill="#253c2e"/><rect x="430" y="31" width="40" height="36" fill="#203228"/><rect x="430" y="67" width="40" height="36" fill="#875833"/><rect x="430" y="103" width="40" height="36" fill="#203228"/><rect x="470" y="31" width="40" height="36" fill="#253c2e"/><rect x="470" y="67" width="40" height="36" fill="#875833"/><rect x="470" y="103" width="40" height="36" fill="#253c2e"/><rect x="510" y="31" width="40" height="36" fill="#203228"/><rect x="510" y="67" width="40" height="36" fill="#875833"/><rect x="510" y="103" width="40" height="36" fill="#203228"/><rect x="550" y="31" width="40" height="36" fill="#253c2e"/><rect x="550" y="67" width="40" height="36" fill="#875833"/><rect x="550" y="103" width="40" height="36" fill="#253c2e"/><rect x="590" y="31" width="40" height="36" fill="#203228"/><rect x="590" y="67" width="40" height="36" fill="#875833"/><rect x="590" y="103" width="40" height="36" fill="#203228"/><rect x="630" y="31" width="40" height="36" fill="#253c2e"/><rect x="630" y="67" width="40" height="36" fill="#203228"/><rect x="630" y="103" width="40" height="36" fill="#253c2e"/></g>
+<path d="M50 85H609l-11-8m11 8-11 8" stroke="#ffe0a2" stroke-width="2.5" fill="none"/>
+<g fill="#eed4a3" font-size="17"><text x="30" y="22">Start · 24, 24</text><text x="330" y="55" text-anchor="middle">Dirt path</text><text x="670" y="22" text-anchor="end">Chest · 39, 24</text><text x="610" y="163" text-anchor="end">Last path tile · 38, 24</text></g>
+<circle cx="50" cy="85" r="11" fill="#309596" stroke="#ace8de" stroke-width="2"/>
+<path d="M636 96V81q0-9 9-9h10q9 0 9 9v15z" fill="#7e3017" stroke="#efbc66" stroke-width="2"/><path d="M636 84h28m-14-2v7" stroke="#fdd696" stroke-width="3"/></svg><figcaption>Willow Trail seen from above. Follow increasing X along row 24. Leave the chest off the painted path.</figcaption></figure>
+<p>For a longer adventure, <a href="#give-a-reward-once">give the chest a one-time reward</a> or <a href="#connect-two-maps">connect the trail to a cellar</a>. Save and test again after each change. Follow <a href="#custom-module">custom module distribution</a> to export a verified DAT.</p>
+<h3 id="create-a-campaign-mod">Create a campaign mod</h3>
+<p>Add a chest to the main campaign and export it as a Renaissance world update. The original map files stay intact. This exercise and the house exercise use the same site, so try them in separate test installations or choose different sites.</p>
+<p>For other projects you can change ground, roofs and blocking, add objects, hide scenery, move a chest or movable scenery within its sector, and edit supported properties. Review each change before exporting.</p>
+<ol>
+<li>Open <strong>Arcanum campaign</strong>. Use the <a href="#find-a-campaign-landmark">atlas</a> to find a landmark,
+or press <kbd>Ctrl+G</kbd> and enter <code>62808, 64024</code> for this example.</li>
+<li>Inspect the tile and its surroundings. Choose a free tile away from doors,
+jump points, paths and scripted ground. Choose <strong>Tools → Environment → Container</strong>. Select <strong>All</strong> in the library, search for <code>3044</code> and place one wooden chest.</li>
+<li>Press <kbd>Ctrl+S</kbd> to review <strong>Activity → Changes</strong>. Compare the saved and
+edited views. Expect one added object at the chosen tile. If you see a
+terrain change or the removal of an existing object, investigate before export.</li>
+<li>Create an <code>OUT</code> folder next to this guide, outside the game. Select the chest change, choose <strong>Export selected…</strong> and name the new folder <code>OUT/willow.cache</code>. Keep <code>manifest.json</code>, <code>runtime.rwp</code> and <code>objects/</code> together.</li>
+<li>Close the game. Open a terminal in the folder containing this guide and the <code>tools/</code> directory. Run the check below. If it succeeds, replace <code>TEST_GAME</code> with the full path to a separate Renaissance installation and run the second command. For a graphical installer, see <a href="#standalone-renaissance-mod">Install a campaign mod</a>.</li>
+</ol>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">python tools/world-updates/package.py check OUT/willow.cache
+python tools/world-updates/package.py install OUT/willow.cache "TEST_GAME"
+</code></pre></div>
+<p>Verify the site with a new character and an existing test save. Visit the
+sector, take an item from the chest if you stocked it, save, reload and return.
+Look for duplicates and check that the chest retains its inventory. Review
+<code>Save/WorldUpdates/updates.log</code> for conflicts. An unvisited sector can stay
+pending until the player reaches it.</p>
+<p class="note"><strong>Keep the original save and exported folder.</strong> Removing an update does not reverse changes already saved. See <a href="#recover-a-campaign-save">Recover a campaign save</a> if a package is missing.</p>
+<p>When the change works, <a href="#prepare-the-zip-and-review-files">prepare a mod ZIP or a contribution for review</a>. Use a unique package ID and site for your own release.</p>
+<h3 id="build-a-house-for-sale">Build a house for sale</h3>
+<p>Build Willow Lodge, a one-room property with a front door and
+a storage chest. Test the purchase and prepare the files for a contributor review.</p>
+<ol>
+<li>Open <strong>Edwin Harrow</strong>. Go to tile <code>62810, 64024</code> with <kbd>Ctrl+G</kbd>.
+Under <strong>Choose a plot</strong>, select <strong>Use 981, 1000</strong> and click <strong>Fit plot</strong>. Its tile
+bounds are <code>62784–62847</code> and <code>64000–64063</code>. Inspect the ground first.</li>
+<li>In <strong>Build</strong>, select a village style. Drag from <code>62804, 64020</code> to
+<code>62816, 64032</code>. Corners snap outward. Check all four walls, the roof and
+the terrain around the foundation against the gold plot boundary. Press
+<kbd>Enter</kbd> to build. Keep the plot selected until the house is complete.</li>
+<li>Put a door in the straight wall at <code>62810, 64018</code> and a chest at
+<code>62808, 64024</code>. Leave a path to the tile beside the chest. Add furniture
+and, optionally, a new NPC to serve as a guard.</li>
+<li>In <strong>Activity → Access</strong>, test from <code>62810, 64016</code> to <code>62808, 64023</code>.
+Check the floor plan with the roof hidden. A path through an open door
+does not verify that the buyer receives the correct key.</li>
+<li>Open <strong>Price, keys and guards…</strong> and select
+<code>resources/house/catalog.json</code> in the extracted editor folder or source tree if prompted.
+Use <code>willow_lodge</code> for the scene ID and set a positive price. Check the
+suggested slot, key and both global variables against other projects.
+Complete every text field in each catalog column. Select only NPCs
+you added as guards. Doors and chests use the property key.</li>
+<li>Under <strong>Test purchase</strong>, choose a language. WorldEd uses Python 3 and a playable Renaissance installation to start a private game on the plot. Edwin Harrow appears beside a character who can afford the property. Check the price, buy the house and use the key on the door and chest. Test the guard’s response and return after leaving the area.</li>
+<li>Choose <strong>Export for review…</strong> and select a fresh folder. Inspect the new
+<code>resources/house/willow_lodge/</code> scene and the added entry in
+<code>resources/house/catalog.json</code>. Follow <a href="#edwin-harrow-property">Submit an Edwin Harrow property</a> to propose the scene and catalog entry together.</li>
+</ol>
+<figure><svg role="img" aria-label="Willow Lodge entrance detail. Test the route from outside the door to the empty tile beside the chest." viewBox="0 0 700 289"><defs><pattern id="grid" width="23" height="23" patternUnits="userSpaceOnUse" x="30" y="24"><path d="M0 23V0h23" stroke="#735d43" fill="none"/></pattern></defs>
+<rect x="30" y="24" width="299" height="230" fill="#21302b"/><rect x="30" y="81.5" width="299" height="172.5" fill="#493225"/><rect x="30" y="24" width="299" height="230" fill="url(#grid)"/>
+<path d="M30 81.5h138m23 0h138" stroke="#d4ab69" stroke-width="10"/>
+<path d="M179.5 35.5V196.5h-46" stroke="#91d9d4" stroke-width="4" fill="none" stroke-dasharray="6 5"/>
+<g stroke="#dcb375" fill="#e2bb79" stroke-width="1"><circle cx="179.5" cy="35.5" r="5"/><path d="M184 35.5H365M190 81.5H365M138 196.5H365M142 219.5l65 23H365" fill="none"/><circle cx="179.5" cy="81.5" r="6"/><circle cx="133.5" cy="196.5" r="5" fill="#9ad7d0"/><rect x="125" y="211" width="17" height="17" fill="#853921" stroke-width="2"/></g>
+<g fill="#ecd7ad" font-size="19"><text x="379" y="42">Approach · 62810, 64016</text><text x="379" y="88">Door · 62810, 64018</text><text x="379" y="203">Destination · 62808, 64023</text><text x="379" y="248">Chest · 62808, 64024</text></g></svg><figcaption>Willow Lodge entrance detail. Test the route from outside the door to the empty tile beside the chest.</figcaption></figure>
+<p>For a proposed pull request, include the scene, catalog change, location,
+price, access checks and purchase results. Run the following in the checkout
+containing the proposed files. See <a href="#test-a-house-before-distribution">housing validation</a>
+for the remaining in-game checks. Export does not submit a pull request.</p>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">python tools/house/build-content.py --output build/house-content
+python tests/test_house_catalog.py
+</code></pre></div>
+<p><strong>Common failures.</strong> A property needs at least one new object. Changes may
+include new objects, ground, roofs and blocking. Keep original objects intact.
+If a stroke crosses a sector edge, undo it and move the footprint inward.
+If a guard disappears from the candidate list, reopen the listing and
+check the NPC’s current GUID.</p>
+<h3 id="give-a-reward-once">Give a reward once</h3>
+<p>Use the chest at the end of Willow Trail or place an unlocked chest in your own test module. Check that ID <code>49000</code> is free, then <a href="#create-a-chest-that-pays-once">compile the reward script</a>. Copy its SCR into the module’s <code>scr/</code> folder. Reopen the module, attach the script to the chest’s <strong>Use</strong> event and set counter 0 to zero.</p>
+<p>Playtest the chest twice. The first use should grant 50 coins and open the
+chest. The second should only open it. Check the script trace and the counter
+before saving the map. Resetting locals during a test can grant the reward again.</p>
+<h3 id="connect-two-maps">Connect two maps</h3>
+<p>Create and save a second module map named <code>Cellar</code>. Choose walkable arrival tiles away from the return jumps
+to avoid sending the player straight back.</p>
+<ol>
+<li>In <code>Landing</code>, place a jump near the end of the trail. Choose <code>Cellar</code> as
+the destination and an empty tile beside its stairs. Save the map.</li>
+<li>In <code>Cellar</code>, add a separate jump back to a walkable tile in <code>Landing</code>.
+Save and check both maps with <kbd>F7</kbd>.</li>
+<li>Walk both ways in a test. Confirm the player can step off each arrival
+tile and reach the return jump.</li>
+</ol>
+<h3 id="review-a-proposed-change">Review a proposed change</h3>
+<ol>
+<li>Open the map you want to share. In <strong>Project → Agent proposals…</strong>,
+choose <strong>Share this map</strong>. Give the session ID to the local agent.</li>
+<li>Keep the tab open. The proposal starts from your current edits and layer
+locks. Changing either can make an outstanding proposal stale.</li>
+<li>In <strong>Activity → Agents</strong>, compare the proposed version with your map.
+Click a changed location to check nearby objects, doors and paths.</li>
+<li>Choose <strong>Apply</strong> to accept the proposal as one undoable edit or <strong>Decline</strong>
+to keep your current map. Review accepted changes before saving or exporting.</li>
+<li>Choose <strong>Stop sharing</strong> when finished. Switching maps also ends sharing.</li>
+</ol>
+<div class="end"><a href="#top">Back to top ↑</a></div></article><article id="language"><div class="chapter">Chapter 06</div><h2>ScrEditor</h2><p>For a first script, try the <a href="#create-a-chest-that-pays-once">one-time chest reward</a>. To change an existing SCR, see <a href="#edit-structured-code">Edit code and update references</a>. The <a href="#operations">script reference</a> lists events, conditions and actions.</p>
+
+<h3 id="choose-a-document">Choose a document</h3>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>Edit with</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.wscript</code></td>
+<td>Structured source editor</td>
+<td>A UTF-8 program that compiles to a native <code>.scr</code></td>
+</tr>
+<tr>
+<td><code>.scr</code></td>
+<td>Native instruction editor</td>
+<td>An engine script with a header and IF / THEN / ELSE rows</td>
+</tr>
+<tr>
+<td><code>.wdlg</code></td>
+<td>Dialogue editor</td>
+<td>A UTF-8 JSON source that can refer to script labels</td>
+</tr>
+<tr>
+<td><code>.dlg</code></td>
+<td>Dialogue editor</td>
+<td>A native conversation with numeric destinations</td>
+</tr>
+</tbody>
+</table></div>
+<p>Select <strong>File → Open project folder…</strong> for your working files and <strong>Select
+game folder…</strong> for installed resources. Use <strong>All</strong>, <strong>Project</strong> or <strong>Game</strong>
+in the library to choose where to look. Check the resource path before
+editing an ID that exists in several places. Use <strong>Save as…</strong> to make a local
+copy of an archived resource.</p>
+<p>Keep the numeric file prefix unique within each resource type. A script and
+its matching dialogue should share both number and file stem, for example
+<code>49001_reward_keeper.wscript</code> and <code>49001_reward_keeper.wdlg</code>. Keep build
+output outside the project. Build discovery walks subfolders, skips symbolic
+links and <code>.git</code>, and compares stems without regard to case. A source takes
+precedence over a native file of the same kind and stem. Duplicate sources
+and ambiguous native-only copies cause a build error.</p>
+<h3 id="read-a-compiled-script">Read and edit a compiled script</h3>
+<p>Open a <code>.scr</code> and choose <strong>Structured</strong> beside <strong>Native</strong>. The code shows the current instructions, including unsaved edits. The numbers on the left identify native rows. Click a number or double-click a statement to inspect its row in <strong>Native</strong>. <strong>Copy code</strong> omits the numbers.</p>
+<p>Branches appear as <code>if</code> blocks. A jump to a known instruction uses a label such as <code>row_12</code>. A calculated jump keeps its operand. A compiled script cannot recover comments, variable names or the original loop structure. Keep your <code>.wscript</code> sources if you have them.</p>
+<h4 id="edit-structured-code">Edit code and update references</h4>
+<ol>
+<li>Open the full project and select the correct game module so ScrEditor can find related resources. Save any pending <strong>Native</strong> edits. In <strong>Structured</strong>, choose <strong>Edit code</strong>.</li>
+<li>Move each <code>label row_N:</code> with the instruction it identifies. If you replace an instruction, keep its label on the replacement. Insert new statements without a row label. Use <kbd>Ctrl+Space</kbd> to insert a call.</li>
+<li>Press <kbd>F7</kbd> to compile and see which files would change. Resolve any missing labels, ambiguous calls or conflicting edits before saving.</li>
+<li>Press <kbd>Ctrl+S</kbd>. Check the list of linked files before confirming. For an archived script, save a loose SCR in the project’s <code>scr/</code> folder with the same numeric prefix. Return to <strong>Browse</strong> or <strong>Native</strong> to inspect the result.</li>
+</ol>
+<p>Suppose a dialogue resumes at instruction 1. Inserting <code>do_nothing();</code> before that instruction moves it to row 2. Keep <code>row_1</code> on the original action so the dialogue still reaches it.</p>
+<div class="listing"><div><span>WScript</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-wscript">label row_0: dialog(1);
+do_nothing();
+label row_1: global(1900) = 1;
+label row_2: return;
+</code></pre></div>
+<p>In this example the dialogue target changes from <code>-1</code> to <code>-2</code>. ScrEditor preserves the native header, unused fields and unchanged rows. It updates local jumps and direct, delayed and scheduled calls it can resolve. It may add jumps at the start to preserve object event entry points.</p>
+<p class="note"><strong>Check the search scope.</strong> When you open a single file, ScrEditor searches nearby scripts and dialogues. It cannot update external files beyond that scope or events already stored in saved games. Test the affected conversation and any scripts that call it.</p>
+<h4 id="follow-a-dialogue-call">Follow a dialogue call</h4>
+<p>In <strong>Native</strong>, double-click a call such as <code>dialog(3:1)</code> or select it and press <kbd>F12</kbd>. In <strong>Structured → Browse</strong>, click the underlined <code>dialog(1);</code>. Both open line 1 in the dialogue matching the current script. The <code>3</code> indicates a constant operand.</p>
+<p>In <strong>Edit code</strong> or a <code>.wscript</code>, place the caret on the call and press <kbd>F12</kbd>. The source
+must compile. Put different dialogue calls on separate lines. ScrEditor
+prefers matching project sources, reuses open documents and clears the
+dialogue search filter to reveal the line. A computed line opens the
+dialogue with a runtime notice. Missing files and line IDs produce a
+status message. Following a call never creates a new file.</p>
+<h3 id="sample-files">Sample files</h3>
+<p>Copy <code>examples/scripts/</code> from the editor ZIP to a working folder, or save the three files below together. Open that folder in ScrEditor and choose <strong>Build project…</strong>. Pick an output folder outside the project.</p>
+<p>Check that IDs <code>49000</code> and <code>49001</code> are free before installing the compiled files. If you renumber a script, rename its matching dialogue as well and update the attachment in WorldEd.</p>
+<a class="sample" download="49000_reward_chest.wscript" href="examples/scripts/49000_reward_chest.wscript"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>49000_reward_chest.wscript</a><a class="sample" download="49001_reward_keeper.wdlg" href="examples/scripts/49001_reward_keeper.wdlg"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>49001_reward_keeper.wdlg</a><a class="sample" download="49001_reward_keeper.wscript" href="examples/scripts/49001_reward_keeper.wscript"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>49001_reward_keeper.wscript</a>
+<h3 id="create-a-chest-that-pays-once">Create a chest that pays once</h3>
+<p>Open the sample <code>49000_reward_chest.wscript</code>. To write it yourself, choose <strong>File → New structured script</strong> and save the following code under that name in a separate project. The <strong>Use</strong> event checks counter 0 each time someone opens the chest.</p>
+<div class="listing"><div><span>WScript</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-wscript">// Each chest keeps its own first-use counter.
+if (counter(0) == 0) {
+    counter(0) = 1;
+    adjust_gold(player, 50);
+}
+return default;
+</code></pre></div>
+<ol>
+<li>Open <strong>Properties…</strong>. Set counter 0 to zero and choose <strong>Apply</strong>.
+Press <kbd>F7</kbd> and resolve any error at the reported line and column.</li>
+<li>Open <strong>Native listing</strong>. Locate the counter check, the assignment, the
+gold adjustment and the return that allows normal chest behavior.</li>
+<li>Save the source, then use <strong>Export game resource…</strong> to produce the SCR.
+For a project with several files, use <strong>Build project…</strong>.</li>
+<li>Put the SCR in the editable module’s <code>scr/</code> directory. In WorldEd select
+the chest’s <strong>Use</strong> script, set ID <code>49000</code> and confirm the attachment.
+Verify the initial counter on the placed chest. Header changes do not
+automatically replace state on existing attachments.</li>
+<li>Start a test. Open the chest twice. Check that the first visit adds 50
+gold, the second adds nothing and both open the chest. Try a second chest
+to verify that the two attachments keep separate counters.</li>
+</ol>
+<p>If both chests must share one reward, reserve a project-wide flag and check
+its uses first. A shared flag can affect unrelated quests if reused.</p>
+<h3 id="language-essentials">Language essentials</h3>
+<p>Names start with an ASCII letter or underscore and can include digits.
+Use decimal or hexadecimal integers, <code>//</code> comments and braces around blocks.
+Terminate statements with a semicolon. The compiler accepts sources up to
+1 MiB. Use <kbd>Ctrl+Space</kbd> to search and insert statements or calls.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Form</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>let amount = 5;</code></td>
+<td>Bind a numeric local in the current block. The ten local slots also hold temporary results.</td>
+</tr>
+<tr>
+<td><code>counter(0)</code> through <code>counter(3)</code></td>
+<td>Four byte counters on this attachment. Keep values in 0–255.</td>
+</tr>
+<tr>
+<td><code>global(n)</code></td>
+<td>Shared numeric variable, index 0–1999.</td>
+</tr>
+<tr>
+<td><code>flag(n)</code></td>
+<td>Shared flag, index 0–3199.</td>
+</tr>
+<tr>
+<td><code>pc_var(player, n)</code>, <code>pc_flag(player, n)</code></td>
+<td>Value on the selected character, with a literal index from 0 to 65535.</td>
+</tr>
+<tr>
+<td><code>player</code>, <code>triggerer</code>, <code>self</code> or <code>attachee</code>, <code>current</code>, <code>extra</code></td>
+<td>Object references supplied by the event. Choose a focus that exists for this event.</td>
+</tr>
+<tr>
+<td><code>object(kind, index)</code></td>
+<td>Explicit native focus 0–23. Local object focus 11 accepts indexes 0–9.</td>
+</tr>
+<tr>
+<td><code>raw(type, value)</code></td>
+<td>Native numeric operand with a byte type and signed 32-bit value. Use for a known encoding.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use literal indexes in operand functions. A local stores a number. For an
+object argument, pass a focus directly. In the native tables, use the full
+name (<code>SAT_ADJUST_GOLD</code>) or its lowercase short form (<code>adjust_gold</code>).
+Conditions belong in tests. Actions are statements.</p>
+<ul>
+<li>Arithmetic supports unary minus, addition, subtraction and multiplication.
+Division is unavailable in the original runtime. Assignment supports
+<code>=</code>, <code>+=</code>, <code>-=</code>, <code>*=</code>, <code>++</code> and <code>--</code>.</li>
+<li>Compare with <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> or <code>&gt;=</code>. Combine conditions with
+<code>!</code>, <code>&amp;&amp;</code> and <code>||</code>. Logical evaluation short-circuits. Use parentheses
+to make the order clear.</li>
+<li>Branch with <code>if</code>, <code>else if</code> and <code>else</code>. Repeat with <code>while</code> or <code>for</code>.
+Use <code>continue;</code> to skip ahead and <code>break;</code> to exit the nearest loop.
+Bound loops so the game can return to event processing.</li>
+<li><code>label reward:</code> marks a target. <code>goto reward;</code> jumps to it.
+Use named labels instead of native instruction numbers in source.</li>
+<li><code>return;</code> skips the event’s default behavior. <code>return default;</code> runs it.
+Reaching the end of the source also skips the default.</li>
+</ul>
+<p>For example, the following loop adds one coin for each completed step up to
+three. The script runs the reward each time the event fires.</p>
+<div class="listing"><div><span>WScript</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-wscript">let amount = 0;
+for (let i = 0; i &lt; 3; i++) {
+    if (i &gt;= counter(1)) {
+        break;
+    }
+    amount += 1;
+}
+if (amount &gt; 0) {
+    adjust_gold(player, amount);
+}
+return default;
+</code></pre></div>
+<p>If compilation reports that no local slot is free, shorten variable lifetimes
+or simplify a nested expression. A local name cannot shadow a live local,
+an object alias or a Boolean constant.</p>
+<h4 id="read-a-value-from-the-engine">Read a value from the engine</h4>
+<p>Some actions write to an argument. For example, <code>get_hit_points</code> takes
+a character followed by two writable numeric destinations. This handler
+heals an injured player by one point before running the default behavior.</p>
+<div class="listing"><div><span>WScript</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-wscript">let health = 0;
+let maximum = 0;
+get_hit_points(player, health, maximum);
+if (health &lt; maximum) {
+    heal_hp(player, 1);
+}
+return default;
+</code></pre></div>
+<p>In the <a href="#actions">action table</a>, look for <code>out_current</code>
+and <code>out_max</code>. Passing numeric constants in those positions would leave
+the program without variables to read afterward.</p>
+<h3 id="connect-a-conversation-to-a-reward">Connect a conversation to a reward</h3>
+<p>Open <code>49001_reward_keeper.wscript</code> and <code>49001_reward_keeper.wdlg</code> in the sample project. The NPC script starts a conversation at line 1. The first reply resumes the script at <code>reward</code>. The second ends the conversation without paying.</p>
+<div class="listing"><div><span>WScript</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-wscript">dialog(1);
+return;
+
+label reward:
+if (counter(0) == 0) {
+    counter(0) = 1;
+    adjust_gold(player, 50);
+}
+return;
+</code></pre></div>
+<p>To recreate the conversation, choose <strong>File → New dialogue</strong>. Use <strong>Add NPC line</strong> for the opening sentence, then <strong>Add response</strong> for each reply. This shorter version uses the same destinations as the sample. Save it as <code>49001_reward_keeper.wdlg</code> next to the script.</p>
+<div class="listing"><div><span>Dialogue · JSON</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-json">{
+  &quot;format&quot;: &quot;renaissance-dialogue-source&quot;,
+  &quot;version&quot;: 1,
+  &quot;lines&quot;: [
+    [&quot;1&quot;, &quot;Your pay is ready.&quot;, &quot;Your pay is ready.&quot;, &quot;&quot;, &quot;&quot;, &quot;0&quot;, &quot;&quot;],
+    [&quot;2&quot;, &quot;I will take it.&quot;, &quot;&quot;, &quot;1&quot;, &quot;&quot;, &quot;@reward&quot;, &quot;&quot;],
+    [&quot;3&quot;, &quot;Later.&quot;, &quot;&quot;, &quot;1&quot;, &quot;&quot;, &quot;0&quot;, &quot;&quot;]
+  ]
+}
+</code></pre></div>
+<p>Each row contains seven strings in this order.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Position</th>
+<th>Field</th>
+<th>How to fill it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Line ID</td>
+<td>A unique positive integer. Number replies after their NPC line and before the next NPC line.</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Text</td>
+<td>The displayed line or response.</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Alternate text or gender</td>
+<td>For an NPC, supply the alternate player text. For a response use the editor’s gender field, 0 or 1.</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Intelligence</td>
+<td>Leave empty for NPC speech. A response uses a nonzero number.</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Condition</td>
+<td>The native dialogue condition, or an empty string.</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Destination</td>
+<td><code>0</code> ends the conversation. A positive ID jumps to NPC speech. A negative number resumes a script instruction. A source label such as <code>@reward</code> resolves during compilation.</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Effect</td>
+<td>The native dialogue effect, or an empty string.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Native text must fit the game encoding. Avoid braces and NUL in fields.
+The compiler sorts new dialogue records by ID. Keep at least one NPC line
+and check warnings about replies without preceding speech or more than five
+eligible responses.</p>
+<p>Use <strong>Find text or ID</strong>, <strong>Choose destination…</strong> and <strong>Go to line</strong> to check
+the branches. <strong>Delete line</strong> can leave incoming references, so validate again.
+<strong>Preview conversation</strong> follows the dialogue structure. Check scripted
+effects in a playtest.</p>
+<p>Build both files together. The compiler resolves <code>@reward</code> to a negative
+native instruction number. A label at instruction zero cannot be a dialogue
+target because zero ends the conversation. Rebuild the dialogue if edits
+move the label. Install the matching SCR and DLG in the test module’s
+<code>scr/</code> and <code>dlg/</code> folders and attach the script to <strong>Dialog</strong> on an NPC.
+Check both replies and repeat the reward branch.</p>
+<h3 id="edit-native-instructions-and-defaults">Edit native instructions and defaults</h3>
+<p>Use <strong>New native script</strong> or open an SCR. Select a row and one of its
+<strong>IF</strong>, <strong>THEN</strong> and <strong>ELSE</strong> cells. Pick an operation and set its operands.
+For example, select the gold adjustment action, choose the player focus
+and supply a numeric amount. Check both outcomes of a condition.</p>
+<p><strong>Add action</strong> and <strong>Add condition</strong> insert rows. <strong>Duplicate</strong>, <strong>Move up</strong>,
+<strong>Move down</strong> and <kbd>Delete</kbd> change row order. Check jump destinations
+after rearranging code. Use <strong>Undo</strong> and <strong>Redo</strong> to correct an edit.</p>
+<p>In <strong>Properties…</strong>, edit the description, local flags and four default
+counters. Additional flags control trap type, automatic removal, death and
+surrender speech, trigger radius and teleport triggers. Apply the settings
+and export the native resource. Keep an existing matching SCR beside its
+source when you need its header during a project build. The builder also
+looks in the project’s <code>exports/scr/</code> directory.</p>
+<h3 id="work-with-worlded">Work with WorldEd</h3>
+<p>Choose <strong>Open in ScrEditor</strong> beside a tile, sector or object script. To open a numbered resource directly from the Windows ZIP, open PowerShell in the extracted folder. Replace <code>GAME_DIR</code> with your game folder and <code>1248</code> with the resource ID.</p>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">.\screditor-renaissance.exe --game "GAME_DIR" --module Arcanum --script 1248
+.\screditor-renaissance.exe --game "GAME_DIR" --module Arcanum --dialogue 1248
+</code></pre></div>
+<p>A request for the same project reuses the running editor. ScrEditor looks
+for the matching project source first, then the game resource. If the ID
+is unused, it opens a new document for you to save in the project.</p>
+<p><strong>Find uses</strong> searches maps open in WorldEd first, including unsaved edits,
+then scans the remaining saved maps. Click a result to center WorldEd on
+the tile or object. With WorldEd closed, the search uses saved maps.</p>
+<p>During a WorldEd playtest, saving a compiled script can reload its code in
+the temporary game. In WorldEd, check <strong>Activity → Script trace</strong> for the
+loaded revision, conditions and variables.</p>
+<h3 id="build-and-verify-from-a-terminal">Build and verify from a terminal</h3>
+<p>In PowerShell, open the folder you extracted from the Windows ZIP. Choose an unused output folder, shown here as <code>OUT/scripts</code>. If you built from source, run these commands from the repository root and use <code>./target/release/screditor-renaissance</code> as the executable path.</p><div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">.\screditor-renaissance.exe --validate examples/scripts/49000_reward_chest.wscript
+.\screditor-renaissance.exe --compile-project examples/scripts --output OUT/scripts
+.\screditor-renaissance.exe --validate OUT/scripts/scr/49000_reward_chest.scr
+.\screditor-renaissance.exe --validate OUT/scripts/scr/49001_reward_keeper.scr
+.\screditor-renaissance.exe --validate OUT/scripts/dlg/49001_reward_keeper.dlg
+</code></pre></div>
+<p>Use <code>--compile FILE.wscript --output FILE.scr</code> for a single script. An
+existing destination supplies its header and is then replaced. Validating
+a WDLG source alone checks its source structure. Build the project to catch
+missing script labels and validate the resulting native dialogue. Read any
+warnings even when the process exits successfully.</p>
+<h3 id="screditor-shortcuts">ScrEditor shortcuts</h3>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Shortcut</th>
+</tr>
+</thead>
+<tbody>
+<tr><td>Follow a dialogue call</td><td><kbd>F12</kbd></td></tr>
+<tr>
+<td>New structured script, open file, close tab</td>
+<td><kbd>Ctrl+N</kbd>, <kbd>Ctrl+O</kbd>, <kbd>Ctrl+W</kbd></td>
+</tr>
+<tr>
+<td>Save, save as</td>
+<td><kbd>Ctrl+S</kbd>, <kbd>Ctrl+Shift+S</kbd></td>
+</tr>
+<tr>
+<td>Insert a statement or expression</td>
+<td><kbd>Ctrl+Space</kbd></td>
+</tr>
+<tr>
+<td>Validate, build project</td>
+<td><kbd>F7</kbd>, <kbd>Ctrl+F7</kbd></td>
+</tr>
+<tr>
+<td>Undo and redo native row edits</td>
+<td><kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd></td>
+</tr>
+</tbody>
+</table></div>
+<p>Use <kbd>Command</kbd> for the primary modifier on macOS.</p>
+<div class="end"><a href="#top">Back to top ↑</a></div></article><article id="distribution"><div class="chapter">Chapter 07</div><h2>Sharing your work</h2>
+<p>What did you build in WorldEd?</p>
+<div class="share-options"><a href="#campaign-change"><strong>Arcanum campaign</strong><span>Send players a mod ZIP or propose a change to Renaissance.</span><b>Prepare the update →</b></a>
+<a href="#custom-module"><strong>New module</strong><span>Give players one DAT file to start a separate adventure.</span><b>Export a module →</b></a>
+<a href="#edwin-harrow-property"><strong>Edwin Harrow house</strong><span>Add a house scene and a new offer to the shared catalog.</span><b>Submit a property →</b></a></div>
+<p><strong>Already have a mod ZIP?</strong> Go straight to <a href="#standalone-renaissance-mod">Install a campaign mod</a>.</p>
+<h3 id="campaign-change">Change the Arcanum campaign</h3>
+<p>The chest from the <a href="#create-a-campaign-mod">campaign exercise</a> can reach players in two ways. Send them a ZIP to install themselves, or submit the source files for review in a pull request (PR). <strong>One export supports both.</strong> You can share the ZIP without opening a PR.</p>
+<h4 id="export-the-change-from-worlded">Export the change from WorldEd</h4>
+<p>If you already exported <code>willow.cache</code>, go to <a href="#prepare-the-zip-and-review-files">Prepare the ZIP and review files</a>. Otherwise, create an <code>OUT</code> folder next to this guide, outside the installed game. The Windows editor ZIP contains the packaging tools. You need a copy of the Renaissance repository only to submit a contribution.</p>
+<ol>
+<li>Open <strong>Arcanum campaign</strong>. Press <strong>Ctrl+S</strong> and open <strong>Activity → Changes</strong>. For this example, check only the added chest. Use <strong>Compare</strong> to confirm its location.</li>
+<li>Choose <strong>Export selected…</strong>. Browse to <code>OUT</code>, enter <code>willow.cache</code> as the new folder name and confirm the summary. WorldEd creates that folder.</li>
+<li>Open <code>OUT/willow.cache/</code>. You should see <code>manifest.json</code>, <code>runtime.rwp</code> and, for the chest, an <code>objects/</code> folder. Keep them together. The original campaign map stays intact.</li>
+</ol>
+<p>The folder name becomes the package ID. Choose a unique lowercase ID for your own project and use it wherever you see <code>willow.cache</code>. WorldEd exports revision 1.</p>
+<h4 id="prepare-the-zip-and-review-files">Prepare the ZIP and review files</h4>
+<p>Open a terminal in the folder containing this guide. Check that you can see both <code>tools/</code> and <code>OUT/</code>. Run each command separately with Python 3. Use <code>py</code> or <code>python3</code> in place of <code>python</code> if needed.</p>
+<p><strong>Check the export.</strong> Continue when you see <code>Valid: willow.cache revision 1</code>.</p>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">python tools/world-updates/package.py check OUT/willow.cache
+</code></pre></div>
+<p><strong>Create both outputs.</strong> This command rebuilds the package and compares it with your export. It creates <code>OUT/ready/</code>. If that folder already exists, choose a new name.</p>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">python tools/world-updates/package.py prepare OUT/willow.cache OUT/ready
+</code></pre></div>
+<p>Open <code>OUT/ready/</code> and choose the result you need.</p>
+<div class="share-options two"><a href="#share-the-zip"><strong>For players</strong><span><code>willow.cache-r1.zip</code></span><b>Test and share the ZIP →</b></a>
+<a href="#pull-request"><strong>For review</strong><span><code>contribution/<wbr>resources/<wbr>world-updates/<wbr>willow.cache/<wbr></code></span><b>Open a pull request →</b></a></div>
+<p>The command creates local files. You decide when to publish them.</p>
+<h4 id="share-the-zip">Share the ZIP</h4>
+<p><a href="#standalone-renaissance-mod">Install the ZIP</a> in a clean test installation first. Try a new character and a copy of an existing save. Visit the chest, change its contents, save, reload and return. Check that the chest appears once and keeps its inventory.</p>
+<p>Send players <strong><code>willow.cache-r1.zip</code></strong> along with the installation steps below. Tell them where to find the chest, which other mods they need and which Renaissance version you tested. Keep a copy of every published revision.</p>
+<h4 id="standalone-renaissance-mod">Install a campaign mod</h4>
+<p class="note"><strong>Before installing</strong>, close the game and keep a copy of your save. Use trusted mods only. A save can depend on the exact update you install. <a href="#recover-a-campaign-save">Read about save recovery</a> before removing or replacing a package.</p>
+<ol>
+<li>Extract the ZIP into a temporary folder. Open the extracted <code>willow.cache/</code> folder and check that it contains both <code>manifest.json</code> and <code>runtime.rwp</code>. This is the <strong>package folder</strong>.</li>
+<li>Find your Renaissance installation. The folder containing <code>arcanum1.dat</code> or <code>modules/</code> is the <strong>game folder</strong>.</li>
+<li>Extract the <a href="https://github.com/adraenor/arcanum-modern/releases">Windows editor ZIP</a> if you haven’t already. Open a terminal in the extracted folder containing <code>tools/</code>. You can also use the matching Renaissance source folder. Both methods below require Python 3. Choose one.</li>
+</ol>
+<p><strong>Option A · Graphical installer.</strong> If your Python installation includes Tk, run the following command.</p>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">python tools/world-updates/package_gui.py
+</code></pre></div>
+<p>Open <strong>Installation</strong>, select <strong>Package folder</strong> and <strong>Game folder</strong>, then click <strong>Run preflight</strong>. Check the ID, revision and destination. If they match, select <strong>I confirm this installation</strong> and click <strong>Install package</strong>.</p>
+<p><strong>Option B · Terminal.</strong> This example assumes you extracted the ZIP into <code>OUT/unpacked/</code>. Replace <code>TEST_GAME</code> with the full path to the game folder, keeping the quotes.</p>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">python tools/world-updates/package.py check OUT/unpacked/willow.cache
+python tools/world-updates/package.py install OUT/unpacked/willow.cache "TEST_GAME"
+</code></pre></div>
+<p>Restart Renaissance and visit the affected area in the <strong>Arcanum campaign</strong>. The installer places the package under <code>ArcanumModern/world-updates/</code> and updates <code>index.mes</code>. A manual installation takes priority over a bundled revision with the same ID.</p>
+<p>If the change is missing, check the module’s <code>Save/WorldUpdates/updates.log</code>. A sector can stay pending until you visit it. A conditional change leaves conflicting player data intact.</p>
+<h4 id="pull-request">Submit a campaign pull request</h4>
+<p>A pull request asks the Renaissance team to review your change for inclusion in the project. Start with the <a href="#prepare-the-zip-and-review-files">prepared files</a> and a working branch of the <a href="https://github.com/adraenor/arcanum-modern">Renaissance repository</a>. Run the following checks from that repository’s root.</p>
+<ol>
+<li>Open <code>OUT/ready/contribution/resources/world-updates/</code>. Copy the whole <code>willow.cache/</code> folder into <code>resources/world-updates/</code> on your branch.</li>
+<li>Check that <code>resources/world-updates/willow.cache/manifest.json</code> exists alongside the declared resources. Review the operation IDs and the conditions for applying each change. Include only assets you can redistribute.</li>
+<li>Rebuild the proposed files into a fresh <code>OUT/rebuilt/</code> folder and run the checks below.</li>
+</ol>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">python tools/world-updates/package.py compile resources/world-updates/willow.cache/manifest.json OUT/rebuilt
+python tools/world-updates/package.py check OUT/rebuilt
+python tests/test_world_updates.py
+</code></pre></div>
+<p>Commit the package source folder. Leave out the ZIP, <code>runtime.rwp</code>, registries, saves and game archives. Keep editable script sources separate and document their build commands.</p>
+<p>Push your branch and open a pull request. Describe the map and coordinates, what players should find, dependencies and what you tested with both a new character and an existing save. The project checks the submitted resources and compiles the update for the native reader. Shipping it by default also requires the release team to package the update and register it in <code>bundled.mes</code>.</p>
+<p class="note"><strong>Publishing a later revision?</strong> Keep the same package ID and preserve all published operations and resources. Add new operations at a higher revision. Replacing the contents of revision 1 can prevent existing saves from loading.</p>
+<h3 id="custom-module">Share a standalone module</h3>
+<p>For a <a href="#create-a-standalone-adventure">standalone adventure</a>, send players <strong>one module DAT</strong>. Here the module is called <code>WillowTrail</code>.</p>
+<ol>
+<li>Register the start map, set a walkable starting position and save. Keep editable scripts, build files and private notes outside the module. The packer combines loose resources with entries from the installed module DAT.</li>
+<li>Choose <strong>File → Pack saved module</strong> when available, or switch modules and accept the packing prompt. Look for <code>modules/WillowTrail.dat</code> in the working game folder.</li>
+<li>To export a separate verified copy, open PowerShell in the extracted editor folder. Replace <code>GAME</code> with the working game folder and <code>OUT</code> with an existing folder outside the game. The destination DAT must be new.</li>
+</ol>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">.\worlded-renaissance-v2.exe --game "GAME" --module WillowTrail --output-root "OUT" export module
+</code></pre></div>
+<p>Copy <code>WillowTrail.dat</code> to a clean test installation’s <code>modules/</code> folder. Start <strong>WillowTrail</strong> with a new character. Check the spawn point, inventory, scripts and travel between maps. A loose <code>modules/WillowTrail/</code> folder can hide missing files during this test.</p>
+<p><strong>For players</strong>, send the tested <code>WillowTrail.dat</code>. Ask them to copy it into <code>modules/</code> and start <strong>WillowTrail</strong>.</p>
+<h3 id="edwin-harrow-property">Submit an Edwin Harrow property</h3>
+<p>A house sold by Edwin Harrow needs an entry in his list of offers. The shared housing builder generates the seller dialogue, descriptions and property updates together. A standalone <code>housing.*</code> package cannot add the offer.</p>
+<ol>
+<li>Follow the <a href="#build-a-house-for-sale">house exercise</a> using the latest <code>resources/house/catalog.json</code>. In <strong>Price, keys and guards…</strong>, choose a language under <strong>Test purchase</strong> to check the sale on the plot.</li>
+<li>Choose <strong>Export for review…</strong> and name a new folder, for example <code>OUT/lodge/</code>. Open <code>OUT/lodge/resources/house/</code>.</li>
+<li>On a working branch of the <a href="https://github.com/adraenor/arcanum-modern">Renaissance repository</a>, copy the entire <code>willow_lodge/</code> scene into <code>resources/house/</code>. Compare the exported <code>catalog.json</code> with the current one and merge only the new entry. Preserve the existing properties, slots, keys and package IDs.</li>
+<li>From the repository root, build and test the combined catalog.</li>
+</ol>
+<div class="listing"><div><span>Terminal</span><button type="button" class="copy interactive">Copy</button></div><pre><code class="language-sh">python tools/house/build-content.py --output OUT/housing
+python tests/test_house_catalog.py
+</code></pre></div>
+<p>Open a pull request with <strong><code>resources/house/willow_lodge/</code></strong> and <strong>the change to <code>resources/house/catalog.json</code></strong>. Include the plot location, price and results of the <a href="#test-a-house-before-distribution">purchase checks</a>.</p>
+<h3 id="test-a-house-before-distribution">Test a house before distribution</h3>
+<p>After integrating the house into the full catalog, test the sale in Edwin Harrow’s office inside Tarant Town Hall. The temporary purchase test on the plot covers only the draft listing. Try a new character and a copy of a save that has already visited the plot. A successful route check in the editor covers only part of the purchase.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Test</th>
+<th>What to look for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Discovery</td>
+<td>Confirm the offer, description, price and map marker. Speak to the seller by day and at night.</td>
+</tr>
+<tr>
+<td>Ownership</td>
+<td>Try the locks before purchase. After purchase, use the key on doors and storage, then try the beds.</td>
+</tr>
+<tr>
+<td>Payment</td>
+<td>Try too little money, exactly the price and a larger balance. Reload and verify the character is charged only once. Ask for a replacement after losing the key.</td>
+</tr>
+<tr>
+<td>Access</td>
+<td>Walk through the doorway in both directions with companions, including one that cannot jump. Check the guard’s response.</td>
+</tr>
+<tr>
+<td>Persistence</td>
+<td>Leave stacked and enchanted items in storage. Travel away, wait several days, save, restart and return. Look for lost items, duplicate occupants or plants growing through furniture.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="recover-a-campaign-save">Recover a campaign save</h3>
+<p>On first load with a pending update, Renaissance backs up the selected save and package resources under <code>Save/WorldUpdates/</code>. A failed backup prevents the update. A missing package, older revision or altered published file can prevent the save from loading. Check <code>updates.log</code> and restore the expected package versions before trying again.</p>
+<p>To roll back a test, close the game and preserve the current slot elsewhere. Restore the earlier slot’s <code>.tfaf</code>, <code>.tfai</code>, <code>.bmp</code> and matching <code>.gsi</code> together with its registry and package resources. Check the slot name before replacing any files. Removing a package alone leaves existing changes in the save.</p>
+<div class="end"><a href="#top">Back to top ↑</a></div></article><article id="shortcuts"><div class="chapter">Chapter 08</div><h2>Keyboard shortcuts</h2><p><a href="#screditor-shortcuts">ScrEditor shortcuts</a> · <a href="#tool-reference">Tool reference</a> · <a href="#operations">Script events, conditions and actions</a></p>
+<h3 id="worlded-shortcuts">WorldEd shortcuts</h3>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Control</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pan</td>
+<td>Middle mouse or <kbd>Space</kbd> and left drag</td>
+</tr>
+<tr>
+<td>Keyboard movement</td>
+<td>Eight directions on the numeric keypad with Num Lock on, <kbd>WASD</kbd> or <kbd>ZQSD</kbd></td>
+</tr>
+<tr>
+<td>Fast or precise movement</td>
+<td>Hold <kbd>Shift</kbd> or <kbd>Alt</kbd></td>
+</tr>
+<tr>
+<td>Zoom around the pointer</td>
+<td>Wheel, 25–400% subject to display limits</td>
+</tr>
+<tr>
+<td>Reset zoom</td>
+<td><kbd>Ctrl+0</kbd></td>
+</tr>
+<tr>
+<td>Center on the selection</td>
+<td><kbd>F</kbd></td>
+</tr>
+<tr>
+<td>Go to a tile</td>
+<td><kbd>Ctrl+G</kbd></td>
+</tr>
+<tr>
+<td>Save a view</td>
+<td><kbd>Ctrl+1</kbd> through <kbd>Ctrl+9</kbd></td>
+</tr>
+<tr>
+<td>Recall a bookmark</td>
+<td>Tap its number</td>
+</tr>
+<tr>
+<td>Go back or forward</td>
+<td><kbd>Alt+Left</kbd> or <kbd>Alt+Right</kbd></td>
+</tr>
+<tr>
+<td>Search the project</td>
+<td><kbd>Ctrl+P</kbd></td>
+</tr>
+<tr>
+<td>Find a command</td>
+<td><kbd>Ctrl+Shift+P</kbd></td>
+</tr>
+<tr>
+<td>Open a new map or an existing map</td>
+<td><kbd>Ctrl+N</kbd> or <kbd>Ctrl+O</kbd></td>
+</tr>
+<tr>
+<td>Campaign atlas</td>
+<td><kbd>Ctrl+M</kbd></td>
+</tr>
+<tr>
+<td>Show or hide side panels</td>
+<td><kbd>Tab</kbd></td>
+</tr>
+<tr>
+<td>Inspect overlapping objects</td>
+<td><kbd>Alt+click</kbd></td>
+</tr>
+<tr>
+<td>Extend a selection</td>
+<td><kbd>Shift+click</kbd></td>
+</tr>
+<tr>
+<td>Sample a material or object</td>
+<td>Hold <kbd>I</kbd> and click</td>
+</tr>
+<tr>
+<td>Change brush size</td>
+<td><kbd>Ctrl+wheel</kbd></td>
+</tr>
+<tr>
+<td>Rotate forward or backward</td>
+<td><kbd>R</kbd> or <kbd>Shift+R</kbd></td>
+</tr>
+<tr>
+<td>Duplicate, copy, cut, paste</td>
+<td><kbd>Ctrl+D</kbd>, <kbd>Ctrl+C</kbd>, <kbd>Ctrl+X</kbd>, <kbd>Ctrl+V</kbd></td>
+</tr>
+<tr>
+<td>Move a selection by tile or by pixel</td>
+<td><kbd>Arrow</kbd> or <kbd>Alt+Arrow</kbd></td>
+</tr>
+<tr>
+<td>Undo and redo</td>
+<td><kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd></td>
+</tr>
+<tr>
+<td>Save a module map or review campaign edits</td>
+<td><kbd>Ctrl+S</kbd></td>
+</tr>
+<tr>
+<td>Check map and visit next issue</td>
+<td><kbd>F7</kbd> and <kbd>F8</kbd></td>
+</tr>
+<tr>
+<td>Test at view center or pointer</td>
+<td><kbd>F5</kbd> or <kbd>Ctrl+F5</kbd></td>
+</tr>
+<tr>
+<td>Stop the test</td>
+<td><kbd>Shift+F5</kbd></td>
+</tr>
+<tr><td>Center on tile (64, 64)</td><td><kbd>Home</kbd></td></tr>
+<tr><td>Refresh the view or reload sectors without edits</td><td><kbd>U</kbd> or <kbd>Shift+U</kbd></td></tr>
+<tr><td>Find the next or previous usable scenery object</td><td><kbd>Shift+N</kbd> or <kbd>Shift+P</kbd></td></tr>
+<tr><td>Find the next or previous blocked container</td><td><kbd>Shift+C</kbd> or <kbd>Shift+X</kbd></td></tr>
+<tr><td>Change tile size in top-down view</td><td><kbd>+</kbd> or <kbd>−</kbd></td></tr>
+<tr><td>Toggle tiles, portals, critters, jumps, scripts, waypoints or blockers</td><td><kbd>T</kbd>, <kbd>P</kbd>, <kbd>C</kbd>, <kbd>J</kbd>, <kbd>E</kbd>, <kbd>Y</kbd> or <kbd>B</kbd></td></tr>
+<tr><td>Toggle roofs, scenery, walls or items</td><td><kbd>Ctrl+Alt</kbd> with <kbd>R</kbd>, <kbd>S</kbd>, <kbd>W</kbd> or <kbd>I</kbd></td></tr>
+</tbody>
+</table></div>
+<p>With objects selected, <kbd>Alt+Arrow</kbd> moves the selection by a pixel. Clear the selection before using those keys for view history. See <a href="#screditor-shortcuts">ScrEditor shortcuts</a> for scripts and dialogues.</p>
+<div class="end"><a href="#top">Back to top ↑</a></div></article><article id="tool-reference"><div class="chapter">Chapter 09</div><h2>Tool reference</h2>
+<h3 id="camera-and-palette">Camera and palette</h3>
+<p>With Num Lock on, <strong>8</strong>, <strong>6</strong>, <strong>2</strong> and <strong>4</strong> move up, right, down and left. <strong>7</strong>, <strong>9</strong>, <strong>3</strong> and <strong>1</strong> move diagonally. Hold a key to keep moving. Set the speed under <strong>View → Scrolling</strong> or adjust <strong>Pan speed</strong> under <strong>View → Workspace</strong>. <strong>Home</strong> centers on (64, 64) within map bounds.</p>
+<p>Use <kbd>Ctrl+G</kbd> to enter tile coordinates. Hover over the overview to see the tile and sector under the pointer. Click to center the view.</p>
+<ul>
+<li>Choose a tool from <strong>Tools</strong> or the library. Select a category and click a thumbnail. In the inspector, <strong>Browse</strong> opens the current list in pages of ten prototypes or eighteen ground materials, light shapes or alternate appearances. Use <strong>Back</strong> and <strong>Next</strong> to change pages. Double-click a thumbnail or select one and choose <strong>Apply</strong>. <strong>Cancel</strong> keeps your brush.</li>
+<li>Try <strong>Environment → Ground</strong> with grass (<code>grs</code>), dirt (<code>drt</code>) or deep water (<code>dwr</code>). Drag along the shoreline to preview the transition. Hold <strong>Ctrl</strong> to leave neighboring tiles unchanged.</li>
+<li>Under <strong>Environment → Container</strong>, look for the wooden chest in <strong>Empty Chest</strong>. Other containers have their own categories or appear under <strong>unassigned containers</strong>.</li>
+<li><strong>Variants</strong> changes the appearance for subsequent placements. For items it selects the inventory icon. Under <strong>Items → Gold</strong>, choose <strong>Gold amount</strong> to enter a quantity or adjust it by ten.</li>
+<li>Under <strong>Environment → Light</strong>, choose a shape and set <strong>Light color</strong>. Hold the left button to position the light and release to place it. Hold <strong>Shift</strong> when starting placement to darken an area.</li>
+<li>For <strong>Environment → Facade</strong> and <strong>Build → Structure</strong>, use <strong>Previous</strong> and <strong>Next</strong> in the inspector. Hold <strong>Ctrl</strong> to step by ten. The inspector shows the facade number and skips missing facades.</li>
+</ul>
+<h3 id="sector-terrain-and-map-files">Sector terrain and map files</h3>
+<p>In a module, choose <strong>Tools → Sector terrain</strong> to set the base landscape. Choose a terrain type and an odd brush width from 1 to 25 sectors. Drag to paint. Lighter sectors already contain authored data and stay protected. Use the sliders to pan, the wheel or <strong>+</strong> and <strong>−</strong> to zoom, and right-click to center the main map. <strong>Esc</strong> during a stroke cancels it. Click <strong>Done</strong> and use <strong>Ctrl+Z</strong> to undo a complete stroke.</p>
+<p>Use <strong>Tools → Export terrain bitmap</strong> for an image of the terrain. <strong>File → Revert</strong> asks before reloading the saved map in the active tab. Other tabs keep their edits and undo history. <strong>View → Refresh view</strong> (<strong>U</strong>) redraws the map. <strong>Shift+U</strong> also releases cached sectors without edits. After saving all tabs in a custom module with a start map, use <strong>File → Pack saved module</strong> to create its archive when an update is pending.</p>
+<h3 id="selection-travel-and-scripts">Selection, travel and scripts</h3>
+<ul>
+<li>Drag an object, light, jump point or tile script with <strong>Select</strong>. Hold <strong>Ctrl</strong> at the start to copy an object. Drop an item onto a container or NPC to transfer it to their inventory. Hold <strong>Shift</strong> when dropping onto an NPC to equip it. An occupied slot sends the old equipment to the backpack. An invalid exchange leaves the previous equipment in place.</li>
+<li>Right-click an NPC and choose <strong>Waypoints</strong>. Its position starts the route. Click the next tiles, then right-click to finish. Each step, including the return, must fit within 31 tiles on each axis. An invalid route or <strong>Esc</strong> restores the previous route. Use <strong>Clear waypoints</strong> to remove it. <strong>Show Waypoints</strong> toggles numbered markers in isometric view.</li>
+<li>Choose <strong>Tools → Edit → Jump</strong> and click a tile. The first point defaults to (0, 0) on the current map. Subsequent points reuse the last destination. Right-click a destination and use <strong>Remember for jump point</strong> before changing maps. Right-click a point and choose <strong>Edit</strong> to change it. <strong>Cancel</strong> leaves the point intact.</li>
+<li>With <strong>Select</strong>, click a tile script to inspect it and remember its flags and counters. Drag to move it. <strong>Scripts → Tile script</strong> starts with the remembered values on an empty tile. On an occupied tile, hold <strong>Shift</strong> to use the remembered values. Review the attachment and click <strong>Apply</strong>. <strong>Cancel</strong> leaves the tile unchanged.</li>
+<li>For tile, sector and object scripts, select a script by name or number. <strong>Open in ScrEditor</strong> opens its source. <strong>Reset locals</strong> loads the initial flags and four counters from the SCR header. <strong>Detach</strong> removes the attachment. In the object event list, a number in brackets identifies the attached script. Confirm the parent sheet after editing an object&#x27;s events.</li>
+<li>Right-click a free tile to set sector lighting, music, ambience and magical or technological aptitude. In <strong>Town Map</strong>, select a plan in isometric view to enable <strong>Generate data</strong>. In a module, <strong>Sector → Delete</strong> removes the sector&#x27;s objects and restores template terrain. World map blocking stays unchanged. Save to apply. A working <code>.sec.del</code> marker masks archived sectors and stays out of the distributed module.</li>
+</ul>
+<h3 id="objects-inventories-and-characters">Objects, inventories and characters</h3>
+<p>Right-click an object and choose <strong>Edit</strong> to change its instance. In the inspector, <strong>Edit prototype</strong> changes the defaults shared by instances. Confirming a prototype writes it to the module. Campaign prototypes are read-only.</p>
+<ul>
+<li>Click an object&#x27;s ID in its context menu to copy it. A mobile ID is the filename without <code>.mob</code>. For an unidentified static object in a module, choose <strong>Assign and copy ID</strong> and save the map to retain the new GUID. Opening the menu alone leaves identifiers unchanged.</li>
+<li>On a container, <strong>Poop</strong> empties the contents onto the ground. <strong>Delete</strong> drops the contents and removes the container. <strong>Damage</strong> destroys it and fills existing piles with space first. With two or more items left, the editor creates another pile if prototype 3043 is available. A single remaining item stays on the ground.</li>
+<li><strong>Inventory</strong> edits carried items and NPC equipment. Confirm the parent sheet as well. On weapons, open the <strong>Damage</strong> table to set minimum, maximum and magical damage for each type. Values range from 0 to 1,000. Confirm with <strong>OK</strong>, then confirm the weapon sheet.</li>
+<li><strong>Basic Stats</strong> accepts eight base attributes in 0–1,000. The <strong>Level</strong> row marks values altered by effects or caps in red. <strong>Derived Stats</strong> displays calculated values. <strong>Hit Points</strong> separates purchased points, adjustment and damage.</li>
+<li><strong>Level…</strong> accepts levels 0–51. <strong>OK</strong> resets stats, skills, spells and damage, then applies the selected <strong>Level Scheme</strong>, even when keeping the current level. Choose <strong>Cancel</strong> to inspect without recalculating.</li>
+<li><strong>Skills…</strong> shows effective levels. The first arrows adjust points within the associated attribute limit. The second adjust training rank. Ranks require levels 1, 9 and 18. Lower the rank first if it prevents removing a point.</li>
+<li>In <strong>Spells…</strong>, checking a spell teaches earlier spells in the school. The editor adjusts magic points and raises intelligence or willpower as needed. Unchecking removes later spells in the same row. Attribute gains remain. <strong>OK</strong> sets <strong>Level Scheme</strong> to <strong>No Scheme</strong> even without edits.</li>
+<li>In <strong>Generator…</strong>, click <strong>No</strong> to enable the generator. Check the proposed ID, which reuses the last one. Choose the active period, frequency and creature cap. Clear <strong>Ignore Total</strong> for a lifetime limit of 1–127.</li>
+<li><strong>Blend…</strong> sets opacity from 0 to 255. Disabling it retains the last confirmed value.</li>
+</ul>
+<h3 id="construction-and-tools">Construction and tools</h3>
+<p>In <strong>Build</strong>, drag the outline in <strong>Top-down</strong>. Return to <strong>Isometric</strong> and click a wall to change its variant. At a junction, hold <strong>Ctrl</strong> to limit the change to one segment.</p>
+<p>Place a door, window or arch on a straight wall. Click a jamb to widen the opening or its center panel to change the variant. Unsupported widths leave the opening unchanged. Use the eraser on a jamb to narrow it or on the center to fill it in. Right-clicking a door or window and choosing <strong>Delete</strong> also fills the opening.</p>
+<p>The damage tool can breach a wall with a ruin graphic, remove a door, break a window or kill an NPC. Target the object in isometric view. Right-click scenery and choose <strong>Damage</strong> to show its damaged variant when available. A second hit removes ordinary scenery.</p>
+<p><strong>Shift+N</strong> and <strong>Shift+P</strong> find the next and previous usable scenery object. <strong>Shift+C</strong> and <strong>Shift+X</strong> do the same for blocked containers. Use <strong>T</strong>, <strong>P</strong>, <strong>C</strong>, <strong>J</strong>, <strong>E</strong>, <strong>Y</strong> and <strong>B</strong> for tiles, portals, critters, jumps, scripts, waypoints and blockers. Hold <strong>Ctrl+Alt</strong> with <strong>R</strong>, <strong>S</strong>, <strong>W</strong> or <strong>I</strong> to toggle roofs, scenery, walls or items. In top-down view, <strong>+</strong> and <strong>−</strong> adjust tile size.</p>
+<p><strong>Tools</strong> can verify inventories and generate town maps. Some commands write to multiple maps. Keep a working copy before running them.</p>
+<h3 id="limitations">Limitations</h3>
+<p>The main number row also controls navigation outside text fields.</p>
+<p>Terrain, wall, lighting and minimap rendering may differ from the original. Complex building junctions, conditional stat effects, automatic equipment and damage consequences have partial support. Some properties use numeric IDs. Missing prototypes can leave objects invisible. Where an NPC idle sprite is unavailable, the library can show an alternate sprite and reports the substitution in the tooltip. The stored art ID stays unchanged. A town map may have fewer thumbnails than the game.</p>
+<p>The command to revert monsters to prototypes is disabled. Its original 1.0.7.4 handler performs no action. Saving replaces files individually. An interruption can leave a multi-file operation incomplete.</p>
+<div class="end"><a href="#top">Back to top ↑</a></div></article><article id="operations"><div class="chapter">Chapter 10</div><h2>Script reference</h2><p>See <a href="#language">the language guide</a> for expressions, control flow and examples.
+These tables use the same operation names and operand masks as the editors.
+Choose an <a href="#events">event</a> on the object in WorldEd. Use <a href="#conditions">conditions</a>
+in a test and <a href="#actions">actions</a> as statements. The numeric codes belong to separate tables.</p>
+<p>In signatures, <code>object</code> is an object focus and <code>number</code> is a numeric operand.
+Arguments follow the occupied native slots from left to right. The last column
+names them in that order. Replace placeholders with actual arguments.</p>
+<ul>
+<li>For <code>out</code> and <code>out_…</code> positions, use writable operands. For example, declare
+<code>let hour = 0;</code> before calling <code>get_current_hour(hour);</code>.</li>
+<li>An <code>item_name</code> refers to an internal name ID. A <code>prototype</code> creates an instance.</li>
+<li>For <code>encoded_map</code>, add 4999 to the destination map ID. WorldEd jump points
+take the plain map ID. Coordinates use tiles unless stated otherwise.</li>
+<li>An <code>event</code> is an index in the table below. Script instruction numbers can
+change after compilation. Check them before using a timed call.</li>
+</ul>
+<div class="filters interactive"><label for="filter">Find an operation</label><input id="filter" type="search" placeholder="Name, code or argument"><output id="found" aria-live="polite"></output></div><h3 id="events">Events</h3>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align: right;">Index</th>
+<th>Attachment</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">0</td>
+<td><code>SAP_EXAMINE</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">1</td>
+<td><code>SAP_USE</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">2</td>
+<td><code>SAP_DESTROY</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">3</td>
+<td><code>SAP_UNLOCK</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">4</td>
+<td><code>SAP_GET</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">5</td>
+<td><code>SAP_DROP</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">6</td>
+<td><code>SAP_THROW</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">7</td>
+<td><code>SAP_HIT</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">8</td>
+<td><code>SAP_MISS</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">9</td>
+<td><code>SAP_DIALOG</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">10</td>
+<td><code>SAP_FIRST_HEARTBEAT</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">11</td>
+<td><code>SAP_CATCHING_THIEF_PC</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">12</td>
+<td><code>SAP_DYING</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">13</td>
+<td><code>SAP_ENTER_COMBAT</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">14</td>
+<td><code>SAP_EXIT_COMBAT</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">15</td>
+<td><code>SAP_START_COMBAT</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">16</td>
+<td><code>SAP_END_COMBAT</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">17</td>
+<td><code>SAP_BUY_OBJECT</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">18</td>
+<td><code>SAP_RESURRECT</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">19</td>
+<td><code>SAP_HEARTBEAT</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">20</td>
+<td><code>SAP_LEADER_KILLING</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">21</td>
+<td><code>SAP_INSERT_ITEM</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">22</td>
+<td><code>SAP_WILL_KOS</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">23</td>
+<td><code>SAP_TAKING_DAMAGE</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">24</td>
+<td><code>SAP_WIELD_ON</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">25</td>
+<td><code>SAP_WIELD_OFF</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">26</td>
+<td><code>SAP_CRITTER_HITS</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">27</td>
+<td><code>SAP_NEW_SECTOR</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">28</td>
+<td><code>SAP_REMOVE_ITEM</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">29</td>
+<td><code>SAP_LEADER_SLEEPING</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">30</td>
+<td><code>SAP_BUST</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">31</td>
+<td><code>SAP_DIALOG_OVERRIDE</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">32</td>
+<td><code>SAP_TRANSFER</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">33</td>
+<td><code>SAP_CAUGHT_THIEF</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">34</td>
+<td><code>SAP_CRITICAL_HIT</code></td>
+</tr>
+<tr>
+<td style="text-align: right;">35</td>
+<td><code>SAP_CRITICAL_MISS</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="conditions">Conditions</h3>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align: right;">Code</th>
+<th>Native operation</th>
+<th>Structured call</th>
+<th>Argument roles</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">0</td>
+<td><code>SCT_TRUE</code></td>
+<td><code>true</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">1</td>
+<td><code>SCT_DAYTIME</code></td>
+<td><code>daytime()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">2</td>
+<td><code>SCT_HAS_GOLD</code></td>
+<td><code>has_gold(object, number)</code></td>
+<td>owner, minimum</td>
+</tr>
+<tr>
+<td style="text-align: right;">3</td>
+<td><code>SCT_LOCAL_FLAG</code></td>
+<td><code>local_flag(number)</code></td>
+<td>flag</td>
+</tr>
+<tr>
+<td style="text-align: right;">4</td>
+<td><code>SCT_EQ</code></td>
+<td><code>eq(number, number)</code></td>
+<td>left, right</td>
+</tr>
+<tr>
+<td style="text-align: right;">5</td>
+<td><code>SCT_LE</code></td>
+<td><code>le(number, number)</code></td>
+<td>left, right</td>
+</tr>
+<tr>
+<td style="text-align: right;">6</td>
+<td><code>SCT_PC_QUEST_STATE</code></td>
+<td><code>pc_quest_state(object, number, number)</code></td>
+<td>player, quest, state</td>
+</tr>
+<tr>
+<td style="text-align: right;">7</td>
+<td><code>SCT_GLOBAL_QUEST_STATE</code></td>
+<td><code>global_quest_state(number, number)</code></td>
+<td>quest, state</td>
+</tr>
+<tr>
+<td style="text-align: right;">8</td>
+<td><code>SCT_OBJ_HAS_BLESS</code></td>
+<td><code>obj_has_bless(object, number)</code></td>
+<td>character, blessing</td>
+</tr>
+<tr>
+<td style="text-align: right;">9</td>
+<td><code>SCT_OBJ_HAS_CURSE</code></td>
+<td><code>obj_has_curse(object, number)</code></td>
+<td>character, curse</td>
+</tr>
+<tr>
+<td style="text-align: right;">10</td>
+<td><code>SCT_OBJ_MET_PC_BEFORE</code></td>
+<td><code>obj_met_pc_before(object, object)</code></td>
+<td>npc, player</td>
+</tr>
+<tr>
+<td style="text-align: right;">11</td>
+<td><code>SCT_OBJ_HAS_BAD_ASSOCIATES</code></td>
+<td><code>obj_has_bad_associates(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">12</td>
+<td><code>SCT_OBJ_IS_POLYMORPHED</code></td>
+<td><code>obj_is_polymorphed(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">13</td>
+<td><code>SCT_OBJ_IS_SHRUNK</code></td>
+<td><code>obj_is_shrunk(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">14</td>
+<td><code>SCT_OBJ_HAS_BODY_SPELL</code></td>
+<td><code>obj_has_body_spell(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">15</td>
+<td><code>SCT_OBJ_IS_INVISIBLE</code></td>
+<td><code>obj_is_invisible(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">16</td>
+<td><code>SCT_OBJ_HAS_MIRROR_IMAGE</code></td>
+<td><code>obj_has_mirror_image(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">17</td>
+<td><code>SCT_OBJ_HAS_ITEM_NAMED</code></td>
+<td><code>obj_has_item_named(object, number)</code></td>
+<td>owner, item_name</td>
+</tr>
+<tr>
+<td style="text-align: right;">18</td>
+<td><code>SCT_OBJ_FOLLOWING_PC</code></td>
+<td><code>obj_following_pc(object, object)</code></td>
+<td>npc, player</td>
+</tr>
+<tr>
+<td style="text-align: right;">19</td>
+<td><code>SCT_OBJ_IS_MONSTER_OF_TYPE</code></td>
+<td><code>obj_is_monster_of_type(object, number)</code></td>
+<td>creature, monster_type</td>
+</tr>
+<tr>
+<td style="text-align: right;">20</td>
+<td><code>SCT_OBJ_IS_NAMED</code></td>
+<td><code>obj_is_named(object, number)</code></td>
+<td>object, name_id</td>
+</tr>
+<tr>
+<td style="text-align: right;">21</td>
+<td><code>SCT_OBJ_IS_WIELDING_ITEM</code></td>
+<td><code>obj_is_wielding_item(object, number)</code></td>
+<td>character, item_name</td>
+</tr>
+<tr>
+<td style="text-align: right;">22</td>
+<td><code>SCT_OBJ_IS_DEAD</code></td>
+<td><code>obj_is_dead(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">23</td>
+<td><code>SCT_OBJ_HAS_MAX_FOLLOWERS</code></td>
+<td><code>obj_has_max_followers(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">24</td>
+<td><code>SCT_OBJ_CAN_OPEN_CONTAINER</code></td>
+<td><code>obj_can_open_container(object, object)</code></td>
+<td>character, container</td>
+</tr>
+<tr>
+<td style="text-align: right;">25</td>
+<td><code>SCT_OBJ_HAS_SURRENDERED</code></td>
+<td><code>obj_has_surrendered(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">26</td>
+<td><code>SCT_OBJ_IS_IN_DIALOG</code></td>
+<td><code>obj_is_in_dialog(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">27</td>
+<td><code>SCT_OBJ_IS_SWITCHED_OFF</code></td>
+<td><code>obj_is_switched_off(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">28</td>
+<td><code>SCT_OBJ_CAN_SEE_OBJ</code></td>
+<td><code>obj_can_see_obj(object, object)</code></td>
+<td>observer, target</td>
+</tr>
+<tr>
+<td style="text-align: right;">29</td>
+<td><code>SCT_OBJ_CAN_HEAR_OBJ</code></td>
+<td><code>obj_can_hear_obj(object, object)</code></td>
+<td>listener, target</td>
+</tr>
+<tr>
+<td style="text-align: right;">30</td>
+<td><code>SCT_OBJ_IS_INVULNERABLE</code></td>
+<td><code>obj_is_invulnerable(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">31</td>
+<td><code>SCT_OBJ_IS_IN_COMBAT</code></td>
+<td><code>obj_is_in_combat(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">32</td>
+<td><code>SCT_OBJ_IS_AT_LOCATION</code></td>
+<td><code>obj_is_at_location(object, number, number)</code></td>
+<td>object, x, y</td>
+</tr>
+<tr>
+<td style="text-align: right;">33</td>
+<td><code>SCT_OBJ_HAS_REPUTATION</code></td>
+<td><code>obj_has_reputation(object, number)</code></td>
+<td>character, reputation</td>
+</tr>
+<tr>
+<td style="text-align: right;">34</td>
+<td><code>SCT_OBJ_WITHIN_RANGE</code></td>
+<td><code>obj_within_range(object, number, number, number)</code></td>
+<td>object, radius, x, y</td>
+</tr>
+<tr>
+<td style="text-align: right;">35</td>
+<td><code>SCT_OBJ_IS_INFLUENCED_BY_SPELL</code></td>
+<td><code>obj_is_influenced_by_spell(object, number)</code></td>
+<td>target, spell</td>
+</tr>
+<tr>
+<td style="text-align: right;">36</td>
+<td><code>SCT_OBJ_IS_OPEN</code></td>
+<td><code>obj_is_open(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">37</td>
+<td><code>SCT_OBJ_IS_ANIMAL</code></td>
+<td><code>obj_is_animal(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">38</td>
+<td><code>SCT_OBJ_IS_UNDEAD</code></td>
+<td><code>obj_is_undead(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">39</td>
+<td><code>SCT_OBJ_JILTED</code></td>
+<td><code>obj_jilted(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">40</td>
+<td><code>SCT_RUMOR_KNOWN</code></td>
+<td><code>rumor_known(object, number)</code></td>
+<td>character, rumor</td>
+</tr>
+<tr>
+<td style="text-align: right;">41</td>
+<td><code>SCT_RUMOR_QUELLED</code></td>
+<td><code>rumor_quelled(number)</code></td>
+<td>rumor</td>
+</tr>
+<tr>
+<td style="text-align: right;">42</td>
+<td><code>SCT_OBJ_IS_BUSTED</code></td>
+<td><code>obj_is_busted(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">43</td>
+<td><code>SCT_GLOBAL_FLAG</code></td>
+<td><code>global_flag(number)</code></td>
+<td>flag</td>
+</tr>
+<tr>
+<td style="text-align: right;">44</td>
+<td><code>SCT_CAN_OPEN_PORTAL</code></td>
+<td><code>can_open_portal(object, object, number)</code></td>
+<td>character, portal, direction</td>
+</tr>
+<tr>
+<td style="text-align: right;">45</td>
+<td><code>SCT_SECTOR_IS_BLOCKED</code></td>
+<td><code>sector_is_blocked(number, number)</code></td>
+<td>tile_x, tile_y</td>
+</tr>
+<tr>
+<td style="text-align: right;">46</td>
+<td><code>SCT_MONSTERGEN_DISABLED</code></td>
+<td><code>monstergen_disabled(number)</code></td>
+<td>generator</td>
+</tr>
+<tr>
+<td style="text-align: right;">47</td>
+<td><code>SCT_IDENTIFIED</code></td>
+<td><code>identified(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">48</td>
+<td><code>SCT_KNOWS_SPELL</code></td>
+<td><code>knows_spell(object, number)</code></td>
+<td>character, spell</td>
+</tr>
+<tr>
+<td style="text-align: right;">49</td>
+<td><code>SCT_MASTERED_SPELL_COLLEGE</code></td>
+<td><code>mastered_spell_college(object, number)</code></td>
+<td>character, college</td>
+</tr>
+<tr>
+<td style="text-align: right;">50</td>
+<td><code>SCT_ITEMS_ARE_BEING_REWIELDED</code></td>
+<td><code>items_are_being_rewielded()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">51</td>
+<td><code>SCT_PROWLING</code></td>
+<td><code>prowling(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">52</td>
+<td><code>SCT_WAITING_FOR_LEADER</code></td>
+<td><code>waiting_for_leader(object)</code></td>
+<td>—</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="actions">Actions</h3>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align: right;">Code</th>
+<th>Native operation</th>
+<th>Structured call</th>
+<th>Argument roles</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">0</td>
+<td><code>SAT_DO_NOTHING</code></td>
+<td><code>do_nothing()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">1</td>
+<td><code>SAT_RETURN_AND_SKIP_DEFAULT</code></td>
+<td><code>return_and_skip_default()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">2</td>
+<td><code>SAT_RETURN_AND_RUN_DEFAULT</code></td>
+<td><code>return_and_run_default()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">3</td>
+<td><code>SAT_GOTO</code></td>
+<td>Use <code>goto name;</code> with <code>label name:</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">4</td>
+<td><code>SAT_DIALOG</code></td>
+<td><code>dialog(number)</code></td>
+<td>line</td>
+</tr>
+<tr>
+<td style="text-align: right;">5</td>
+<td><code>SAT_REMOVE_THIS_SCRIPT</code></td>
+<td><code>remove_this_script()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">6</td>
+<td><code>SAT_CHANGE_THIS_SCRIPT_TO_SCRIPT</code></td>
+<td><code>change_this_script_to_script(number)</code></td>
+<td>script</td>
+</tr>
+<tr>
+<td style="text-align: right;">7</td>
+<td><code>SAT_CALL_SCRIPT</code></td>
+<td><code>call_script(number, number, object, object)</code></td>
+<td>script, line, triggerer, attachee</td>
+</tr>
+<tr>
+<td style="text-align: right;">8</td>
+<td><code>SAT_SET_LOCAL_FLAG</code></td>
+<td><code>set_local_flag(number)</code></td>
+<td>flag</td>
+</tr>
+<tr>
+<td style="text-align: right;">9</td>
+<td><code>SAT_CLEAR_LOCAL_FLAG</code></td>
+<td><code>clear_local_flag(number)</code></td>
+<td>flag</td>
+</tr>
+<tr>
+<td style="text-align: right;">10</td>
+<td><code>SAT_ASSIGN_NUM</code></td>
+<td><code>assign_num(number, number)</code></td>
+<td>out, value</td>
+</tr>
+<tr>
+<td style="text-align: right;">11</td>
+<td><code>SAT_ADD</code></td>
+<td><code>add(number, number, number)</code></td>
+<td>out, left, right</td>
+</tr>
+<tr>
+<td style="text-align: right;">12</td>
+<td><code>SAT_SUBTRACT</code></td>
+<td><code>subtract(number, number, number)</code></td>
+<td>out, left, right</td>
+</tr>
+<tr>
+<td style="text-align: right;">13</td>
+<td><code>SAT_MULTIPLY</code></td>
+<td><code>multiply(number, number, number)</code></td>
+<td>out, left, right</td>
+</tr>
+<tr>
+<td style="text-align: right;">14</td>
+<td><code>SAT_DIVIDE</code></td>
+<td>Unavailable in the original runtime</td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">15</td>
+<td><code>SAT_ASSIGN_OBJ</code></td>
+<td><code>assign_obj(object, object)</code></td>
+<td>out_object, source</td>
+</tr>
+<tr>
+<td style="text-align: right;">16</td>
+<td><code>SAT_SET_PC_QUEST_STATE</code></td>
+<td><code>set_pc_quest_state(object, number, number)</code></td>
+<td>player, quest, state</td>
+</tr>
+<tr>
+<td style="text-align: right;">17</td>
+<td><code>SAT_SET_QUEST_GLOBAL_STATE</code></td>
+<td><code>set_quest_global_state(number, number)</code></td>
+<td>quest, state</td>
+</tr>
+<tr>
+<td style="text-align: right;">18</td>
+<td><code>SAT_LOOP_FOR</code></td>
+<td>Use structured loops and <code>break;</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">19</td>
+<td><code>SAT_LOOP_END</code></td>
+<td>Use structured loops and <code>break;</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">20</td>
+<td><code>SAT_LOOP_BREAK</code></td>
+<td>Use structured loops and <code>break;</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">21</td>
+<td><code>SAT_CRITTER_FOLLOW</code></td>
+<td><code>critter_follow(object, object)</code></td>
+<td>follower, leader</td>
+</tr>
+<tr>
+<td style="text-align: right;">22</td>
+<td><code>SAT_CRITTER_DISBAND</code></td>
+<td><code>critter_disband(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">23</td>
+<td><code>SAT_FLOAT_LINE</code></td>
+<td><code>float_line(number, object)</code></td>
+<td>line, speaker</td>
+</tr>
+<tr>
+<td style="text-align: right;">24</td>
+<td><code>SAT_PRINT_LINE</code></td>
+<td><code>print_line(number, number)</code></td>
+<td>line, message_type</td>
+</tr>
+<tr>
+<td style="text-align: right;">25</td>
+<td><code>SAT_ADD_BLESSING</code></td>
+<td><code>add_blessing(number, object)</code></td>
+<td>blessing, recipient</td>
+</tr>
+<tr>
+<td style="text-align: right;">26</td>
+<td><code>SAT_REMOVE_BLESSING</code></td>
+<td><code>remove_blessing(number, object)</code></td>
+<td>blessing, recipient</td>
+</tr>
+<tr>
+<td style="text-align: right;">27</td>
+<td><code>SAT_ADD_CURSE</code></td>
+<td><code>add_curse(number, object)</code></td>
+<td>curse, recipient</td>
+</tr>
+<tr>
+<td style="text-align: right;">28</td>
+<td><code>SAT_REMOVE_CURSE</code></td>
+<td><code>remove_curse(number, object)</code></td>
+<td>curse, recipient</td>
+</tr>
+<tr>
+<td style="text-align: right;">29</td>
+<td><code>SAT_GET_REACTION</code></td>
+<td><code>get_reaction(object, object, number)</code></td>
+<td>npc, player, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">30</td>
+<td><code>SAT_SET_REACTION</code></td>
+<td><code>set_reaction(object, object, number)</code></td>
+<td>npc, player, reaction</td>
+</tr>
+<tr>
+<td style="text-align: right;">31</td>
+<td><code>SAT_ADJUST_REACTION</code></td>
+<td><code>adjust_reaction(object, object, number)</code></td>
+<td>npc, player, delta</td>
+</tr>
+<tr>
+<td style="text-align: right;">32</td>
+<td><code>SAT_GET_ARMOR</code></td>
+<td><code>get_armor(object, number)</code></td>
+<td>object, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">33</td>
+<td><code>SAT_GET_STAT</code></td>
+<td><code>get_stat(number, object, number)</code></td>
+<td>stat, character, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">34</td>
+<td><code>SAT_GET_OBJECT_TYPE</code></td>
+<td><code>get_object_type(object, number)</code></td>
+<td>object, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">35</td>
+<td><code>SAT_ADJUST_GOLD</code></td>
+<td><code>adjust_gold(object, number)</code></td>
+<td>owner, delta</td>
+</tr>
+<tr>
+<td style="text-align: right;">36</td>
+<td><code>SAT_ATTACK</code></td>
+<td><code>attack(object, object)</code></td>
+<td>target, attacker</td>
+</tr>
+<tr>
+<td style="text-align: right;">37</td>
+<td><code>SAT_RANDOM</code></td>
+<td><code>random(number, number, number)</code></td>
+<td>lower, upper, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">38</td>
+<td><code>SAT_GET_SOCIAL_CLASS</code></td>
+<td><code>get_social_class(object, number)</code></td>
+<td>character, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">39</td>
+<td><code>SAT_GET_ORIGIN</code></td>
+<td><code>get_origin(object, number)</code></td>
+<td>character, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">40</td>
+<td><code>SAT_TRANSFORM_ATTACHEE_INTO_BASIC_PROTOTYPE</code></td>
+<td><code>transform_attachee_into_basic_prototype(number)</code></td>
+<td>prototype</td>
+</tr>
+<tr>
+<td style="text-align: right;">41</td>
+<td><code>SAT_TRANSFER_ITEM</code></td>
+<td><code>transfer_item(number, object, object)</code></td>
+<td>item_name, source, recipient</td>
+</tr>
+<tr>
+<td style="text-align: right;">42</td>
+<td><code>SAT_GET_STORY_STATE</code></td>
+<td><code>get_story_state(number)</code></td>
+<td>out</td>
+</tr>
+<tr>
+<td style="text-align: right;">43</td>
+<td><code>SAT_SET_STORY_STATE</code></td>
+<td><code>set_story_state(number)</code></td>
+<td>state</td>
+</tr>
+<tr>
+<td style="text-align: right;">44</td>
+<td><code>SAT_TELEPORT</code></td>
+<td><code>teleport(object, number, number, number)</code></td>
+<td>traveler, encoded_map, x, y</td>
+</tr>
+<tr>
+<td style="text-align: right;">45</td>
+<td><code>SAT_SET_DAY_STANDPOINT</code></td>
+<td><code>set_day_standpoint(object, number, number)</code></td>
+<td>npc, x, y</td>
+</tr>
+<tr>
+<td style="text-align: right;">46</td>
+<td><code>SAT_SET_NIGHT_STANDPOINT</code></td>
+<td><code>set_night_standpoint(object, number, number)</code></td>
+<td>npc, x, y</td>
+</tr>
+<tr>
+<td style="text-align: right;">47</td>
+<td><code>SAT_GET_SKILL</code></td>
+<td><code>get_skill(number, object, number)</code></td>
+<td>skill, character, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">48</td>
+<td><code>SAT_CAST_SPELL</code></td>
+<td><code>cast_spell(object, number, object)</code></td>
+<td>caster, spell, target</td>
+</tr>
+<tr>
+<td style="text-align: right;">49</td>
+<td><code>SAT_MARK_MAP_LOCATION</code></td>
+<td><code>mark_map_location(number, object)</code></td>
+<td>area, player</td>
+</tr>
+<tr>
+<td style="text-align: right;">50</td>
+<td><code>SAT_SET_RUMOR</code></td>
+<td><code>set_rumor(number, object)</code></td>
+<td>rumor, character</td>
+</tr>
+<tr>
+<td style="text-align: right;">51</td>
+<td><code>SAT_QUELL_RUMOR</code></td>
+<td><code>quell_rumor(number, object)</code></td>
+<td>rumor, character</td>
+</tr>
+<tr>
+<td style="text-align: right;">52</td>
+<td><code>SAT_CREATE_OBJECT</code></td>
+<td><code>create_object(number, object)</code></td>
+<td>prototype, near_object</td>
+</tr>
+<tr>
+<td style="text-align: right;">53</td>
+<td><code>SAT_SET_LOCK_STATE</code></td>
+<td><code>set_lock_state(object, number)</code></td>
+<td>object, locked</td>
+</tr>
+<tr>
+<td style="text-align: right;">54</td>
+<td><code>SAT_CALL_SCRIPT_IN</code></td>
+<td><code>call_script_in(number, number, object, object, number)</code></td>
+<td>script, line, triggerer, attachee, delay_seconds</td>
+</tr>
+<tr>
+<td style="text-align: right;">55</td>
+<td><code>SAT_CALL_SCRIPT_AT</code></td>
+<td><code>call_script_at(number, number, object, object, number)</code></td>
+<td>script, line, triggerer, attachee, time_seconds</td>
+</tr>
+<tr>
+<td style="text-align: right;">56</td>
+<td><code>SAT_TOGGLE_STATE</code></td>
+<td><code>toggle_state(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">57</td>
+<td><code>SAT_TOGGLE_INVULNERABILITY</code></td>
+<td><code>toggle_invulnerability(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">58</td>
+<td><code>SAT_KILL</code></td>
+<td><code>kill(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">59</td>
+<td><code>SAT_CHANGE_ART_NUM</code></td>
+<td><code>change_art_num(object, number)</code></td>
+<td>object, art</td>
+</tr>
+<tr>
+<td style="text-align: right;">60</td>
+<td><code>SAT_DAMAGE</code></td>
+<td><code>damage(object, number, number)</code></td>
+<td>target, amount, damage_type</td>
+</tr>
+<tr>
+<td style="text-align: right;">61</td>
+<td><code>SAT_CAST_SPELL_ON</code></td>
+<td><code>cast_spell_on(number, object)</code></td>
+<td>spell, target</td>
+</tr>
+<tr>
+<td style="text-align: right;">62</td>
+<td><code>SAT_ACTION_PERFORM_ANIMATION</code></td>
+<td><code>action_perform_animation(object, number)</code></td>
+<td>object, animation</td>
+</tr>
+<tr>
+<td style="text-align: right;">63</td>
+<td><code>SAT_GIVE_QUEST_XP</code></td>
+<td><code>give_quest_xp(object, number)</code></td>
+<td>character, quest_level</td>
+</tr>
+<tr>
+<td style="text-align: right;">64</td>
+<td><code>SAT_WRITTEN_UI_START_BOOK</code></td>
+<td><code>written_ui_start_book(number, object)</code></td>
+<td>book, object</td>
+</tr>
+<tr>
+<td style="text-align: right;">65</td>
+<td><code>SAT_WRITTEN_UI_START_IMAGE</code></td>
+<td><code>written_ui_start_image(number, object)</code></td>
+<td>image, object</td>
+</tr>
+<tr>
+<td style="text-align: right;">66</td>
+<td><code>SAT_CREATE_ITEM</code></td>
+<td><code>create_item(number, object)</code></td>
+<td>prototype, owner</td>
+</tr>
+<tr>
+<td style="text-align: right;">67</td>
+<td><code>SAT_ACTION_WAIT_FOR_LEADER</code></td>
+<td><code>action_wait_for_leader(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">68</td>
+<td><code>SAT_DESTROY</code></td>
+<td><code>destroy(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">69</td>
+<td><code>SAT_ACTION_WALK_TO</code></td>
+<td><code>action_walk_to(object, number, number)</code></td>
+<td>character, x, y</td>
+</tr>
+<tr>
+<td style="text-align: right;">70</td>
+<td><code>SAT_GET_WEAPON_TYPE</code></td>
+<td><code>get_weapon_type(object, number)</code></td>
+<td>object, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">71</td>
+<td><code>SAT_DISTANCE_BETWEEN</code></td>
+<td><code>distance_between(object, object, number)</code></td>
+<td>first, second, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">72</td>
+<td><code>SAT_ADD_REPUTATION</code></td>
+<td><code>add_reputation(object, number)</code></td>
+<td>character, reputation</td>
+</tr>
+<tr>
+<td style="text-align: right;">73</td>
+<td><code>SAT_REMOVE_REPUTATION</code></td>
+<td><code>remove_reputation(object, number)</code></td>
+<td>character, reputation</td>
+</tr>
+<tr>
+<td style="text-align: right;">74</td>
+<td><code>SAT_ACTION_RUN_TO</code></td>
+<td><code>action_run_to(object, number, number)</code></td>
+<td>character, x, y</td>
+</tr>
+<tr>
+<td style="text-align: right;">75</td>
+<td><code>SAT_HEAL_HP</code></td>
+<td><code>heal_hp(object, number)</code></td>
+<td>character, amount</td>
+</tr>
+<tr>
+<td style="text-align: right;">76</td>
+<td><code>SAT_HEAL_FATIGUE</code></td>
+<td><code>heal_fatigue(object, number)</code></td>
+<td>character, amount</td>
+</tr>
+<tr>
+<td style="text-align: right;">77</td>
+<td><code>SAT_ADD_EFFECT</code></td>
+<td><code>add_effect(object, number, number)</code></td>
+<td>target, effect, cause</td>
+</tr>
+<tr>
+<td style="text-align: right;">78</td>
+<td><code>SAT_REMOVE_EFFECT</code></td>
+<td><code>remove_effect(object, number)</code></td>
+<td>target, effect</td>
+</tr>
+<tr>
+<td style="text-align: right;">79</td>
+<td><code>SAT_ACTION_USE_ITEM</code></td>
+<td><code>action_use_item(object, object, object, number, number)</code></td>
+<td>source, item, target, skill, modifier</td>
+</tr>
+<tr>
+<td style="text-align: right;">80</td>
+<td><code>SAT_GET_MAGICTECH_ADJUSTMENT</code></td>
+<td><code>get_magictech_adjustment(number, object, object, object, number)</code></td>
+<td>value, item, source, target, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">81</td>
+<td><code>SAT_CALL_SCRIPT_EX</code></td>
+<td><code>call_script_ex(object, number, number, object)</code></td>
+<td>attachee, event, line, triggerer</td>
+</tr>
+<tr>
+<td style="text-align: right;">82</td>
+<td><code>SAT_PLAY_SOUND</code></td>
+<td><code>play_sound(number)</code></td>
+<td>sound</td>
+</tr>
+<tr>
+<td style="text-align: right;">83</td>
+<td><code>SAT_PLAY_SOUND_ON</code></td>
+<td><code>play_sound_on(number, object)</code></td>
+<td>sound, object</td>
+</tr>
+<tr>
+<td style="text-align: right;">84</td>
+<td><code>SAT_GET_AREA</code></td>
+<td><code>get_area(object, number)</code></td>
+<td>object, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">85</td>
+<td><code>SAT_QUEUE_NEWSPAPER</code></td>
+<td><code>queue_newspaper(number, number)</code></td>
+<td>newspaper, priority</td>
+</tr>
+<tr>
+<td style="text-align: right;">86</td>
+<td><code>SAT_FLOAT_NEWSPAPER_HEADLINE</code></td>
+<td><code>float_newspaper_headline(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">87</td>
+<td><code>SAT_PLAY_SOUND_SCHEME</code></td>
+<td><code>play_sound_scheme(number, number)</code></td>
+<td>music, ambient</td>
+</tr>
+<tr>
+<td style="text-align: right;">88</td>
+<td><code>SAT_TOGGLE_OPEN_CLOSED</code></td>
+<td><code>toggle_open_closed(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">89</td>
+<td><code>SAT_GET_FACTION</code></td>
+<td><code>get_faction(object, number)</code></td>
+<td>object, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">90</td>
+<td><code>SAT_GET_SCROLL_DISTANCE</code></td>
+<td><code>get_scroll_distance(number)</code></td>
+<td>out</td>
+</tr>
+<tr>
+<td style="text-align: right;">91</td>
+<td><code>SAT_GET_MAGICTECH_ADJUSTMENT_EX</code></td>
+<td><code>get_magictech_adjustment_ex(number, object, object, number)</code></td>
+<td>value, item, source, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">92</td>
+<td><code>SAT_RENAME</code></td>
+<td><code>rename(object, number)</code></td>
+<td>object, name_id</td>
+</tr>
+<tr>
+<td style="text-align: right;">93</td>
+<td><code>SAT_ACTION_BECOME_PRONE</code></td>
+<td><code>action_become_prone(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">94</td>
+<td><code>SAT_SET_WRITTEN_START</code></td>
+<td><code>set_written_start(object, number)</code></td>
+<td>object, start</td>
+</tr>
+<tr>
+<td style="text-align: right;">95</td>
+<td><code>SAT_GET_LOCATION</code></td>
+<td><code>get_location(object, number, number)</code></td>
+<td>object, out_x, out_y</td>
+</tr>
+<tr>
+<td style="text-align: right;">96</td>
+<td><code>SAT_GET_DAY_SINCE_STARTUP</code></td>
+<td><code>get_day_since_startup(number)</code></td>
+<td>out</td>
+</tr>
+<tr>
+<td style="text-align: right;">97</td>
+<td><code>SAT_GET_CURRENT_HOUR</code></td>
+<td><code>get_current_hour(number)</code></td>
+<td>out</td>
+</tr>
+<tr>
+<td style="text-align: right;">98</td>
+<td><code>SAT_GET_CURRENT_MINUTE</code></td>
+<td><code>get_current_minute(number)</code></td>
+<td>out</td>
+</tr>
+<tr>
+<td style="text-align: right;">99</td>
+<td><code>SAT_CHANGE_SCRIPT</code></td>
+<td><code>change_script(object, number, number)</code></td>
+<td>object, event, script</td>
+</tr>
+<tr>
+<td style="text-align: right;">100</td>
+<td><code>SAT_SET_GLOBAL_FLAG</code></td>
+<td><code>set_global_flag(number)</code></td>
+<td>flag</td>
+</tr>
+<tr>
+<td style="text-align: right;">101</td>
+<td><code>SAT_CLEAR_GLOBAL_FLAG</code></td>
+<td><code>clear_global_flag(number)</code></td>
+<td>flag</td>
+</tr>
+<tr>
+<td style="text-align: right;">102</td>
+<td><code>SAT_FADE_AND_TELEPORT</code></td>
+<td><code>fade_and_teleport(number, number, number, object, number, number, number)</code></td>
+<td>time, sound, movie, traveler, encoded_map, x, y</td>
+</tr>
+<tr>
+<td style="text-align: right;">103</td>
+<td><code>SAT_FADE</code></td>
+<td><code>fade(number, number, number, number)</code></td>
+<td>time, sound, movie, delay</td>
+</tr>
+<tr>
+<td style="text-align: right;">104</td>
+<td><code>SAT_PLAY_SPELL_EYE_CANDY</code></td>
+<td><code>play_spell_eye_candy(number, object)</code></td>
+<td>effect, object</td>
+</tr>
+<tr>
+<td style="text-align: right;">105</td>
+<td><code>SAT_GET_HOURS_SINCE_STARTUP</code></td>
+<td><code>get_hours_since_startup(number)</code></td>
+<td>out</td>
+</tr>
+<tr>
+<td style="text-align: right;">106</td>
+<td><code>SAT_TOGGLE_SECTOR_BLOCKED</code></td>
+<td><code>toggle_sector_blocked(number, number)</code></td>
+<td>tile_x, tile_y</td>
+</tr>
+<tr>
+<td style="text-align: right;">107</td>
+<td><code>SAT_GET_HIT_POINTS</code></td>
+<td><code>get_hit_points(object, number, number)</code></td>
+<td>character, out_current, out_max</td>
+</tr>
+<tr>
+<td style="text-align: right;">108</td>
+<td><code>SAT_GET_FATIGUE_POINTS</code></td>
+<td><code>get_fatigue_points(object, number, number)</code></td>
+<td>character, out_current, out_max</td>
+</tr>
+<tr>
+<td style="text-align: right;">109</td>
+<td><code>SAT_ACTION_STOP_ATTACKING</code></td>
+<td><code>action_stop_attacking(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">110</td>
+<td><code>SAT_TOGGLE_MONSTER_GENERATOR</code></td>
+<td><code>toggle_monster_generator(number)</code></td>
+<td>generator</td>
+</tr>
+<tr>
+<td style="text-align: right;">111</td>
+<td><code>SAT_GET_ARMOR_COVERAGE</code></td>
+<td><code>get_armor_coverage(object, number)</code></td>
+<td>object, out</td>
+</tr>
+<tr>
+<td style="text-align: right;">112</td>
+<td><code>SAT_GIVE_SPELL_MASTERY_IN_COLLEGE</code></td>
+<td><code>give_spell_mastery_in_college(object, number)</code></td>
+<td>character, college</td>
+</tr>
+<tr>
+<td style="text-align: right;">113</td>
+<td><code>SAT_UNFOG_TOWNMAP</code></td>
+<td><code>unfog_townmap(number)</code></td>
+<td>map</td>
+</tr>
+<tr>
+<td style="text-align: right;">114</td>
+<td><code>SAT_START_WRITTEN_UI</code></td>
+<td><code>start_written_ui(number, object)</code></td>
+<td>text, object</td>
+</tr>
+<tr>
+<td style="text-align: right;">115</td>
+<td><code>SAT_ACTION_TRY_TO_STEAL_100_COINS</code></td>
+<td><code>action_try_to_steal_100_coins(object, object)</code></td>
+<td>thief, victim</td>
+</tr>
+<tr>
+<td style="text-align: right;">116</td>
+<td><code>SAT_STOP_SPELL_EYE_CANDY</code></td>
+<td><code>stop_spell_eye_candy(number, object)</code></td>
+<td>effect, object</td>
+</tr>
+<tr>
+<td style="text-align: right;">117</td>
+<td><code>SAT_GRANT_ONE_FATE_POINT</code></td>
+<td><code>grant_one_fate_point(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">118</td>
+<td><code>SAT_CAST_FREE_SPELL</code></td>
+<td><code>cast_free_spell(object, number, object)</code></td>
+<td>caster, spell, target</td>
+</tr>
+<tr>
+<td style="text-align: right;">119</td>
+<td><code>SAT_SET_PC_QUEST_UNBOTCHED</code></td>
+<td><code>set_pc_quest_unbotched(object, number)</code></td>
+<td>character, quest</td>
+</tr>
+<tr>
+<td style="text-align: right;">120</td>
+<td><code>SAT_PLAY_SCRIPT_EYE_CANDY</code></td>
+<td><code>play_script_eye_candy(number, object)</code></td>
+<td>effect, object</td>
+</tr>
+<tr>
+<td style="text-align: right;">121</td>
+<td><code>SAT_ACTION_CAST_UNRESISTABLE_SPELL</code></td>
+<td><code>action_cast_unresistable_spell(object, number, object)</code></td>
+<td>caster, spell, target</td>
+</tr>
+<tr>
+<td style="text-align: right;">122</td>
+<td><code>SAT_ACTION_CAST_FREE_UNRESISTABLE_SPELL</code></td>
+<td><code>action_cast_free_unresistable_spell(object, number, object)</code></td>
+<td>caster, spell, target</td>
+</tr>
+<tr>
+<td style="text-align: right;">123</td>
+<td><code>SAT_TOUCH_ART</code></td>
+<td><code>touch_art(number)</code></td>
+<td>art</td>
+</tr>
+<tr>
+<td style="text-align: right;">124</td>
+<td><code>SAT_STOP_SCRIPT_EYE_CANDY</code></td>
+<td><code>stop_script_eye_candy(number, object)</code></td>
+<td>effect, object</td>
+</tr>
+<tr>
+<td style="text-align: right;">125</td>
+<td><code>SAT_REMOVE_SCRIPT_CALL</code></td>
+<td><code>remove_script_call(number, object)</code></td>
+<td>script, attachee</td>
+</tr>
+<tr>
+<td style="text-align: right;">126</td>
+<td><code>SAT_DESTROY_ITEM_NAMED</code></td>
+<td><code>destroy_item_named(number, object)</code></td>
+<td>item_name, owner</td>
+</tr>
+<tr>
+<td style="text-align: right;">127</td>
+<td><code>SAT_TOGGLE_ITEM_INVENTORY_DISPLAY</code></td>
+<td><code>toggle_item_inventory_display(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">128</td>
+<td><code>SAT_HEAL_POISON</code></td>
+<td><code>heal_poison(object, number)</code></td>
+<td>character, amount</td>
+</tr>
+<tr>
+<td style="text-align: right;">129</td>
+<td><code>SAT_START_SCHEMATIC_UI</code></td>
+<td><code>start_schematic_ui(object)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">130</td>
+<td><code>SAT_STOP_SPELL</code></td>
+<td><code>stop_spell(number, object)</code></td>
+<td>spell, object</td>
+</tr>
+<tr>
+<td style="text-align: right;">131</td>
+<td><code>SAT_QUEUE_SLIDE</code></td>
+<td><code>queue_slide(number)</code></td>
+<td>slide</td>
+</tr>
+<tr>
+<td style="text-align: right;">132</td>
+<td><code>SAT_END_GAME_AND_PLAY_SLIDES</code></td>
+<td><code>end_game_and_play_slides()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td style="text-align: right;">133</td>
+<td><code>SAT_SET_ROTATION</code></td>
+<td><code>set_rotation(object, number)</code></td>
+<td>object, rotation</td>
+</tr>
+<tr>
+<td style="text-align: right;">134</td>
+<td><code>SAT_SET_FACTION</code></td>
+<td><code>set_faction(object, number)</code></td>
+<td>object, faction</td>
+</tr>
+<tr>
+<td style="text-align: right;">135</td>
+<td><code>SAT_DRAIN_CHARGES</code></td>
+<td><code>drain_charges(number, object)</code></td>
+<td>quantity, object</td>
+</tr>
+<tr>
+<td style="text-align: right;">136</td>
+<td><code>SAT_CAST_UNRESISTABLE_SPELL</code></td>
+<td><code>cast_unresistable_spell(number, object)</code></td>
+<td>spell, target</td>
+</tr>
+<tr>
+<td style="text-align: right;">137</td>
+<td><code>SAT_ADJUST_STAT</code></td>
+<td><code>adjust_stat(number, object, number)</code></td>
+<td>stat, character, delta</td>
+</tr>
+<tr>
+<td style="text-align: right;">138</td>
+<td><code>SAT_APPLY_UNRESISTABLE_DAMAGE</code></td>
+<td><code>apply_unresistable_damage(object, number, number)</code></td>
+<td>target, amount, damage_type</td>
+</tr>
+<tr>
+<td style="text-align: right;">139</td>
+<td><code>SAT_SET_AUTOLEVEL_SCHEME</code></td>
+<td><code>set_autolevel_scheme(object, number)</code></td>
+<td>character, scheme</td>
+</tr>
+<tr>
+<td style="text-align: right;">140</td>
+<td><code>SAT_SET_DAY_STANDPOINT_EX</code></td>
+<td><code>set_day_standpoint_ex(object, number, number, number)</code></td>
+<td>npc, x, y, encoded_map</td>
+</tr>
+<tr>
+<td style="text-align: right;">141</td>
+<td><code>SAT_SET_NIGHT_STANDPOINT_EX</code></td>
+<td><code>set_night_standpoint_ex(object, number, number, number)</code></td>
+<td>npc, x, y, encoded_map</td>
+</tr>
+</tbody>
+</table></div>
+<div class="end"><a href="#top">Back to top ↑</a></div></article></div></div>
+</main>
+<footer><a href="#top">Arcanum Renaissance · Editor’s Guide</a><details><summary>Cinzel font license</summary><pre>Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+&quot;Font Software&quot; refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+&quot;Reserved Font Name&quot; refers to any names specified as such after the
+copyright statement(s).
+
+&quot;Original Version&quot; refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+&quot;Modified Version&quot; refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+&quot;Author&quot; refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION &amp; CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.</pre></details></footer>
+<dialog id="finder" aria-labelledby="findTitle"><div class="searchHead"><h2 id="findTitle">Search the guide</h2><button type="button" id="close" aria-label="Close search">×</button></div><input type="search" id="query" placeholder="Try shoreline, F12 or adjust_gold" aria-labelledby="findTitle"><div id="count" aria-live="polite"></div><div id="results"></div></dialog>
+<script>
+(()=>{
+'use strict';
+const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)]
+const chapters=all('article'),items=all('article,article h3[id],article h4[id]'),entries=all('aside a'),nav=all('nav a')
+const tidy=t=>t.replace(/\s+/g,' ').trim(),norm=t=>tidy(t.toLowerCase().replace(/[\W_]+/g,' '))
+const finder=$('#finder'),query=$('#query'),out=$('#results'),filter=$('#filter'),rows=all('#operations tbody tr')
+const index=[]
+for(const chapter of chapters){
+ const title=chapter.querySelector('h2').textContent
+ let topic=title,id=chapter.id
+ for(const el of chapter.querySelectorAll('h2,h3[id],h4[id],p,li,tbody tr,pre,figcaption')){
+  const heading=/^H/.test(el.tagName)
+  if(heading&&el.id){topic=el.textContent;id=el.id}
+  const text=tidy(el.cells?[...el.cells].map(c=>c.textContent).join(' '):el.textContent)
+  const label=topic===title?title:title+' · '+topic
+  index.push({el,id,topic,label,text,key:norm(text),heading})
+ }
+}
+function find(){
+ const words=norm(query.value),terms=words.split(' ')
+ out.replaceChildren()
+ if(!words){
+  $('#count').textContent='Popular topics'
+  for(const id of ['create-a-standalone-adventure','create-a-campaign-mod','build-a-house-for-sale','paint-a-shoreline','edit-structured-code','follow-a-dialogue-call','standalone-renaissance-mod','worlded-shortcuts','operations']){
+   const a=document.createElement('a');a.href='#'+id;a.textContent=id==='operations'?'Script events, conditions and actions':$('#'+id).textContent;out.append(a)
+  }
+  return
+ }
+ const hits=index.filter(r=>terms.every(t=>r.key.includes(t))).sort((a,b)=>score(b)-score(a))
+ function score(r){return (r.heading?15:0)+(r.key===words?32:0)+(r.key.startsWith(words)?9:0)+(r.key.includes(words)?4:0)+(r.el.cells&&r.key.includes(words)?7:0)}
+ $('#count').textContent=hits.length?(hits.length>60?'First 60 of ':'')+hits.length+(hits.length===1?' result':' results'):'No matches. Try a shorter word, an ID or a shortcut.'
+ for(const r of hits.slice(0,60)){
+  const a=document.createElement('a');a.href='#'+r.id;a.textContent=r.label
+  if(!r.heading){
+   const sub=document.createElement('span'),start=Math.max(0,r.text.toLowerCase().indexOf(terms[0])-45)
+   sub.textContent=(start?'…':'')+r.text.slice(start,start+175)+(r.text.length>start+175?'…':'')
+   a.append(sub)
+  }
+  a.addEventListener('click',e=>{
+   if(e.ctrlKey||e.metaKey||e.shiftKey)return
+   e.preventDefault();finder.close()
+   if(r.el.closest('#operations')){filter.value='';filterRows()}
+   if(location.hash!=='#'+r.id)location.hash=r.id
+   requestAnimationFrame(()=>{
+    const heading=document.getElementById(r.id)
+    const close=r.el.getBoundingClientRect().bottom-heading.getBoundingClientRect().top<innerHeight-header.offsetHeight-60
+    ;(close?heading:r.el).scrollIntoView({block:'start'})
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)r.el.animate([{backgroundColor:'#97642a'}, {backgroundColor:'transparent'}],{duration:1950})
+   })
+  })
+  out.append(a)
+ }
+ out.scrollTop=0
+}
+function show(){finder.showModal();find();query.focus();query.select()}
+all('.search,.asidehead button').forEach(b=>b.onclick=show)
+$('#close').onclick=()=>finder.close()
+finder.addEventListener('click',e=>{if(e.target.closest('a'))finder.close()})
+query.oninput=find
+document.addEventListener('keydown',e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return
+ if(finder.open){
+  const active=document.activeElement,results=[...out.querySelectorAll('a')]
+  if(e.key==='Enter'&&active===query&&results.length){e.preventDefault();results[0].click()}
+  if((e.key==='ArrowDown'||e.key==='ArrowUp')&&results.length){
+   e.preventDefault()
+   const i=results.indexOf(active)+(e.key==='ArrowDown'?1:-1)
+   if(i<0)query.focus();else results[Math.min(results.length-1,i)].focus()
+  }
+ }else if(e.key==='/'&&!e.target.matches('input,textarea,select')){e.preventDefault();show()}
+})
+function filterRows(){
+ const value=filter.value.trim(),number=/^\d+$/.test(value),terms=norm(value).split(' ')
+ let n=0
+ for(const row of rows){
+  row.hidden=number?row.cells[0].textContent!==value:!terms.every(t=>norm(row.textContent).includes(t))
+  if(!row.hidden)n++
+ }
+ $('#found').textContent=n+' of '+rows.length
+}
+filter.oninput=filterRows;filterRows()
+function sector(){
+ const x=$('#tx').valueAsNumber,y=$('#ty').valueAsNumber
+ const a=Math.floor(x/64),b=Math.floor(y/64)
+ $('#sector').textContent=![x,y].every(n=>Number.isInteger(n)&&n>=0&&n<=2147483647)?'Enter two nonnegative whole numbers.':'Sector '+a+', '+b+'   ·   X '+a*64+'–'+(a*64+63)+'   ·   Y '+b*64+'–'+(b*64+63)
+}
+$('#tx').oninput=$('#ty').oninput=sector;sector()
+for(const btn of all('.copy')){
+ btn.onclick=async()=>{
+  const code=btn.closest('.listing').querySelector('code')
+  try{await navigator.clipboard.writeText(code.textContent);btn.textContent='Copied'}
+  catch{
+   const range=document.createRange(),selection=getSelection()
+   range.selectNodeContents(code);selection.removeAllRanges();selection.addRange(range)
+   btn.textContent='Selected · use Copy'
+  }
+  setTimeout(()=>btn.textContent='Copy',2100)
+ }
+}
+$('#printGuide').onclick=()=>window.print()
+const side=$('#contents'),header=$('header'),mobile=matchMedia('(max-width:930px)')
+let current='',pending=false
+function active(){
+ pending=false
+ const box=header.offsetHeight+55
+ const item=items.findLast(el=>el.getBoundingClientRect().top<=box)
+ const id=item?.id||'top'
+ $('#progress').style.width=Math.min(100,100*scrollY/Math.max(1,document.documentElement.scrollHeight-innerHeight))+'%'
+ if(current===id)return
+ current=id
+ const n=chapters.indexOf(item?.closest('article'))
+ const group=n<1?0:n===5?2:n>=7?3:1
+ for(const a of nav)a===nav[group]?a.setAttribute('aria-current','location'):a.removeAttribute('aria-current')
+ for(const a of entries){
+  if(a.hash==='#'+id){
+   a.setAttribute('aria-current','location')
+   if(!mobile.matches&&!side.contains(document.activeElement)){
+    const parent=a.closest('details')
+    for(const d of side.querySelectorAll('details'))d.open=d===parent
+    const rect=a.getBoundingClientRect(),bounds=side.getBoundingClientRect()
+    if(rect.top<bounds.top||rect.bottom>bounds.bottom)side.scrollTop+=rect.top-bounds.top-bounds.height/2
+   }
+  }else a.removeAttribute('aria-current')
+ }
+}
+function queued(){if(!pending){pending=true;requestAnimationFrame(active)}}
+window.addEventListener('scroll',queued,{passive:true});window.addEventListener('resize',queued)
+side.addEventListener('click',e=>{if(e.target.closest('a'))e.target.closest('a').blur()})
+document.documentElement.classList.add('js')
+for(const img of all('img')){
+ const hide=()=>{
+  img.hidden=true
+  if(img.closest('.scene'))img.closest('.cards').classList.add('no-art')
+ }
+ img.addEventListener('error',hide)
+ if(img.complete&&!img.naturalWidth)hide()
+}
+active()
+document.fonts.ready.then(active)
+})()
+</script></body></html>
