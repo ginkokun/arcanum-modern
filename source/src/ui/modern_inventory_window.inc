@@ -926,7 +926,7 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
      * wide window some of its width for the wood before the cards. */
     float low = inv->merchant && text_scale <= 100 ? 12 : 0, air = low ? SDL_clamp((r.w - 1450) / 100, 0, 1) : 0;
     float y = r.y + (low ? .8f : 0);
-    inventory_columns(&p, r, single, 12 + 9.5f * air, single ? 11 : 10 + 6.7f * air);
+    inventory_columns(&p, r, single, 12 + 9.5f * air, single && text_scale <= 100 ? 11 : 10 + 6.7f * air);
     p.compare.w = p.dw - 32 + 16.2f * air; /* as wide as the former button */
     if (p.compact || text_scale > 110) p.rail -= 2, p.rw += 6; /* large figures need a sign beside them */
     const float left = p.left, cw = p.cw, right = p.right, bag = p.bag, rail = p.rail, rw = p.rw;
