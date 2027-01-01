@@ -618,8 +618,10 @@ static void draw_sheet_window(int64_t obj, bool playing)
     const float under = fmaxf(0, field.y + field.h - note);
     float room = field.h - under;
     if (inside_field) {
-        const float high = fminf(44, text_line_height() * .6f + 14);
-        notice = (SDL_FRect) { field.x + 8, fminf(field.y + field.h - 8, note - 3) - high, field.w - (under > 12 ? 101 : 61), high };
+        /* As high as its one line of words asks for; a long one has the height it has elsewhere. */
+        const float wide = field.w - (under > 12 ? 101 : 61);
+        const float high = text_measure(1, message_text) > wide - 32 ? 44 : fminf(44, text_line_height() * .6f + 14);
+        notice = (SDL_FRect) { field.x + 8, fminf(field.y + field.h - 8, note - 3) - high, wide, high };
         room = notice.y - field.y;
     }
 

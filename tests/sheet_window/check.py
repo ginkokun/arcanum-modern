@@ -90,6 +90,16 @@ def light(color):
     return sum(part * share for part, share in zip(linear, (.2126, .7152, .0722)))
 
 
+def slip(window):
+    """The plate of a hint or a message, without its shade."""
+    found = [rect for rect, name in window.pictures if name.endswith(SLIP)]
+    if not found:
+        return None
+    x, y = min(rect[0] for rect in found), min(rect[1] for rect in found)
+    right, low = max(rect[0] + rect[2] for rect in found), max(rect[1] + rect[3] for rect in found)
+    return x + SHADE, y + SHADE, right - x - 2 * SHADE, low - y - 2 * SHADE
+
+
 def described(window):
     """The texts beside the arrows of the description."""
     if '540' not in controls(window):
@@ -122,6 +132,8 @@ def lost(old, new):
         rows = [rows_read(old), rows_read(new)]
         if shared(new) and '-pad' in new.name and ':150' in new.screen:
             rows[0] = min(rows[0], 1) # the largest letters leave room for one row and the message, but both are whole
+        if shared(new) and slip(new) and slip(new)[3] > 41:
+            rows[0] -= 1 # a long message takes the place of a row
         if rows[1] < rows[0]:
             yield f'shows {rows[1]} rows of the description over the lesson, not {rows[0]}'
         # The words that have no room now come with the arrows, all of them.
@@ -200,12 +212,7 @@ def misplaced(new):
             yield f'writes the parts of a schematic darker: {kind}'
     texts = sorted(((rect, text) for rect, text in new.texts if rect[2] > 1 and text.strip()), key=lambda it: it[0][1])
     plates = [(rect, kind) for rect, kind in new.faces if kind in ('WORDS', 'NAMES', 'TABLE', 'PANEL', 'PLATE', 'OVAL', 'WORKS')]
-    slips = [rect for rect, name in new.pictures if name.endswith(SLIP)]
-    hint = None
-    if slips:
-        x, y = min(rect[0] for rect in slips), min(rect[1] for rect in slips)
-        right, low = max(rect[0] + rect[2] for rect in slips), max(rect[1] + rect[3] for rect in slips)
-        hint = x + SHADE, y + SHADE, right - x - 2 * SHADE, low - y - 2 * SHADE
+    hint = slip(new)
     for rect, text in described(new):
         gap = min(places[action][0][0] for action in ('540', '541')) - rect[0] - rect[2]
         if gap < ARROW and not (hint and menu.overlap(rect, hint) > 0):

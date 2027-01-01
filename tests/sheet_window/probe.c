@@ -327,7 +327,7 @@ static void probe_hand(double angle, SDL_FRect hand, SDL_FPoint pivot)
 
 /* A second between two drawings: what moves is then in its lasting state. */
 static int sheets_drawn;
-static Uint64 probe_ticks(void) { return 100000 + sheets_drawn % 2 * 1000; }
+static Uint64 probe_ticks(void) { return 100000 + (Uint64)sheets_drawn * 1000; }
 
 /* ---- The sheet -------------------------------------------------------------- */
 
@@ -399,7 +399,7 @@ static void sheet_show(void)
     message_text[0] = '\0';
     if (has(MESSAGE)) {
         SDL_strlcpy(message_text, words(530, 60), sizeof(message_text));
-        message_time = SDL_GetTicks();
+        message_time = probe_ticks();
     }
     if (has(PAD)) {
         gamepad.active = gamepad.enabled = true;
