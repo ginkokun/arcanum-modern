@@ -864,19 +864,13 @@ static bool quest_tracker_shown(void);
 /* From a control to its hint. */
 static const float HUD_HINT_GAP = 6;
 
-/* Under a window of the game no hint has to keep clear of the tracked quest. */
-static bool hud_quest_near(void)
-{
-    return slip_sheet && quest_tracker_shown() && !journal && (!native_panel() || native_panel()==4);
-}
-
 /* Where a hint from y down to y + height has to end: before the tracked quest if it would
  * reach its words, or at the edge of the screen. The former hints know only that edge. */
 static float hud_tip_right(float y,float height)
 {
     SDL_FRect quest=quest_tracker_rect();
     float words=quest.y+11.3f+text_line_height()/5;
-    return hud_quest_near() && y<quest.y+quest.h && y+height>words ? quest.x-8 : canvas_w-8;
+    return slip_sheet && quest_tracker_shown() && y<quest.y+quest.h && y+height>words ? quest.x-8 : canvas_w-8;
 }
 
 /* What stands over the world below the top panel: the tips of a controller and a lesson, as
@@ -904,7 +898,7 @@ static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,f
     /* Over the tracked quest a hint comes closer to its control. With large letters it then
      * covers the empty margin of the quest, but none of its words. */
     SDL_FRect quest=quest_tracker_rect();
-    if(hud_quest_near() && y<quest.y && center_x+width/2>quest.x)
+    if(slip_sheet && quest_tracker_shown() && y<quest.y && center_x+width/2>quest.x)
         y=fmaxf(y-gap+1,fminf(y,quest.y-height-2));
     SDL_FRect tip={fmaxf(8,fminf(hud_tip_right(y,height)-width,center_x-width/2)),y,width,height};
     /* There may be just room between its control and the tips of a controller. */
