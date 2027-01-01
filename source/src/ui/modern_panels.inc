@@ -231,7 +231,7 @@ static void draw_binding_bar(void)
             if(drawing_game_window) { /* clear of the brass, and large enough for enlarged letters */
                 SDL_FRect ink=button_text_bounds(0,number);
                 key.w=fmaxf(key.w,ceilf(ink.w)+2);key.h=fmaxf(key.h,ceilf(ink.h));
-                key.x=r.x+6;key.y=r.y+r.h-4-fmaxf(0,text_scale-100)*.07f-key.h;
+                key.x=r.x+6.2f;key.y=r.y+r.h-(text_scale>100?7.5f:4.8f)-key.h;
             }
             if(!drawing_game_window || (hk && hk->type!=HOTKEY_NONE))fill(key,(SDL_Color){17,12,8,224});
             button_label(0,number,key,true,drawing_game_window?GAME_QUIET:GOLD);

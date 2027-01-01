@@ -281,7 +281,8 @@ static void game_identity(const ModernInventory* inv, SDL_FRect r)
     /* The glass has its former size. */
     float lens = fminf(129, r.w * .254f), glass = lens * .86f, line = game_line();
     /* The curls of the frame stand near the glass, and level with those of the case below. */
-    SDL_FRect round = { r.x + r.w * .1403f - lens / 2, r.y + (r.h - lens) / 2, lens, lens };
+    float more = text_scale > 100 ? 7 : 0; /* large letters need some of the wood beside it */
+    SDL_FRect round = { r.x + r.w * .1403f - lens / 2 - more * .7f, r.y + (r.h - lens) / 2, lens, lens };
     game_piece(PIECE_LENS, round);
     SDL_FRect view = { round.x + (lens - glass) / 2, round.y + (lens - glass) / 2, glass, glass };
     /* The lens counts its place from the old sheet: 88 of its units are the glass. */
@@ -291,7 +292,7 @@ static void game_identity(const ModernInventory* inv, SDL_FRect r)
             draw_art_id(tig_art_id_frame_set(tig_art_id_rotation_set(art, 4), 0),
                 (SDL_FRect) { view.x + glass * .18f, view.y + glass * .08f, glass * .64f, glass * .84f }, true);
     }
-    float beside = r.x + r.w * .2979f;
+    float beside = r.x + r.w * .2979f - more;
     SDL_FRect plate = { beside, r.y, r.x + r.w - 3 - beside, r.h };
     game_piece(PIECE_NAME, plate);
     float side = fminf(87, plate.w * .245f);
