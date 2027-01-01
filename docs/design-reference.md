@@ -266,14 +266,14 @@ modern_sheet_window.inc draws the sheet of the hero, of a companion and of a her
 | Lens | A brass ring with a glass that shows the world around the hero. A new hero stands before the old carved disc. |
 | Names, portrait, table | Steel panels with dark fields let into the walnut. |
 | Attributes | A plate for the name, an oval window for the number, a round key on each side. Life and fatigue have one dial each, with a heart and a cross. |
-| Good and evil | A dial with a sprung hand that never stands quite still. |
+| Good and evil | A dial with a steel hand. |
 | Magick and technology | A paper scale with a brass pointer. |
 | Skills | Four panels with a glass tube of twenty ranks and brass wheels behind it. |
 | Disciplines, colleges, schemes | The game's own signs in round seats, and dark fields with rows like those of spells and schematics. |
 | Description | One field in brass along the foot of the window, with the way out beside it. |
 
 - The upper part has the scale of the former sheet and grows a little with letters over 100 %. The field and the buttons under it do not: a wider field shows the same number of rows.
-- A number changes at once. The liquid and the wheels follow for a moment. At rest only the wheels of the row that is described turn, slowly.
+- A number changes at once. The liquid and the wheels follow for a moment. After that everything stands. Only the wheels of the row under the pointer, or in the focus of a controller, turn slowly.
 - A long name over the wheels darkens them. A word that had to shrink is told whole under the pointer, on its own place. The hint of a control covers neither it nor its neighbours.
 - Blessings are green, curses red, requirements that are not met red, and keys that cannot be pressed dark, as before.
 - The controller's signs stand over the window in the game and under it while a hero is made. The direction pad goes by the places of the former sheet, in sheet_former_place, so every press leads where it led before.

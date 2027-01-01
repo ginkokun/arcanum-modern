@@ -228,6 +228,7 @@ static void follow_walk_stop(void);
 static bool follow_walk_steered_by_stick(int64_t actor);
 static void pad_ui_tick(void);
 static void pad_draw(void);
+static bool pad_sheet(void);
 static void quickslot_hint(int slot,char* hint,size_t capacity,bool show_key);
 static void draw_pad_options(float x,float y,float w,float foot);
 static bool pad_options_action(int action);
@@ -2234,6 +2235,7 @@ static const char* character_text(int number)
 
 static bool name_focused, name_replace, derived_stats;
 static int description_tab=2, description_scroll, description_max;
+static int description_step(void);
 static int save_page, sheet_category, sheet_page, sheet_selected;
 static SDL_Texture *portrait_texture, *save_texture;
 static int portrait_number=-1, thumbnail_index=-2;
@@ -3043,7 +3045,7 @@ static bool creation_menu_action(int action)
     if(action>=530 && action<=532) {description_tab=action-530;description_scroll=0;return true;}
     if(action==533 || action==534) {derived_stats=action==534;return true;}
     if(action==540 || action==541) {
-        description_scroll+=action==540?-3:3;
+        description_scroll+=action==540?-description_step():description_step();
         if(description_scroll<0)description_scroll=0;
         if(description_scroll>description_max)description_scroll=description_max;
         return true;

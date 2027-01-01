@@ -8,9 +8,11 @@ same order, no smaller and drawn where it is clicked, no letter is smaller, no w
 or gone, and the direction pad leads from each control to the same one as before. The sheet
 stays on the screen, its words stay on their plates and off one another, a hint does not
 cover what stands beside the part it explains, and the note of a lesson covers no more than
-it did. No piece is drawn out of its shape.
+it did. No piece is drawn out of its shape, the screws of the steel stand clear of everything,
+and no words became darker.
 """
 from concurrent.futures import ProcessPoolExecutor
+from copy import copy
 import os
 from pathlib import Path
 import re
@@ -26,7 +28,10 @@ from menu_windows import check as menu  # noqa: E402
 HERO, FITTINGS, SLIP = 'game-hero.png', 'game-fittings.png', 'game-slip.png'
 SCREENS = (*menu.SCREENS, '1280x800:125:125', '1280x800:150:150', '1920x1080:150:150', '1280x1024:100:100')
 # The modern_panels.inc that includes the window has to lie beside it, or the one without the hook is read.
-HOOKS = {'modern_panels.inc': (), 'modern_sheet_window.inc': (
+HOOKS = {'modern_panels.inc': (('#include "modern_sheet_window.inc"\n',
+    '#define game_piece(piece, ...) (probe_fitting(piece, __VA_ARGS__), game_piece(piece, __VA_ARGS__))\n'
+    '#define button_label(font, label, ...) (probe_ink(label, __VA_ARGS__), button_label(font, label, __VA_ARGS__))\n'
+    '#include "modern_sheet_window.inc"\n#undef game_piece\n#undef button_label\n'),), 'modern_sheet_window.inc': (
     game.within('static void sheet_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n', '    probe_hero(piece, rect);\n'),)}
 # A hint stands clear of all controls of the row it belongs to.
 FAMILIES = [{str(action) for action in kind} for kind in (range(651, 655), range(684, 688), range(660, 676))]
@@ -36,6 +41,9 @@ ROUND = {str(action) for action in (*range(600, 608), *range(620, 642), *range(6
 FOOT = {'500', '501', '540', '541', '720'}
 CLEAR = 4
 SHADE = 16 # around a slip, in units
+SCREW = 3 # from a screw to the nearest part
+ARROW = 10 # from the words of the description to the arrows beside them
+IVORY = 236, 216, 177 # in which the parts of a schematic were written
 
 
 def plain(text):
@@ -69,6 +77,33 @@ def share(rect, lesson):
     return max(0, menu.overlap(rect, lesson)) / min(rect[3], lesson[3])
 
 
+def apart(a, b):
+    """How far one is from the other, across or along."""
+    return max(a[0] - b[0] - b[2], b[0] - a[0] - a[2], a[1] - b[1] - b[3], b[1] - a[1] - a[3])
+
+
+def light(color):
+    """Relative luminance, as contrast is counted."""
+    linear = [part / 255 / 12.92 if part <= 10 else ((part / 255 + .055) / 1.055) ** 2.4 for part in color]
+    return sum(part * share for part, share in zip(linear, (.2126, .7152, .0722)))
+
+
+def described(window):
+    """The texts beside the arrows of the description."""
+    up = controls(window)['540'][0]
+    return [(rect, text) for rect, text in window.texts if up[1] - 14 < rect[1] < up[1] + 140 and rect[0] < up[0] and rect[2] > 1]
+
+
+def rows_read(window):
+    """How many rows of the description stand clear of the note of a lesson."""
+    lows = []
+    for rect, _ in described(window):
+        low = rect[1] + rect[3]
+        if share(rect, place(window, 'lesson')) < .05 and not any(abs(low - other) < 10 for other in lows):
+            lows.append(low)
+    return len(lows)
+
+
 def lost(old, new):
     before, after = controls(old), controls(new)
     scrolls = ('540', '541') if shared(new) else ()
@@ -79,6 +114,14 @@ def lost(old, new):
     for action, (rect, _) in before.items():
         if game.smaller(rect, after[action][0]):
             yield f'has a smaller control {action}: {rect[2:]} became {after[action][0][2:]}'
+    if 'lesson' in new.name and not shared(new):
+        rows = rows_read(old), rows_read(new)
+        if rows[1] < rows[0]:
+            yield f'shows {rows[1]} rows of the description over the lesson, not {rows[0]}'
+        # The words that have no room now come with the arrows, all of them.
+        foot = [text for text in old.texts if text in described(old)]
+        old = copy(old)
+        old.texts = [text for text in old.texts if text not in foot]
     for word in () if shared(new) else game.gone(old, new):
         yield f'does not say "{word}" any more'
     known = {plain(text) for _, text in old.short}
@@ -95,7 +138,7 @@ def lost(old, new):
         if not text.endswith('...') and not shared(new) and heights[1].get(text, height) < height * .97 - .6:
             yield f'draws "{text}" smaller: {height:.1f} became {heights[1][text]:.1f}'
     hidden = [place(window, 'hidden')[2] for window in (old, new)]
-    if hidden[1] > hidden[0] and not shared(new):
+    if hidden[1] > hidden[0] and 'lesson' not in new.name:
         yield f'hides {hidden[1]:.0f} rows of the description, not {hidden[0]:.0f}'
     lessons = place(old, 'lesson'), place(new, 'lesson')
     if all(lessons):
@@ -140,6 +183,15 @@ def misplaced(new):
             yield f'draws a piece out of its shape: {kind}'
         elif menu.outside(rect, case) > 0:
             yield f'{kind} {rect} leaves the case'
+    wells = [rect for rect, kind in new.faces if kind == 'WELL']
+    parts = [rect for rect, kind in new.faces if kind in ('KEY', 'WORKS', 'WELL')] + [rect for rect, _ in places.values()]
+    for rect, kind in new.faces:
+        if kind == 'SCREW':
+            for part in parts:
+                if apart(rect, part) < SCREW:
+                    yield f'has a screw {apart(rect, part):.1f} from {part}'
+        elif kind.startswith('INK') and light(map(int, kind.split()[1:])) < light(IVORY) - .001:
+            yield f'writes the parts of a schematic darker: {kind}'
     texts = sorted(((rect, text) for rect, text in new.texts if rect[2] > 1 and text.strip()), key=lambda it: it[0][1])
     plates = [(rect, kind) for rect, kind in new.faces if kind in ('WORDS', 'NAMES', 'TABLE', 'PANEL', 'PLATE', 'OVAL', 'WORKS')]
     slips = [rect for rect, name in new.pictures if name.endswith(SLIP)]
@@ -148,6 +200,12 @@ def misplaced(new):
         x, y = min(rect[0] for rect in slips), min(rect[1] for rect in slips)
         right, low = max(rect[0] + rect[2] for rect in slips), max(rect[1] + rect[3] for rect in slips)
         hint = x + SHADE, y + SHADE, right - x - 2 * SHADE, low - y - 2 * SHADE
+    for rect, text in described(new):
+        gap = min(places[action][0][0] for action in ('540', '541')) - rect[0] - rect[2]
+        if gap < ARROW and not (hint and menu.overlap(rect, hint) > 0):
+            yield f'"{text}" is {gap:.1f} from the arrows'
+    if 'schemes' in new.name and not any(re.fullmatch(r'\d+ / \d+', text) and menu.outside(rect, well) < -2 for rect, text in texts for well in wells):
+        yield 'has no dark window under the number of the page'
     for i, (rect, text) in enumerate(texts):
         if menu.outside(rect, new.canvas) > 0:
             yield f'"{text}" leaves the screen'

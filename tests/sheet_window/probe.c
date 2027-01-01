@@ -9,6 +9,8 @@
  */
 #include <SDL3/SDL.h>
 static void probe_hero(int piece, SDL_FRect rect);
+static void probe_fitting(int piece, SDL_FRect rect);
+static void probe_ink(const char* label, SDL_FRect rect, bool center, SDL_Color color);
 #define PROBE_WORLD
 #define main menu_main
 #include "../menu_windows/probe.c"
@@ -279,7 +281,7 @@ static void probe_hero(int piece, SDL_FRect rect)
         [HERO_PLATE] = "PLATE", [HERO_OVAL] = "OVAL", [HERO_SEAT] = "KEY", [HERO_SMALL_SEAT] = "KEY", [HERO_LESS] = "KEY", [HERO_MORE] = "KEY",
         [HERO_LARGE_LESS] = "KEY", [HERO_LARGE_MORE] = "KEY", [HERO_SKILLS] = "KEY", [HERO_TECH] = "KEY", [HERO_MAGICK] = "KEY", [HERO_SCHEMES] = "KEY",
         [HERO_COMBAT] = "KEY", [HERO_THIEF] = "KEY", [HERO_SOCIAL] = "KEY", [HERO_CRAFT] = "KEY", [HERO_DIAL] = "DIAL", [HERO_SCALE] = "SCALE",
-        [HERO_WORKS0] = "WORKS", [HERO_WORKS1] = "WORKS", [HERO_WORKS2] = "WORKS", [HERO_WORKS3] = "WORKS" };
+        [HERO_WORKS0] = "WORKS", [HERO_WORKS1] = "WORKS", [HERO_WORKS2] = "WORKS", [HERO_WORKS3] = "WORKS", [HERO_SCREW] = "SCREW" };
     const GamePiece* p = &game_hero[piece];
     float times[2];
     for (int i = 0; i < 2; i++) {
@@ -292,6 +294,22 @@ static void probe_hero(int piece, SDL_FRect rect)
         probe_line('F', rect);
         printf("STRETCHED %d %.2f %.2f\n", piece, times[0], times[1]);
     }
+}
+
+/* The dark windows let into the steel, and how light the parts of a schematic are written. */
+static void probe_fitting(int piece, SDL_FRect rect)
+{
+    if (piece != PIECE_WELL) return;
+    probe_line('F', rect);
+    printf("WELL\n");
+}
+
+static void probe_ink(const char* label, SDL_FRect rect, bool center, SDL_Color color)
+{
+    (void)center;
+    if (!strstr(label, " + ")) return;
+    probe_line('F', rect);
+    printf("INK %d %d %d\n", color.r, color.g, color.b);
 }
 
 /* ---- The sheet -------------------------------------------------------------- */

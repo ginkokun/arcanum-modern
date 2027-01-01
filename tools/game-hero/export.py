@@ -19,7 +19,7 @@ spec.loader.exec_module(windows)
 
 # What one page makes. The order on the sheet is that of all lists.
 WORK = (("words", "scale", "lens"), ("names", "table", "dial", "needle", "cap", "pointer"), ("panel", "portrait", "plate", "oval", "less", "more", "large_less", "large_more"),
-        ("seat", "small_seat", "ornament", "lens_glass", "portrait_glass", "ring", "square", "liquid", "tube", "shade", "light"),
+        ("seat", "small_seat", "ornament", "lens_glass", "portrait_glass", "ring", "square", "liquid", "tube", "shade", "light", "screw"),
         ("life", "fatigue", "skills", "tech", "magick", "schemes", "combat", "thief", "social", "craft"),
         ("works0", "works1", "works2", "works3"), ("wheels0", "wheels1"), ("wheels2", "wheels3"))
 # Its table of places, under the names of this sheet.
