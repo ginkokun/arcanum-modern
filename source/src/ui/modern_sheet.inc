@@ -113,6 +113,9 @@ typedef struct SheetDetail {
     int category,index,degree;
 } SheetDetail;
 
+// Read-only help uses the original charedit.mes entry as its index.
+enum { SHEET_DERIVED_HELP = 5 };
+
 static SheetDetail sheet_preview={-1,0,-1};
 static struct {
     int64_t obj;
@@ -133,7 +136,7 @@ static void sheet_select_detail(int category,int index)
  * A preview must never change the discipline or the controller selection. */
 static void sheet_hover_detail(SDL_FRect row,int category,int index,int degree)
 {
-    if(gamepad.active || !inside(row,mouse_x,mouse_y))return;
+    if(pad_focus_shown() || !inside(row,mouse_x,mouse_y))return;
     if(sheet_preview.category==category && sheet_preview.index==index && sheet_preview.degree==degree)return;
     if(category!=1 || sheet_warning.index!=index)sheet_warning.obj=0;
     sheet_preview=(SheetDetail){category,index,degree};
@@ -143,7 +146,7 @@ static void sheet_hover_detail(SDL_FRect row,int category,int index,int degree)
 static SheetDetail sheet_footer_detail(void)
 {
     if(sheet_preview.category>=0) {
-        if(!gamepad.active)return sheet_preview;
+        if(!pad_focus_shown())return sheet_preview;
         sheet_preview.category=-1;
         description_scroll=0;
     }
@@ -470,12 +473,22 @@ static void sheet_derived(int64_t obj,SDL_FRect board)
         STAT_HEAL_RATE,STAT_POISON_RECOVERY,STAT_REACTION_MODIFIER,STAT_MAX_FOLLOWERS};
     const int resist[]={RESISTANCE_TYPE_NORMAL,RESISTANCE_TYPE_MAGIC,RESISTANCE_TYPE_FIRE,
         RESISTANCE_TYPE_POISON,RESISTANCE_TYPE_ELECTRICAL};
-    sheet_readout(2,character_text(7),sheet_rect(board,42,283,259,18),true,SHEET_IVORY);
-    sheet_readout(2,character_text(8),sheet_rect(board,317,283,136,18),true,SHEET_IVORY);
-    for(int i=0;i<8;i++)sheet_value(game_text(stat_name(stats[i])),stat_level_get(obj,stats[i]),
-        sheet_rect(board,i<4?42:168,306+(i%4)*19,i<4?115:135,17));
-    for(int i=0;i<5;i++)sheet_value(character_text(12+i),object_get_resistance(obj,resist[i],true),
-        sheet_rect(board,320,302+i*16,131,15));
+    SDL_FRect derived=sheet_rect(board,42,283,259,18);
+    SDL_FRect resistance=sheet_rect(board,317,283,136,18);
+    sheet_readout(2,character_text(7),derived,true,SHEET_IVORY);
+    sheet_readout(2,character_text(8),resistance,true,SHEET_IVORY);
+    sheet_hover_detail(derived,SHEET_DERIVED_HELP,117,-1);
+    sheet_hover_detail(resistance,SHEET_DERIVED_HELP,126,-1);
+    for(int i=0;i<8;i++) {
+        SDL_FRect row=sheet_rect(board,i<4?42:168,306+(i%4)*19,i<4?115:135,17);
+        sheet_value(game_text(stat_name(stats[i])),stat_level_get(obj,stats[i]),row);
+        sheet_hover_detail(row,SHEET_DERIVED_HELP,118+i,-1);
+    }
+    for(int i=0;i<5;i++) {
+        SDL_FRect row=sheet_rect(board,320,302+i*16,131,15);
+        sheet_value(character_text(12+i),object_get_resistance(obj,resist[i],true),row);
+        sheet_hover_detail(row,SHEET_DERIVED_HELP,127+i,-1);
+    }
 }
 
 static void sheet_schemes(int64_t obj,SDL_FRect board)
@@ -788,7 +801,9 @@ static void draw_sheet_board(int64_t obj,bool playing)
     float fy=board.y+height+10;
     SDL_FRect footer={board.x,fy,width-214,152};
     SheetDetail shown=sheet_footer_detail();
-    if(sheet_category==4 && shown.category!=0) {
+    if(shown.category==SHEET_DERIVED_HELP) {
+        description_panel(game_text(modern_charedit_text(shown.index)),footer);
+    } else if(sheet_category==4 && shown.category!=0) {
         description_scroll=description_max=0;
         const char* scheme=auto_level_scheme_name(auto_level_scheme_get(obj));
         button_label(2,character_text(140),(SDL_FRect){footer.x+20,fy+17,footer.w-40,40},false,SHEET_GOLD);
