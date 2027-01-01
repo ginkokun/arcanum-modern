@@ -22,7 +22,7 @@ static void probe_sky(float middle, float midnight, float hour, int moon);
 enum { HERO = 1, FRIENDS, WOLVES = 40, GUN = 100, POTION, ITEM_ART = 1000, SIGN_ART = 5000 };
 
 typedef enum { FIGHT = 1, WAIT = 2, AMMO = 4, POINTS = 8, POISON = 16, LIT = 32, WORLD_MAP = 64, DIALOG = 128, REAL_TIME = 256,
-    LARGE = 512, HURT = 1024, MESSAGE = 2048, BANK = 4096, HINT = 8192, LOG = 16384, QUOTE = 32768 } Traits;
+    LARGE = 512, HURT = 1024, MESSAGE = 2048, BANK = 4096, HINT = 8192, LOG = 16384, QUOTE = 32768, LOOK = 65536 } Traits;
 enum { CLOCK = -1, CUT = -2 };
 
 static const struct {
@@ -44,6 +44,9 @@ static const struct {
     { "fight-quote", 1, 2, FIGHT | QUOTE },
     { "fight-quote-dear", 3, 1, FIGHT | QUOTE | LARGE },
     { "log", 1, 1, LOG | REAL_TIME },
+    { "look", 1, 1, LOOK },
+    { "look-large", 1, 1, LOOK | LARGE | POISON },
+    { "fight-look", 2, 1, FIGHT | LOOK },
     { "hint-hero", 1, 1, LARGE | HINT, 2730 },
     { "hint-clock", 1, 1, HINT, CLOCK },
     { "hint-plate", 2, 1, POINTS | HINT, 1800 },
@@ -80,7 +83,15 @@ bool modern_schematic_state(ModernSchematic* state)
 float SDL_fabsf(float x) { return x < 0 ? -x : x; }
 int hrp_iso_window_width_get(void) { return screen_w; }
 int hrp_iso_window_height_get(void) { return screen_h; }
-const ModernDetails* modern_hover_details(void) { return NULL; }
+/* Who lies under the pointer: a name, a level and two gauges with their figures. */
+const ModernDetails* modern_hover_details(void)
+{
+    static ModernDetails who = { .count = 4, .icon = -1, .portrait = 1, .bar_count = 2, .bar_values = { 55, 20 }, .bar_lines = { 2, 3 },
+        .title = "Magnus", .lines = { "Magnus", "Level: 9", "34 / 61", "9 / 44" } };
+    who.bar_kinds[0] = has(POISON) ? 2 : 0;
+    who.bar_kinds[1] = 1;
+    return has(LOOK) ? &who : NULL;
+}
 
 /* The clock of the game. */
 static int minute;
@@ -494,12 +505,16 @@ static void signs_check(void)
     gauge_check(find(PANEL_THREAD, all), level_progress_towards_next_level(HERO) / 1000.f, 1, bottom_bar_rect(0, 0, 980, 1).w, bottom_bar_rect(0, 0, 1, 15).h);
     gauge_check(find(PANEL_COINS, all), 1, 1, bottom_bar_rect(0, 0, 76, 1).w, bottom_bar_rect(0, 0, 1, 44).h);
     assert(!find(PANEL_COUNT + 250, all) == !has(AMMO));
-    if (has(FIGHT)) {
+    if (has(LOOK)) { /* a frame and two gauges stand where the fighter whose turn it is would be */
+        assert(laid_times(PANEL_EYE) == 1 && laid_times(PANEL_TROUGH) == 2 && !laid_times(PANEL_POINTS_NONE));
+        assert(laid_times(has(POISON) ? PANEL_TUBE_POISON : PANEL_TUBE_HEALTH) == 1 && laid_times(PANEL_TUBE_FATIGUE) == 1);
+    }
+    if (has(FIGHT) && !has(LOOK)) {
         /* One cell for every point of action: 16 in all, 9 left, of which the order under the pointer would take 8. */
         assert(laid_times(PANEL_POINTS_LEFT) == (has(QUOTE) ? 1 : 9));
         assert(laid_times(PANEL_POINTS_SPENT) == 9 - laid_times(PANEL_POINTS_LEFT) && laid_times(PANEL_POINTS_NONE) == 7);
         assert(!laid_times(PANEL_KEY_LIGHT) == has(WAIT));
-    } else assert(find(has(LIT) ? PANEL_LIT_GEAR : PANEL_KEY_GEAR, all) && find(has(LIT) ? PANEL_LIT_BOOK : PANEL_KEY_BOOK, all));
+    } else if (!has(FIGHT)) assert(find(has(LIT) ? PANEL_LIT_GEAR : PANEL_KEY_GEAR, all) && find(has(LIT) ? PANEL_LIT_BOOK : PANEL_KEY_BOOK, all));
     for (int i = 0; i < button_count; i++) {
         SDL_FRect r = buttons[i].rect;
         int action = buttons[i].action;

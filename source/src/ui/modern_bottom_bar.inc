@@ -200,8 +200,8 @@ static void bottom_hover_portrait(int number,SDL_FRect content)
     portrait_picture(number,(SDL_FRect){content.x+2.3f,content.y+4.4f,40.6f,50});
 }
 
-/* The liquid is as long as in the former bar and a little higher. Who still lives shows
- * at least a trace of it. Between large letters a bar may have no room for two ends of brass. */
+/* The liquid is as long as in the former bar and a little higher. Between
+ * large letters a bar may have no room for two ends of brass. */
 static void bottom_hover_gauge(SDL_FRect bar,int kind,float fraction,SDL_Color color)
 {
     if(!world_sheet || bar.w<13){
