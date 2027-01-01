@@ -118,7 +118,7 @@ static void world(void)
         wear(12, HERO, OBJ_TYPE_GENERIC, 1);
     }
     if (has(MERCHANT)) {
-        for (int i = 0; i < 11; i++) put(20 + i, SELLER, i == 2 ? OBJ_TYPE_WEAPON : OBJ_TYPE_GENERIC, i == 3 ? 3 : 1, i == 2 ? 4 : i == 3 ? 2 : 1, i % 10, i / 10);
+        for (int i = 0; i < 11; i++) put(20 + i, SELLER, i == 2 ? OBJ_TYPE_WEAPON : OBJ_TYPE_GENERIC, i == 3 ? 3 : 1, i == 2 ? 4 : i == 1 || i == 3 ? 2 : 1, i % 10, i / 10);
         things[21].count = 12;
     } else if (other) {
         put(40, other, OBJ_TYPE_WEAPON, 1, 4, 0, 0);
@@ -461,13 +461,17 @@ static tig_art_id_t art_made(tig_art_id_t id, int w, int h)
     return id;
 }
 
-/* A thing of one cell that was painted anew, with twice the pixels. */
-static tig_art_id_t art_painted(void)
+/* A thing that was painted anew, with twice the pixels. */
+static tig_art_id_t art_painted(int w, int h)
 {
+    tig_art_id_t id = ITEM_ART + 500 + w * 10 + h;
     for (int i = 0; i < art_count; i++)
-        if (arts[i].id == ITEM_ART + 90) return arts[i].id;
-    art_png_bytes += 64 * 64 * 4;
-    return art_store(ITEM_ART + 90, picture("", 64, 64), 64, 64, true, 0)->id;
+        if (arts[i].id == id) return id;
+    w *= 64;
+    h *= 64;
+    art_png_bytes += (size_t)w * h * 4;
+    art_store(id, picture("", w, h), w, h, true, 0);
+    return id;
 }
 
 int obj_field_int32_get(int64_t object, int field)
@@ -478,7 +482,7 @@ int obj_field_int32_get(int64_t object, int field)
     if (field == FIELD_QUANTITY) return it->count;
     if (field == OBJ_F_ARMOR_FLAGS) return OARF_SIZE_SMALL;
     if (field == OBJ_F_ITEM_INV_AID || field == OBJ_F_WEAPON_PAPER_DOLL_AID || field == OBJ_F_ARMOR_PAPER_DOLL_AID)
-        return object == THINGS + 20 && has(MERCHANT) ? art_painted() : art_made(ITEM_ART + it->w * 10 + it->h, 32 * it->w, 32 * it->h);
+        return (object == THINGS + 20 || object == THINGS + 21) && has(MERCHANT) ? art_painted(it->w, it->h) : art_made(ITEM_ART + it->w * 10 + it->h, 32 * it->w, 32 * it->h);
     if (field == OBJ_F_CURRENT_AID) return art_made(ITEM_ART, 40, 90);
     return 0;
 }

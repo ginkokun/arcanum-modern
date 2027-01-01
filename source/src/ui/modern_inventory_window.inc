@@ -1156,7 +1156,7 @@ static void game_stock_row(SDL_FRect r, int64_t item, const char* label, int cos
     float edge = tight ? 8 : 14, art = tight ? 60 : 68, end = r.x + r.w - (tight ? 10 : 22);
     tig_art_id_t id = obj_field_int32_get(item, OBJ_F_ITEM_INV_AID);
     const ArtTexture* look = art_get(id);
-    float wide = art, tall = SDL_clamp(77, r.h - 20, r.h - 10);
+    float wide = art, tall = SDL_clamp(77, r.h - 20, r.h - 4);
     if (look) {
         int across, along;
         item_inv_icon_size(item, &across, &along);

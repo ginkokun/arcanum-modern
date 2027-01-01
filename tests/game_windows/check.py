@@ -240,9 +240,9 @@ def misplaced(before, window, sign=12):
         if kind == 'P' and not any(menu.near(rect, face, 2) for rect in rects) or kind == 'A' and not any(menu.outside(face, rect) < 1 for rect in rects):
             yield f'shows a button that cannot be clicked: {face}'
     # A thing for sale fills its place in the row, but is stretched beyond its own pixels only as far as in the
-    # player's bag beside the list. The first one is painted anew, with twice the pixels, and never gets less than its
-    # former place. The third is four cells high, the fourth three wide and two high. Their middles stand above each
-    # other, one to a row.
+    # player's bag beside the list. The first two are painted anew, with twice the pixels, and never get less than
+    # their former place, 60 by 77. The second is two cells high, the third four, the fourth three wide and two high.
+    # Their middles stand above each other, one to a row.
     goods = [face for face, kind in window.faces if kind == 'S']
     cell = next((rect[2] / 10 for name, rect in places.items() if name.startswith(OWN_FIELD)), None)
     if goods and cell:
@@ -253,11 +253,11 @@ def misplaced(before, window, sign=12):
         if max(middles) - min(middles) > .3 or max(steps) - min(steps) > .3:
             yield f'shows things for sale out of their places: {goods}'
         for i, face in enumerate(goods):
-            across, along = {2: (1, 4), 3: (3, 2)}.get(i, (1, 1))
-            most = max(cell, 32 / density) if i else max(cell, 64 / density, 60)
-            if face[2] > min(most * across, 68) + .1 or face[3] > min(most * along, steps[0] - 10) + .1:
+            across, along = {1: (1, 2), 2: (1, 4), 3: (3, 2)}.get(i, (1, 1))
+            most = max(cell, 64 / density, min(60 / across, 77 / along)) if i < 2 else max(cell, 32 / density)
+            if face[2] > min(most * across, 68) + .1 or face[3] > min(most * along, max(77, steps[0] - 20), steps[0] - 4) + .1:
                 yield f'shows a thing for sale too large: {face}, a cell is {cell:.1f}'
-            if face[2] < min(most * across, 60) - .1 and face[3] < min(most * along, 77, steps[0] - 10) - .1:
+            if face[2] < min(most * across, 60) - .1 and face[3] < min(most * along, 77) - .1:
                 yield f'shows a thing for sale smaller than it may be: {face}, a cell is {cell:.1f}'
     elif window.name.startswith(('trade', 'shop')) and not goods:
         yield 'shows nothing for sale'
