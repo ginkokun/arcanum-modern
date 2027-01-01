@@ -123,7 +123,7 @@ A missing picture must never leave a window empty. Without a board the same plac
 
 ## Game windows
 
-The windows that open over the world are one case of dark walnut with everything let into it. The inventory, the trade and the containers have this look; the Log Book, the bottom bar and the character sheet still have their former frames. modern_game_windows.inc draws the shared parts, and modern_inventory_window.inc the parts of these windows. The look has no setting.
+The windows that open over the world are one case of dark walnut with everything let into it. The inventory, the trade and the containers have this look, and so have the panels over the world; the Log Book and the character sheet still have their former frames. modern_game_windows.inc draws the shared parts, and modern_inventory_window.inc the parts of these windows. The look has no setting.
 
 A window that changes its look must cost the player nothing. Every control stays, in the same order and place, no smaller and with no smaller letters than before. What the new look has no drawing for keeps its place in it.
 
@@ -178,7 +178,42 @@ Without game-board.png or game-pieces.png the window has its former look. tests/
 
 What pops up or only tells something lies on a slip: thin dark wood, one thread of brass 1.5 pixels wide at 1920 × 1080, a small shade. What holds buttons and gauges keeps the brass rail and the steel corners. hud_slip in modern_slip.inc draws it at any size: the corners keep their shape, the straight parts repeat. hud_slip_line draws the line between two rows of a menu. Without game-slip.png the former box is drawn.
 
-A hint is as high as its lines, whatever letters they have, with 14 units beside the text. Its letters and the length at which it takes a second line are those of the former hint.
+A hint is as high as its lines, whatever letters they have, with 14 units beside the text. Its letters and the length at which it takes a second line are those of the former hint. The tracked quest never lies on a hint, and no hint covers its words. The hint of the clock or of the rest key comes closer to its control, and with large letters it may cover the empty margin of the quest. That of a plate takes one more line, that of a spell moves to the left. hud_tip draws one of several lines in the same way: what a plate says about a member of the party, the name of a quick slot, and the whole text of a label that was cut.
+
+## Panels over the world
+
+The top panel, the bottom panel and the plates of the party are of the same walnut, steel and brass as the game windows, and use their colors and letters. modern_world_panels.inc draws the parts; modern_top_bar.inc, modern_bottom_bar.inc and modern_party.inc put them together. In a fight the order of turns and the commands inside the bottom panel still have their former look. The tracked quest only tells something and lies on a slip. The look has no setting.
+
+The rule of the game windows holds here too: every control keeps its order and answers where it did, no smaller and with no smaller letters. Five controls moved by up to 15 units or grew on purpose; tests/world_panels lists them. The panels cover no more of the world than the former ones.
+
+### Parts
+
+| Part | Use |
+| --- | --- |
+| Panel | One picture with all its recesses, seams and shades, so that a frame of play costs few draws. |
+| Round key | A brass sign on a dark steel face. A new page, item or level lights the sign. |
+| Flask | Health and fatigue behind one glass. The liquid is as bright below as above, so that what is left of it is seen as well as a full flask. The surface shows only when the flask is not full. |
+| Window for figures | Money and, below it, ammunition when the weapon needs some. The coins are painted. The game's own signs of the ammunition bring a black field, so only their light is added to the window. |
+| Tube | Experience in ten divisions. |
+| Time of day | Twenty-four hours painted on plaster, with a gilded sun at noon and a silver moon at midnight. The middle of the window is now, and 3.65 hours lie on each side, as on the strip of the original game. The shade over the moon has the eight phases of the game's own month. |
+| Plate | A member of the party. Its red wood glows in the middle and dies away to the sides and below: whom the player commands. The portrait is as large as the keys beside it allow. The groove holds health above and fatigue below; poison turns health green. |
+| Small key | The arrows for pages, the plus for unspent points, and the sign for staying together or apart. |
+
+### Edges
+
+The two boards of the bottom panel are cut out in a quarter of a circle around the gears, and the brass let into them follows that edge at one distance. A line that runs along an edge always does.
+
+### Light
+
+Hover adds light to a face and leaves its size and place alone. The light falls on the face, while the hit area is the whole recess. A pressed face gets darker, an unavailable one is dim. While the focus of the controller shows, the pointer lights no key.
+
+### Motion
+
+A lit sign breathes slowly between 86% and 100% of its brightness. The sand glass has a picture for every four minutes of the hour, and two grains fall by the clock of the game. Five small bubbles rise through each flask in about half a minute. All of them stand still while a window is open. No motion delays a command.
+
+### Missing pictures
+
+Without world-panels.png, or without the pictures of the game windows, the former panels are drawn. Without game-slip.png alone the hints and the tracked quest are the former ones, only that the hint of the clock is drawn over the quest. tests/world_panels compares both looks in seventeen situations, at several sizes of screen and letters and in three languages. It fails when a control or a figure is missing or smaller, when a control answers in another place than before and is not on the short list of those that moved on purpose, when a hint lacks a word, when its words leave the slip, when it stands apart from its control or touches the words of the quest, when two panels overlap, when something is not drawn where it is clicked, when anything moves under the pointer, and when the painted hour is not that of the clock.
 
 ## Control states
 
@@ -260,8 +295,8 @@ Separate the artwork from the information that changes during play. Paint socket
 | --- | --- | --- |
 | confirmation.png | 1472 × 864 | The frame of earlier dialogs. No window uses it now. |
 | gamepad-wheel.png | 1536 × 2048 | Dial, sectors, dividers, and raised icons. |
-| top-bar.png | 1370 × 92 | Sockets for menu buttons and the clock. |
-| bottom-bar.png | 2171 × 436 | The assembled bar is 2080 pixels wide. |
+| top-bar.png | 1370 × 92 | The former top panel, for when world-panels.png is missing. |
+| bottom-bar.png | 2171 × 436 | The former bottom panel, for when world-panels.png is missing. The assembled bar is 2080 pixels wide. |
 | hud-atlas.png | 1536 × 1024 | Panel and control components. |
 | play-panel.png | 1536 × 1024 | Frame for in-game windows. |
 | game-slip.png | 1272 × 604 | The slip: wood that can follow itself, its edge with the thread, 2 pixels to a unit. At the right its shade and the thread alone. |
@@ -283,10 +318,13 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
+| world-panels.png | 2048 × 1268 | The panels over the world and everything on them, 2 pixels to a unit. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
 tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
+
+tools/world-panels models the panels over the world with the same materials and light, and writes modern_world_pieces.inc. The picture takes 10 MB of texture memory and replaces top-bar.png and bottom-bar.png, which take 4 MB and are then not loaded.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

@@ -63,6 +63,7 @@ jobs:
             /game/modern-ui/menu-logo.png
             /game/modern-ui/game-board.png
             /game/modern-ui/game-pieces.png
+            /game/modern-ui/world-panels.png
             /game/modern-ui/subtitles/
             /resources/aid/
             /resources/tutorial/
@@ -279,6 +280,9 @@ jobs:
       - name: Check that the painted windows of the game keep every control, place and text
         if: ${{ !cancelled() }}
         run: python3 tests/game_windows/check.py build/sdl/include
+      - name: Check that the painted panels over the world keep every control, word and figure
+        if: ${{ !cancelled() }}
+        run: python3 tests/world_panels/check.py build/sdl/include
       - name: Check the menu's clockwork, watch and light
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_motion.py

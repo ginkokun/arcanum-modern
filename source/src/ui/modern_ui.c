@@ -835,6 +835,7 @@ static void menu_plaque(SDL_FRect rect,bool available,bool pressed)
 }
 
 #include "modern_game_windows.inc"
+#include "modern_world_panels.inc"
 
 static void hud_panel(SDL_FRect rect)
 {
@@ -854,17 +855,34 @@ static void hud_panel(SDL_FRect rect)
 
 #include "modern_slip.inc"
 
+static SDL_FRect quest_tracker_rect(void);
+static bool quest_tracker_shown(void);
+
+/* Where a hint from y down to y + height has to end: before the tracked quest if it would
+ * reach its words, or at the edge of the screen. The former hints know only that edge. */
+static float hud_tip_right(float y,float height)
+{
+    SDL_FRect quest=quest_tracker_rect();
+    float words=quest.y+11.3f+text_line_height()/5;
+    return slip_sheet && quest_tracker_shown() && y<quest.y+quest.h && y+height>words ? quest.x-8 : canvas_w-8;
+}
+
 /* Size short HUD hints from the visible glyphs, not a fixed-height plaque. */
 static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,float max_width)
 {
     float text=fminf(fminf(max_width,canvas_w-16)-24,ceilf(button_text_bounds(0,label).w));
     ButtonTextLayout layout=button_text_layout(0,label,text,2*text_line_height());
     /* A slip is as high as its lines, whatever letters they have. */
-    float side=slip_sheet?14.2f:12,above=slip_sheet?0:10,gap=slip_sheet?7.5f:6,width=text+2*side;
+    float side=slip_sheet?14.2f:12,above=slip_sheet?0:10,gap=6,width=text+2*side;
     float height=slip_sheet?layout.count*text_line_height()+4.7f:ceilf(layout.height)+20;
     float y=anchor.y>canvas_h/2?anchor.y-height-gap:anchor.y+anchor.h+gap;
-    SDL_FRect tip={fmaxf(8,fminf(canvas_w-width-8,center_x-width/2)),
-        fmaxf(8,fminf(canvas_h-height-8,y)),width,height};
+    y=fmaxf(8,fminf(canvas_h-height-8,y));
+    /* Over the tracked quest a hint comes closer to its control. With large letters it then
+     * covers the empty margin of the quest, but none of its words. */
+    SDL_FRect quest=quest_tracker_rect();
+    if(slip_sheet && quest_tracker_shown() && y<quest.y && center_x+width/2>quest.x)
+        y=fmaxf(y-gap+1,fminf(y,quest.y-height-2));
+    SDL_FRect tip={fmaxf(8,fminf(hud_tip_right(y,height)-width,center_x-width/2)),y,width,height};
     hud_slip(tip);
     button_label(0,label,(SDL_FRect){tip.x+side,tip.y+above,tip.w-2*side,tip.h-2*above},true,slip_sheet?GAME_TEXT:GOLD);
 }
@@ -1810,28 +1828,34 @@ static void draw_experience_gauge(int64_t actor,SDL_FRect rect)
     int progress=capped?1000:level_progress_towards_next_level(actor);
     if(progress<0)progress=0;
     if(progress>1000)progress=1000;
-    if(hud_atlas) {
+    if(world_sheet) {
+        SDL_FRect tube={rect.x,rect.y+rect.h*.24f,rect.w*986/1023,rect.h*.68f};
+        world_part(PANEL_THREAD,tube,0,0,progress/1000.f,1,WORLD_LIGHT);
+        world_piece(PANEL_RINGS,(SDL_FRect){tube.x,tube.y-tube.h*.31f,tube.w,tube.h*1.62f});
+    } else if(hud_atlas) {
         float sx=hud_atlas_width/1536,sy=hud_atlas_height/1024;
         texture_frame(hud_atlas,(SDL_FRect){385*sx,790*sy,465*sx,138*sy},rect,22*sx,22*sy,3);
     } else {
         fill(rect,(SDL_Color){65,46,25,255});outline(rect,MUTED);
     }
-    SDL_FRect track={rect.x+5,rect.y+4,rect.w-10,rect.h-8};
-    fill(track,(SDL_Color){19,12,10,255});
-    float cell_width=track.w/10;
-    for(int i=0;i<10;i++) {
-        float amount=fmaxf(0,fminf(1,progress/100.f-i));
-        SDL_FRect cell={track.x+i*cell_width+1,track.y,cell_width-2,track.h};
-        fill(cell,(SDL_Color){42,23,19,255});
-        if(amount>0) {
-            cell.w*=amount;
-            int rows=SDL_max(1,(int)floorf(cell.h*density));
-            for(int row=0;row<rows;row++) {
-                float sheen=sinf((row+.5f)/rows*3.14159f);
-                SDL_Color color={(Uint8)(75+115*sheen),(Uint8)(12+24*sheen),(Uint8)(17+25*sheen),255};
-                fill((SDL_FRect){cell.x,cell.y+row*cell.h/rows,cell.w,cell.h/rows+.1f},color);
+    if(!world_sheet) {
+        SDL_FRect track={rect.x+5,rect.y+4,rect.w-10,rect.h-8};
+        fill(track,(SDL_Color){19,12,10,255});
+        float cell_width=track.w/10;
+        for(int i=0;i<10;i++) {
+            float amount=fmaxf(0,fminf(1,progress/100.f-i));
+            SDL_FRect cell={track.x+i*cell_width+1,track.y,cell_width-2,track.h};
+            fill(cell,(SDL_Color){42,23,19,255});
+            if(amount>0) {
+                cell.w*=amount;
+                int rows=SDL_max(1,(int)floorf(cell.h*density));
+                for(int row=0;row<rows;row++) {
+                    float sheen=sinf((row+.5f)/rows*3.14159f);
+                    SDL_Color color={(Uint8)(75+115*sheen),(Uint8)(12+24*sheen),(Uint8)(17+25*sheen),255};
+                    fill((SDL_FRect){cell.x,cell.y+row*cell.h/rows,cell.w,cell.h/rows+.1f},color);
+                }
+                rule(cell.x,cell.y,cell.w,(SDL_Color){206,91,78,255});
             }
-            rule(cell.x,cell.y,cell.w,(SDL_Color){206,91,78,255});
         }
     }
     if(inside(rect,mouse_x,mouse_y)) {
@@ -3705,27 +3729,41 @@ static void draw_maintained_spells(void)
     for(int i=0;i<visible;i++) {
         int index=maintained_page*page_size+i;bool active=index<maintained_count;
         SDL_FRect r=integrated?top_bar_spell_rect(i):(SDL_FRect){x+174+i*46,y+10,40,44};
-        if(integrated && top_bar_texture)top_bar_control(r,2500+i,active && ready);
+        SDL_FRect icon={r.x+4,r.y+4,r.w-8,r.h-8};
+        if(integrated && world_sheet)icon=top_bar_rect(547+i*70,22,48,49);
+        else if(integrated && top_bar_texture)top_bar_control(r,2500+i,active && ready,r);
         else button(r,2500+i,"",-1,active,active && ready);
+        if(active)draw_art(spell_icon(maintained_spells[index]),icon,true);
+        /* The sign of a spell stays bright while it cannot be stopped. */
+        if(integrated && world_sheet)top_bar_control(r,2500+i,active && ready,active && !ready?(SDL_FRect){0}:icon);
         if(active) {
-            draw_art(spell_icon(maintained_spells[index]),(SDL_FRect){r.x+4,r.y+4,r.w-8,r.h-8},true);
             if(inside(r,mouse_x,mouse_y)){hovered=index;hover=r;}
         }
     }
     if(pages>1) {
-        button(integrated?top_bar_rect(780,29,38,38):(SDL_FRect){x+width-70,y+18,26,28},2505,"<",-1,false,maintained_page>0);
-        button(integrated?top_bar_rect(830,29,38,38):(SDL_FRect){x+width-40,y+18,26,28},2506,">",-1,false,maintained_page+1<pages);
+        SDL_FRect left=integrated?top_bar_rect(780,29,38,38):(SDL_FRect){x+width-70,y+18,26,28};
+        SDL_FRect right=integrated?top_bar_rect(830,29,38,38):(SDL_FRect){x+width-40,y+18,26,28};
+        if(integrated && world_sheet) {
+            world_key(PANEL_SIGN_LEFT,left,left,2505,maintained_page>0);
+            world_key(PANEL_SIGN_RIGHT,right,right,2506,maintained_page+1<pages);
+        } else {
+            button(left,2505,"<",-1,false,maintained_page>0);
+            button(right,2506,">",-1,false,maintained_page+1<pages);
+        }
     }
     if(hovered>=0) {
         if(integrated)y=10;
         char name[2048];SDL_strlcpy(name,game_text(spell_name(maintained_spells[hovered])),sizeof(name));
-        float w=fminf(540,fmaxf(260,text_measure(1,name)+24)),xx=fmaxf(8,fminf(canvas_w-w-8,hover.x));
-        SDL_FRect content={xx+14,y+86,w-28,0};int lines=menu_paragraph(name,content,0,GOLD);
+        const char* order=ready?tr("Cliquer pour arrêter le sort","Click to stop the spell"):tactical_text(actor==combat_input_actor()?TC_BUSY:TC_WAIT);
+        float line=text_line_height(),w=slip_sheet?fmaxf(text_measure(1,name),text_measure(0,order))+28.01f:fmaxf(260,text_measure(1,name)+24);
+        w=fminf(540,w);
+        float xx=fmaxf(8,fminf(hud_tip_right(y+74,2*line)-w,hover.x));
+        SDL_FRect content={xx+14,y+(slip_sheet?77:86),w-28,0};int lines=menu_paragraph(name,content,0,GOLD);
         if(lines>3)lines=3;
-        float h=lines*text_line_height()+50;
-        hud_panel((SDL_FRect){xx,y+74,w,h});
-        content.h=lines*text_line_height();menu_paragraph(name,content,0,GOLD);
-        text_compact(ready?tr("Cliquer pour arrêter le sort","Click to stop the spell"):tactical_text(actor==combat_input_actor()?TC_BUSY:TC_WAIT),xx+14,y+94+lines*text_line_height(),w-28,false,MUTED);
+        content.h=lines*line;
+        hud_slip((SDL_FRect){xx,y+74,w,content.h+(slip_sheet?line+4.7f:50)});
+        menu_paragraph(name,content,0,slip_sheet?GAME_TEXT:GOLD);
+        text_compact(order,xx+14,content.y+content.h+(slip_sheet?0:8),w-28,false,slip_sheet?GAME_QUIET:MUTED);
     }
 }
 
@@ -3747,6 +3785,11 @@ static SDL_FRect quest_tracker_rect(void)
     return (SDL_FRect){canvas_w-335,85,320,116};
 }
 
+static bool quest_tracker_shown(void)
+{
+    return party_visible() && !tactical_active() && tracked_quest>=0 && *tracked_text;
+}
+
 static void draw_quest_tracker(void)
 {
     if(journal || native_panel() || tactical_active() || !hud)return;
@@ -3765,11 +3808,26 @@ static void draw_quest_tracker(void)
     }
     if(!*tracked_text)return;
     SDL_FRect r=quest_tracker_rect();
-    hud_panel(r);
-    if (inside(r, mouse_x, mouse_y)) redden_wood(r, 6);
-    text_draw(0,tr("Quête suivie","Tracked quest"),r.x+14,r.y+13,menu_control_color(r,false,true));
-    rule(r.x+14,r.y+35,r.w-28,MUTED);
-    menu_paragraph(tracked_text,(SDL_FRect){r.x+14,r.y+45,r.w-28,54},0,GOLD);
+    if(world_sheet && slip_sheet) {
+        /* The line under the title moves with the size of the letters. */
+        float line=text_line_height(),top=r.y+11.3f+line;
+        bool hover=inside(r,mouse_x,mouse_y);
+        hud_slip(r);
+        if(hover)game_row_light((SDL_FRect){r.x+6,top+3,r.w-12,r.y+r.h-top-9});
+        button_label(0,tr("Quête suivie","Tracked quest"),(SDL_FRect){r.x+16,r.y+11.3f,r.w-28,line},false,hover?GAME_CHOSEN:GAME_QUIET);
+        game_gradient(menu_pixels(r.x+14,top,r.x+r.w-14,top+1/density),(SDL_Color){206,160,88,140},(SDL_Color){206,160,88,0},true);
+        /* A short text has room for larger letters. */
+        SDL_FRect text={r.x+16,top+2.3f,r.w-28,fmaxf(line,r.y+r.h-top-12.3f)};
+        float large=line*25/27;
+        int font=text_paragraph(2,large,tracked_text,(SDL_FRect){0,0,text.w,0},0,GAME_GOLD,false)*large<=text.h?2:1;
+        text_paragraph(font,font==2?large:line,tracked_text,text,0,hover?GAME_CHOSEN:GAME_GOLD,false);
+    } else {
+        hud_panel(r);
+        if (inside(r, mouse_x, mouse_y)) redden_wood(r, 6);
+        text_draw(0,tr("Quête suivie","Tracked quest"),r.x+14,r.y+13,menu_control_color(r,false,true));
+        rule(r.x+14,r.y+35,r.w-28,MUTED);
+        menu_paragraph(tracked_text,(SDL_FRect){r.x+14,r.y+45,r.w-28,54},0,GOLD);
+    }
     if(button_count<MAX_BUTTONS)buttons[button_count++]=(Button){r,2301,true};
 }
 
@@ -3849,13 +3907,11 @@ static void draw_quickslot_hint(void)
         }
     }
     char hint[4096];quickslot_hint(slot,hint,sizeof(hint),!gamepad.active);if(!*hint)return;
-    float width=fminf(fminf(540,canvas_w-24),fmaxf(150,text_measure(1,hint)+28));
-    float xx=fmaxf(12,fminf(canvas_w-width-12,anchor.x+anchor.w/2-width/2));
-    SDL_FRect content={xx+14,0,width-28,0};
-    int lines=menu_paragraph(hint,content,0,GOLD);if(lines>4)lines=4;
-    float height=lines*text_line_height()+18,yy=fmaxf(8,anchor.y-height-8);
-    SDL_FRect box={xx,yy,width,height};hud_panel(box);
-    content.y=yy+9;content.h=height-18;menu_paragraph(hint,content,0,GOLD);
+    float column=fminf(fminf(512,canvas_w-52),fmaxf(slip_sheet?0:122,text_measure(1,hint)));
+    SDL_FRect box=hud_tip_size(hint,column,4,14,9);
+    box.x=fmaxf(12,fminf(canvas_w-box.w-12,anchor.x+anchor.w/2-box.w/2));
+    box.y=fmaxf(8,anchor.y-box.h-8);
+    hud_tip(hint,box,14,9);
 }
 
 static void draw_gameplay_hud(void)
@@ -3873,6 +3929,30 @@ static void draw_gameplay_hud(void)
     if(hud && !journal && !panel)draw_tactical_log();
     draw_party();
     draw_quest_tracker();
+    if(show_bars && !tactical_active())draw_clock_hint();
+}
+
+/* The key that does the same as the control under the pointer. */
+static void draw_key_hint(void)
+{
+    for(int i=button_count-1;i>=0;i--)if(inside(buttons[i].rect,mouse_x,mouse_y)) {
+        int action=buttons[i].action,binding=key_for_action(action);char hint[256]="";
+        action_binding_hint(binding,!gamepad.active,hint,sizeof(hint));
+        if(*hint)hud_control_hint(hint,buttons[i].rect,mouse_x,450);
+        break;
+    }
+}
+
+/* The whole text of a label that was cut. */
+static void draw_overflow_hint(void)
+{
+    if(!*button_overflow_hint)return;
+    float column=fminf(516,canvas_w-48);
+    if(slip_sheet)column=fminf(column,text_measure(1,button_overflow_hint));
+    SDL_FRect box=hud_tip_size(button_overflow_hint,column,4,12,8);
+    box.x=fmaxf(12,fminf(canvas_w-box.w-12,mouse_x-box.w/2));
+    box.y=fmaxf(8,fminf(canvas_h-box.h-8,mouse_y+24));
+    hud_tip(button_overflow_hint,box,12,8);
 }
 
 static void render_overlay(SDL_Renderer* target)
@@ -3929,23 +4009,9 @@ static void render_overlay(SDL_Renderer* target)
         drawing_play_panel=false;
     }
     if(!menu && item_menu_valid()){button_overflow_hint[0]=0;draw_item_menu();}
-    else if(key_edit<0 && !*button_overflow_hint && !tutorial_pad_visible)for(int i=button_count-1;i>=0;i--)if(inside(buttons[i].rect,mouse_x,mouse_y)) {
-        int action=buttons[i].action,binding=key_for_action(action);char hint[256]="";
-        action_binding_hint(binding,!gamepad.active,hint,sizeof(hint));
-        if(*hint)hud_control_hint(hint,buttons[i].rect,mouse_x,450);
-        break;
-    }
+    else if(key_edit<0 && !*button_overflow_hint && !tutorial_pad_visible)draw_key_hint();
     if(!menu && !journal && !item_menu_valid())draw_quickslot_hint();
-    if(*button_overflow_hint) {
-        float width=fminf(540,canvas_w-24);
-        SDL_FRect box={fmaxf(12,fminf(canvas_w-width-12,mouse_x-width/2)),0,width,0};
-        SDL_FRect content={box.x+12,0,width-24,0};
-        int rows=menu_paragraph(button_overflow_hint,content,0,GOLD);
-        if(rows>4)rows=4;
-        box.h=rows*text_line_height()+16;box.y=fmaxf(8,fminf(canvas_h-box.h-8,mouse_y+24));
-        hud_panel(box);content.y=box.y+8;content.h=box.h-16;
-        menu_paragraph(button_overflow_hint,content,0,GOLD);
-    }
+    draw_overflow_hint();
     if(save_directory_open)save_directory_draw();
     pad_draw();
     SDL_SetRenderDrawBlendMode(renderer,old_blend);
@@ -4474,6 +4540,7 @@ static bool modern_ui_start(void)
     menu_windows_load();
     game_windows_load();
     slip_load();
+    world_panels_load();
     SDL_Surface* background=menu_scene?NULL:SDL_LoadPNG("modern-ui/menu-background.png");
     if(background) {
         menu_background_width=(float)background->w;menu_background_height=(float)background->h;
@@ -4501,13 +4568,13 @@ static bool modern_ui_start(void)
         SDL_DestroySurface(hud_surface);
         if(hud_atlas)SDL_SetTextureScaleMode(hud_atlas,SDL_SCALEMODE_LINEAR);
     }
-    SDL_Surface* top_bar=SDL_LoadPNG("modern-ui/top-bar.png");
+    SDL_Surface* top_bar=world_sheet?NULL:SDL_LoadPNG("modern-ui/top-bar.png");
     if(top_bar) {
         top_bar_texture=SDL_CreateTextureFromSurface(renderer,top_bar);
         SDL_DestroySurface(top_bar);
         if(top_bar_texture)SDL_SetTextureScaleMode(top_bar_texture,SDL_SCALEMODE_LINEAR);
     }
-    bottom_bar_load();
+    if(!world_sheet)bottom_bar_load();
     sheet_art_load();
     inventory_rack=panel_texture_load("modern-ui/inventory-rack.png",1254,1254,
         modern_inventory_rack_png,modern_inventory_rack_png_size);
@@ -5025,6 +5092,7 @@ void modern_ui_exit(void)
     menu_windows_release();
     game_windows_release();
     slip_release();
+    world_panels_release();
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;
     SDL_DestroyTexture(single_player_texture);single_player_texture=NULL;

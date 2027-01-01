@@ -59,7 +59,7 @@ static bool visible(void) { return enabled && in_game && !menu; }
 static bool intgame_is_compact_interface(void) { return compact; }
 static int intgame_mode_get(void) { return mode; }
 static int iso_interface_window_get(void) { return rotating; }
-static int bars, overlays, previews;
+static int bars, overlays, previews, clocks;
 static void draw_hud(void) { assert(!tactical); bars++; }
 static void draw_tactical_hud(void) { assert(tactical); bars++; }
 static void draw_tactical_preview(void) { previews++; }
@@ -67,6 +67,7 @@ static void draw_maintained_spells(void) { overlays++; }
 static void draw_tactical_log(void) { overlays++; }
 static void draw_party(void) { overlays++; }
 static void draw_quest_tracker(void) { overlays++; }
+static void draw_clock_hint(void) { assert(!tactical); clocks++; }
 """ + tick + draw + r"""
 typedef struct { bool consumed; } TigMessage;
 static bool (*intgame_dialog_process_event_func)(TigMessage*);
@@ -89,7 +90,7 @@ int main(void) {
     /* Hiding the overlays must keep the original engine bars suppressed. */
     for (int turn=0;turn<2;turn++) {
         tactical=turn;
-        bars=overlays=previews=0;
+        bars=overlays=previews=clocks=0;
         hud_hidden=true;
         check(true);draw_gameplay_hud();
         assert(!bars && !overlays && previews==turn);
@@ -98,7 +99,7 @@ int main(void) {
         assert(!bars && !overlays && previews==2*turn);
         hud_hidden=false;
         check(true);draw_gameplay_hud();
-        assert(bars==1 && overlays==4 && previews==3*turn);
+        assert(bars==1 && overlays==4 && previews==3*turn && clocks==!turn);
         /* Only the world is seen behind an open inventory. */
         panel=2;bars=0;draw_gameplay_hud();assert(!bars);
         over_world=true;draw_gameplay_hud();assert(!bars && previews==3*turn);
