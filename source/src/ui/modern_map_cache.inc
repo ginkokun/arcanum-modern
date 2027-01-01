@@ -252,7 +252,10 @@ static bool map_cache_render(const ModernMap* map,SDL_FRect dest,float scale)
     bool waitable=townmap_is_waitable(map->townmap),ok=true;
     SDL_Rect saved_clip;bool clipped=SDL_RenderClipEnabled(renderer);
     SDL_GetRenderClipRect(renderer,&saved_clip);
-    SDL_Rect clip={(int)ceilf(dest.x),(int)ceilf(dest.y),(int)floorf(dest.w),(int)floorf(dest.h)};
+    /* All of the map, up to the last part of a unit: nothing else is drawn there. */
+    SDL_Rect clip={(int)ceilf(dest.x),(int)ceilf(dest.y),0,0};
+    clip.w=(int)ceilf(dest.x+dest.w)-clip.x;clip.h=(int)ceilf(dest.y+dest.h)-clip.y;
+    if(clipped)SDL_GetRectIntersection(&clip,&saved_clip,&clip);
     SDL_SetRenderClipRect(renderer,&clip);
     fill(dest,(SDL_Color){0,0,0,255});
     int tx0=(int)fmaxf(0,floorf((dest.x-left)/factor/1024));

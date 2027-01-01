@@ -629,7 +629,7 @@ static void probe_fitting(int fitting, SDL_FRect rect)
     static const char* const names[FITTING_COUNT] = { [FITTING_PAPER] = "PAPER", [FITTING_TITLE] = "TITLE", [FITTING_SIGN] = "SIGN",
         [FITTING_SKILL] = "SKILL", [FITTING_SLATE] = "SLATE", [FITTING_PREVIOUS] = "TURN", [FITTING_NEXT] = "TURN",
         [FITTING_FIELD] = "FIELD", [FITTING_PLATE] = "P", [FITTING_KEY] = "P", [FITTING_CLOCK] = "CLOCK",
-        [FITTING_LESS] = "MARK", [FITTING_MORE] = "MARK", [FITTING_MOST] = "MARK", [FITTING_LAMP] = "LAMP", [FITTING_BOX] = "BOX" };
+        [FITTING_LESS] = "MARK", [FITTING_MORE] = "MARK", [FITTING_MOST] = "MARK", [FITTING_LAMP] = "LAMP", [FITTING_BOX] = "BOX", [FITTING_TABS] = "TABS" };
     probe_line('F', rect);
     printf("%s\n", names[fitting] ? names[fitting] : "-");
     probe_stretch("game-fittings", fitting, &game_fittings[fitting], GAME_PIECE_SCALE, rect);

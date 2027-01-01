@@ -39,6 +39,12 @@ MAPS = ('map', 'note')
 # The names of the two maps, the rows of the list of notes, and what an HD map is made with.
 VIEWS, LISTED, HD = ('741', '742'), ('2190', '2195'), '751'
 MARKS = [str(action) for action in range(2200, 2264)]
+# What holds things without being one of them: no control is drawn by the tray it lies in, nor by
+# the sign on its plate. The rows, the cells and the field for the text of a note are only what is
+# written on these.
+GROUNDS = ('TRAY', 'WELL', 'FIELD', 'SLATE', 'PAPER', 'PAD', 'PLAQUE', 'BOOK', 'HOLDER', 'BOX', 'CLOCK', 'TITLE', 'SLIP')
+SIGNS = ('TURN', 'MARK', '-')
+LYING = [str(action) for action in (*range(900, 908), *range(930, 938), *range(970, 982), *range(1500, 1510), 2190, 2195, 2196)]
 # A slip or a list lies over the marks on the map in these.
 game.COVERED += ('map-town', 'map-town-place', 'map-town-pad', 'map-list', 'map-list-pad', 'map-world', 'map-world-list-pad', 'map-continent', 'map-lesson', 'map-lesson-pad')
 # While a note is written the left stick moves nothing: its sign is not there.
@@ -120,13 +126,17 @@ def renamed(old, new):
         old.texts = [(rect, text) for rect, text in old.texts if rect[1] + rect[3] > places[VIEWS[0]][1] or not (text in names or any(name in text for name in names))]
     for rect, on, action in new.controls:
         if action == HD and on == '0' and any(menu.outside(place, rect) < 1 for place, _ in new.texts):
-            new.faces.append((rect, '-'))
+            new.faces.append((rect, 'READY'))
 
 
 def misplaced(old, new):
     """The inventory's test knows the parts of its own windows by a letter. Those of these windows
-    have longer names, and a control lies on them as well: here they take one without rules of its own."""
-    parts, new.faces = new.faces, [(rect, kind if len(kind) == 1 and kind != '-' else 'G') for rect, kind in new.faces]
+    have longer names, and here they take one without rules of its own. What a control merely lies on
+    does not draw it, and no more does the shadow of the case, which is larger than the window."""
+    parts, grounds = new.faces, [rect for rect, kind in (*new.faces, *new.slips) if kind in GROUNDS]
+    new.faces = [(rect, '-' if kind in (*GROUNDS, *SIGNS) else kind if len(kind) == 1 else 'G') for rect, kind in parts]
+    # A note on the map is the game's own picture, and the map is none of the parts.
+    new.faces += [(rect, 'G') for rect, _, action in new.controls if action in MARKS or action in LYING and any(menu.outside(rect, ground) < 3 for ground in grounds)]
     faults = list(game.misplaced(old, new))
     new.faces = parts
     return faults

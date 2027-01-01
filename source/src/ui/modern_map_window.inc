@@ -35,7 +35,10 @@ static MapPlaces map_places(bool exits, bool local)
     p.compass = (SDL_FRect) { r - 164, top + more / 2, 48, 48 };
     p.less = (SDL_FRect) { r - 106, top + more / 2, 48, 48 };
     p.more = (SDL_FRect) { r - 48, top + more / 2, 48, 48 };
-    p.field = (SDL_FRect) { l + 4, head, inner - 8, bottom - under - head };
+    /* Whole units, which is all that a clip knows: the map ends where its frame begins. */
+    p.field = (SDL_FRect) { ceilf(l + 4), ceilf(head), 0, 0 };
+    p.field.w = floorf(l + inner - 4) - p.field.x;
+    p.field.h = floorf(bottom - under) - p.field.y;
     p.position = (SDL_FRect) { l + 5, line, words, 30 };
     p.exit = (SDL_FRect) { l + words + 13, line + 5, 20, 20 };
     p.cursor = (SDL_FRect) { l + fmaxf(words + 41, inner * .234f), line, words, 30 };
