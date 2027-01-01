@@ -113,9 +113,10 @@ static float speech_place(Speech* s, const SDL_FRect* taken, int count, int pane
     SDL_FPoint first = speech_at(s, -p->w / 2, -p->h);
     bool room = s->head.y - p->h >= 90;
     const float under = fmaxf(90, s->foot + SPEECH_TAIL);
-    /* A panel stands where his plate could go: over him or higher, or below him where there is no room above. */
+    /* A panel stands where his plate could go: over him or higher, or below him where there is no room above.
+     * The plate of somebody beyond the edge of the screen is at that edge. */
     const float highest = fminf(first.y, s->head.y - p->h) - SPEECH_FAR, lowest = room ? s->foot : under + p->h;
-    const float lost = speech_cover(s->head.x - 15, highest, 30, lowest - highest, taken, panels, 0, 0) > 0 ? 39 * SPEECH_STEP : 9 * SPEECH_STEP;
+    const float lost = speech_cover(fmaxf(20, fminf(canvas_w - 20, s->head.x)) - 15, highest, 30, lowest - highest, taken, panels, 0, 0) > 0 ? 39 * SPEECH_STEP : 9 * SPEECH_STEP;
     float low = speech_at(s, 15 - p->w, 0).x, high = speech_at(s, -15, 0).x;
     float cover = speech_cover(first.x, first.y, p->w, p->h, taken, count, SPEECH_GAP, above);
     /* Over the speaker lies only what has no other place. */

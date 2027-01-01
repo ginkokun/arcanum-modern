@@ -1473,12 +1473,12 @@ static void speech_check(void)
         spoken_count = 2;
         speech_frames(1);
         tip_check(!open || !memcmp(&longest, &plates[0].rect, sizeof(longest)));
-        /* A speaker at the edge of the screen, or behind a panel. */
-        for (int place = 0; place < 25; place++) {
-            static const float across[] = { 0, .04f, .5f, .93f, 1 }, down[] = { 0, .08f, .2f, .6f, .99f };
+        /* A speaker at the edge of the screen or just beyond it, or behind a panel. */
+        for (int place = 0; place < 49; place++) {
+            static const float across[] = { -.03f, 0, .04f, .5f, .93f, 1, 1.03f }, down[] = { -.04f, 0, .08f, .2f, .6f, .99f, 1.04f };
             spoken_count = 0;
             speech_frames(1);
-            speaks(across[place % 5], down[place / 5], words(4, place % 2 ? 24 : 110));
+            speaks(across[place % 7], down[place / 7], words(4, place % 2 ? 24 : 110));
             speech_frames(1);
             tip_check(!open || (speech_free() && plates[0].side));
         }
