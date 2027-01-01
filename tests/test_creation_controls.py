@@ -10,7 +10,7 @@ root = Path(__file__).resolve().parents[1]
 ui = (root / 'source/src/ui/modern_ui.c').read_text()
 engine = (root / 'source/src/ui/charedit_ui.c').read_text()
 adapter = engine[engine.index('void modern_charedit_adjust('):engine.index('int64_t modern_charedit_object(')]
-wrap = ui[ui.index('/* Wrap at Unicode character boundaries'):ui.index('\nstatic void description_panel(')]
+wrap = ui[ui.index('/* Where the line that starts here ends'):ui.index('\nstatic void description_panel(')]
 harness = r'''
 #include <assert.h>
 #include <stdbool.h>

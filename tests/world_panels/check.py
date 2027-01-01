@@ -44,6 +44,8 @@ HOOKS = {
         ('    if (draw) button_label(0, tip->text,', '    if (draw) probe_tip(tip->text, tip->signs, tip->count, (SDL_FRect) { start, y - sign / 2, x + width - start, sign }, x);\n'
          '    if (draw) button_label(0, tip->text,'),
         ('static void pad_tips_shade(SDL_FRect r)\n{\n', 'static void pad_tips_shade(SDL_FRect r)\n{\n    probe_shade(r);\n'),),
+    'modern_speech.inc': (
+        ('static void speech_plate(SDL_FRect r, float tail, int side)\n{\n', 'static void speech_plate(SDL_FRect r, float tail, int side)\n{\n    probe_speech(r, tail, side);\n'),),
     'modern_gamepad_ui.inc': (
         ('static bool pad_world_ready(void)\n{\n', 'static bool pad_world_ready(void)\n{\n    if(probe_near)return true;\n'),
         ('static int64_t pad_front_target(int64_t actor)\n{\n',

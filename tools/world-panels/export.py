@@ -37,7 +37,9 @@ WORK = (("bottom",), ("top",),
          "eye", "points", "points_left", "points_spent", "points_none", "rail", "post", "key_light", "spell_window", "thread_state", "purse_tall", "trough", "tube_health", "tube_fatigue", "tube_poison") + tuple("slat_%d" % i for i in range(5)) + tuple("slat_on_%d" % i for i in range(5)),
         ("log",),
         # The conversation
-        ("talk_words", "talk_answers", "talk_glass", "talk_strap", "talk_up", "talk_down"))
+        ("talk_words", "talk_answers", "talk_glass", "talk_strap", "talk_up", "talk_down"),
+        # What people say
+        ("speech", "speech_shade", "speech_tail_shade"))
 
 
 def page(browser, call):

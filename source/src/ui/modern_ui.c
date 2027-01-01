@@ -2434,6 +2434,25 @@ static bool draw_portrait(int number,SDL_FRect rect)
     return portrait_picture(number,rect);
 }
 
+/* Where the line that starts here ends, at a width of room. */
+static const char* text_line_end(int font,const char* start,float room)
+{
+    const char *scan=start,*space=NULL;
+    int previous=0;
+    float width=0;
+    // A CRLF is one line ending, not a glyph to measure or draw.
+    while(*scan && *scan!='\n' && !(*scan=='\r' && scan[1]=='\n')) {
+        const char* before=scan;int c=codepoint(&scan);
+        if(japanese_break(previous,c)) space=before;
+        previous=c;
+        float next=fonts[font].glyphs[glyph_index(c)].xadvance/fonts[font].density;
+        if((width+next>room || scan-start>1000) && before>start) return space && space>start ? space : before;
+        if(*before==' ') space=before;
+        width+=next;
+    }
+    return scan;
+}
+
 /* Wrap at Unicode character boundaries, preserving text and explicit newlines.
  * Return the full line count so long translations remain reachable by scrolling. */
 static int text_paragraph(int font,float line_height,const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center)
@@ -2442,19 +2461,8 @@ static int text_paragraph(int font,float line_height,const char* text,SDL_FRect 
     while(*text) {
         while(*text==' ' || *text=='\t' || *text=='\r') text++;
         if(!*text) break;
-        const char *start=text,*scan=text,*space=NULL;
-        int previous=0;
-        float width=0;char line[1024];
-        // A CRLF is one line ending, not a glyph to measure or draw.
-        while(*scan && *scan!='\n' && !(*scan=='\r' && scan[1]=='\n')) {
-            const char* before=scan;int c=codepoint(&scan);
-            if(japanese_break(previous,c)) space=before;
-            previous=c;
-            float next=fonts[font].glyphs[glyph_index(c)].xadvance/fonts[font].density;
-            if((width+next>rect.w || scan-start>1000) && before>start) {scan=space && space>start ? space : before;break;}
-            if(*before==' ') space=before;
-            width+=next;
-        }
+        const char *start=text,*scan=text_line_end(font,text,rect.w);
+        char line[1024];
         size_t length=(size_t)(scan-start);
         memcpy(line,start,length);line[length]=0;
         if(row>=offset && row<offset+visible_rows) {
@@ -3740,6 +3748,7 @@ void modern_ui_menu_tick(void)
 #include "modern_inventory_party.inc"
 #include "modern_item_menu.inc"
 #include "modern_pad_tips.inc"
+#include "modern_speech.inc"
 #include "modern_gamepad_ui.inc"
 #include "modern_confirmation.inc"
 #include "modern_question.inc"

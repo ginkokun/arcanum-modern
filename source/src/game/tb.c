@@ -828,7 +828,11 @@ int modern_bubbles(ModernBubble* bubbles,int capacity)
         TigRect rect;tb_get_rect(bubble,&rect);
         if(rect.width<=0 || rect.height<=0 || rect.x+rect.width<=0 || rect.y+rect.height<=0
             || rect.x>=tb_iso_content_rect.width || rect.y>=tb_iso_content_rect.height)continue;
-        bubbles[count++]=(ModernBubble){bubble->text,bubble->type,rect.x,rect.y,rect.width,rect.height};
+        /* The head of the speaker, wherever the original put this line. */
+        TextBubble over=*bubble;over.pos=TB_POS_TOP;
+        TigRect top;tb_get_rect(&over,&top);
+        bubbles[count++]=(ModernBubble){bubble->text,bubble->type,rect.x,rect.y,rect.width,rect.height,
+            bubble->obj,top.x+top.width/2,top.y+top.height};
     }
     return count;
 }

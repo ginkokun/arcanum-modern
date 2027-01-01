@@ -231,9 +231,14 @@ function talkGlass(T) {
   const q = p(0, 0, ...TALK.glass); T.part({ box: pad(...q), draw: rr(...q, 7), z: { cut: -.9 }, prof: P.round(.9, 1.1), m: walnut({ gain: .8, x: 457 }) });
   T.part({ box: pad(...q), draw: rr(q[0] + 2.4, q[1] + 2.4, q[2] - 4.8, q[3] - 4.8, 5), z: { cut: 5 }, prof: P.flat(0), m: blackGlass() });
 }
+/* One screw holds it to the board of the answers. Below, it is bent over the rounded upper edge of the bottom panel and
+ * held to its wood by two small screws. */
 function talkStrap(T) {
-  const q = p(0, 0, 26, 54); T.part({ box: pad(...q), draw: rr(...q, 4), z: 'on', prof: P.round(3, 2), m: steel({ x: 560, age: .5 }) });
-  for (const d of [11, 43]) T.screw(...p(13, d), 7 * U, brass({ age: .3 }));
+  const [x, y, w, h] = p(0, 0, 26, 54), middle = y + 41.25 * U, half = 5.75 * U;
+  T.part({ box: pad(x, y, w, h), draw: rr(x, y, w, h, 4), z: 'on', m: steel({ x: 560, age: .5 }),
+    prof: (d, a, b) => P.round(3, 2)(d) + 6.5 * U * Math.sqrt(Math.max(0, 1 - ((b - middle) / half) ** 2)) });
+  T.screw(...p(13, 11), 7 * U, brass({ age: .3 }));
+  for (const [i, a] of [6.5, 19.5].entries()) T.screw(...p(a, 50.3), 2.5 * U, brass({ age: .3 }), .7 + i);
 }
 /* the plate of an arrow, as that of a list in the windows, with a sign as large as on any other button: in units */
 const talkArrow = up => [...un(30, 38), {}, T => {
@@ -391,8 +396,20 @@ function coins() {
   }
   return c;
 }
-const KEEP = { ...Object.fromEntries(['ally', 'foe', 'health', 'fatigue', 'poison'].map(name => ['tube_' + name, [5, 0, 5, 0]])), key_light: [10, 0, 10, 0], thread_state: [16, 16, 16, 16] };
-const flat = (name, picture) => ({ name, picture, edge: 0, w: picture.width, h: picture.height, ends: KEEP[name] || [0, 0, 0, 0] });
+/* ---- what people say: a flat dark plate with one thin thread. Measured in units. The plate lies
+   at 1, 10 and is 40 by 15; it has a tail above and one below, and the engine takes the edge it needs ---- */
+const TAIL = [6.67, 8.34], SOFT = 35;
+function speech() {
+  const c = canvas(84, 70), g = c.getContext('2d'), [half, out] = TAIL, x = 1, y = 10, w = 40, h = 15, r = 3.33, m = x + w / 2; g.scale(2, 2); g.beginPath();
+  g.moveTo(x + r, y); g.lineTo(m - half, y); g.lineTo(m, y - out); g.lineTo(m + half, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.lineTo(m + half, y + h); g.lineTo(m, y + h + out); g.lineTo(m - half, y + h); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  g.fillStyle = 'rgba(17,11,7,.84)'; g.fill(); g.strokeStyle = 'rgba(196,150,82,.62)'; g.lineWidth = 1.083; g.stroke(); return c;
+}
+/* the shade under a shape of w by h pixels; where it falls is the engine's to say */
+function softShade(w, h, draw) {
+  const c = canvas(w + 2 * SOFT, h + 2 * SOFT), g = c.getContext('2d'); g.shadowColor = 'rgba(0,0,0,.504)'; g.shadowBlur = 14 * FINE; g.shadowOffsetX = 400; g.translate(SOFT - 400, SOFT); g.beginPath(); draw(g); g.fill(); c.edge = SOFT; return c;
+}
+const KEEP = { ...Object.fromEntries(['ally', 'foe', 'health', 'fatigue', 'poison'].map(name => ['tube_' + name, [5, 0, 5, 0]])), key_light: [10, 0, 10, 0], thread_state: [16, 16, 16, 16], speech_shade: [SOFT, SOFT, SOFT, SOFT] };
+const flat = (name, picture, edge = picture.edge || 0) => ({ name, picture, edge, w: picture.width - 2 * edge, h: picture.height - 2 * edge, ends: KEEP[name] || [0, 0, 0, 0] });
 const PAINTED = {
   liquid_health: () => liquid(LIQUIDS.health), liquid_fatigue: () => liquid(LIQUIDS.fatigue), surface_health: () => surface(LIQUIDS.health), surface_fatigue: () => surface(LIQUIDS.fatigue), glass, thread, rings,
   bar_health: () => bar(['#3d0a08', '#8f1f16', '#d0463a']), bar_fatigue: () => bar(['#0c1a3d', '#274a94', '#5f87d8']), bar_poison: () => bar(['#12300d', '#346f27', '#6cb858']),
@@ -400,6 +417,7 @@ const PAINTED = {
   key_light: keyLight, points_left: cells(['#5b8f4e', '#86bd70', '#3d6b33']), points_spent: cells(['#b8782c', '#e2a950', '#7d4c17']), points_none: cells(['#1d1811', '#39311f', '#2a2419']),
   tube_ally: tubeGlass(['#3f7a3a', '#69b358', '#234a20']), tube_foe: tubeGlass(['#8c1f16', '#c23426', '#6d0f0c']),
   tube_health: tubeGlass(['#a62a1e', '#d0463a', '#7a140e'], 16), tube_fatigue: tubeGlass(['#3a62b4', '#5f87d8', '#274a94'], 16), tube_poison: tubeGlass(['#4b9440', '#6cb858', '#2c6225'], 16), thread_state: thread_,
+  speech, speech_shade: () => softShade(100, 100, g => g.roundRect(0, 0, 100, 100, 4 * FINE)), speech_tail_shade: () => softShade(27, 17, g => { g.moveTo(0, 0); g.lineTo(27, 0); g.lineTo(13.5, 17); }),
   coins, bubble, sky: skyDay, sky_pane: skyPane, ...Object.fromEntries(MOONS.map((_, n) => ['moon_' + n, () => moonShade(n)])),
 };
 

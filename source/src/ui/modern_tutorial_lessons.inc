@@ -42,6 +42,21 @@ static bool tutorial_needs_player(enum TutorialStep step)
         || step==TUTORIAL_SPELLS || step==TUTORIAL_ROUTE;
 }
 
+/* Where a lesson over the world begins: below the top panel, the tips of the controller and,
+ * if it is wide enough to meet it, the tracked quest. */
+static float tutorial_note_top(float width)
+{
+    float top=112;
+    // A connected controller can still show its HUD during keyboard lessons.
+    if(tutorial_gamepad || (gamepad.active && gamepad.enabled && gamepad.device))top=tactical_active()?240:top_bar_rect(0,0,0,TOP_BAR_SOURCE_HEIGHT).h+92;
+    if(pad_tips_over.w>0)top=fmaxf(top,pad_tips_over.y+pad_tips_over.h+8);
+    if(quest_tracker_shown()){
+        SDL_FRect quest=quest_tracker_rect();
+        if((canvas_w+width)/2>quest.x)top=fmaxf(top,quest.y+quest.h+4);
+    }
+    return top;
+}
+
 static void tutorial_draw_lesson(void)
 {
     static int previous=-1;
@@ -457,17 +472,13 @@ static void tutorial_draw_lesson(void)
     if(!optional)width+=2*(side-12);
     int rows=menu_paragraph(hint,(SDL_FRect){0,0,text_width,0},0,GOLD);
     float height=fmaxf(60.0f,rows*text_line_height()+2*above);
-    float top=112;
-    // A connected controller can still show its HUD during keyboard lessons.
-    if(tutorial_gamepad || (gamepad.active && gamepad.enabled && gamepad.device))top=tactical_active()?240:top_bar_rect(0,0,0,TOP_BAR_SOURCE_HEIGHT).h+92;
-    if(pad_tips_over.w>0)top=fmaxf(top,pad_tips_over.y+pad_tips_over.h+8);
     /* Journal filters sit below the book. Other panels put their controls
      * at the bottom of the screen, including the map's route button. */
     float footer=tutorial_gamepad && panel && !journal?128:5;
     /* Leave the quick slots and the inventory confirmation button accessible. */
     if(panel==2 && !journal && binding_dock.w>0)
         footer=fmaxf(5,canvas_h-binding_dock.y+(painted?4:8));
-    SDL_FRect note={(canvas_w-width)/2,panel||journal?canvas_h-height-footer:top,width,height};
+    SDL_FRect note={(canvas_w-width)/2,panel||journal?canvas_h-height-footer:tutorial_note_top(width),width,height};
     tutorial_pad_visible=tutorial_gamepad;
     if(panel==2)tutorial_note=note;
     if(!panel && !journal)tutorial_over=note;
