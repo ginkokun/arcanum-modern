@@ -80,7 +80,7 @@ HOOKS = {
 # What lies under what: the lights around things, the light under the pointer, the things. Only this probe asks.
 LAYERS = {
     'modern_item_aura.inc': (
-        before('    SDL_SetTextureColorMod(aura->texture, color.r, color.g, color.b);\n', '    probe_lay(LAID_AURA, item, place, color);\n'),),
+        before('    SDL_RenderTexture(renderer, aura->texture, &from, &to);\n', '    probe_lay(framed ? LAID_CARD : LAID_AURA, item, framed ? to : place, color);\n'),),
     'modern_inventory_window.inc': (
         *HOOKS['modern_inventory_window.inc'],
         within('static ArtDrawResult inventory_item(tig_art_id_t id, SDL_FRect rect)\n{\n', '    probe_lay(LAID_THING, 0, rect, (SDL_Color) { 0 });\n'),

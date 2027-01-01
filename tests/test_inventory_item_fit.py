@@ -148,6 +148,8 @@ static ModernRequirements modern_written_requirements(int64_t a,int64_t b){(void
 static void draw_requirements(const ModernRequirements* r,SDL_FRect b){(void)r;(void)b;}
 static void texture_frame(void* t,SDL_FRect a,SDL_FRect b,int c,int d,int e){(void)t;(void)a;(void)b;(void)c;(void)d;(void)e;}
 static void draw_art_id(tig_art_id_t a,SDL_FRect r,bool b){(void)a;(void)r;(void)b;}
+/* Inside the frame of the card, which is 77 by 92. */
+static void item_aura_framed(int64_t o,tig_art_id_t a,SDL_FRect r,int inset){(void)o;(void)a;assert(r.w==71 && r.h==86 && inset==1);}
 static void draw_art(int a,SDL_FRect r,bool b){(void)a;(void)r;(void)b;}
 static void button_label(int a,const char* s,SDL_FRect r,bool b,SDL_Color c){(void)a;(void)s;(void)r;(void)b;(void)c;}
 static SDL_FRect button_text_bounds(int a,const char* s){(void)a;return (SDL_FRect){0,0,strlen(s)*10,20};}

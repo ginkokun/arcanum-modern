@@ -11,7 +11,7 @@
  */
 #include <SDL3/SDL.h>
 static void probe_piece(int piece, SDL_FRect rect);
-enum { LAID_AURA, LAID_LIGHT, LAID_THING };
+enum { LAID_AURA, LAID_LIGHT, LAID_THING, LAID_CARD };
 static void probe_lay(int kind, long long item, SDL_FRect rect, SDL_Color color);
 #define PROBE_WORLD
 #define main menu_main
@@ -689,14 +689,46 @@ static void window_show(void)
 static bool aura_is(SDL_Color color, int r, int g, int b, int a) { return color.r == r && color.g == g && color.b == b && color.a == a; }
 
 /* B blue, R red, '-' none. There is one blue: another shade would give a curse away. */
-static char aura_of(int64_t object)
+static char aura_of_kind(int64_t object, int kind)
 {
     char found = '-';
     for (int i = 0; i < laid_count; i++) {
-        if (laid[i].kind != LAID_AURA || laid[i].item != object) continue;
+        if (laid[i].kind != kind || laid[i].item != object) continue;
         found = found != '-' ? '?' : aura_is(laid[i].color, 38, 66, 112, 148) ? 'B' : aura_is(laid[i].color, 112, 20, 14, 153) ? 'R' : '?';
     }
     return found;
+}
+
+static char aura_of(int64_t object) { return aura_of_kind(object, LAID_AURA); }
+
+/* What the light of this thing is, where it has one. */
+static char aura_due(const Thing* it) { return it->complexity <= 0 ? '-' : it->flags == (OIF_HEXED | OIF_IDENTIFIED) ? 'R' : 'B'; }
+
+/* The card of a thing has the light too. It stays inside the frame, whose inner edge is card.x + 13.5 and
+ * card.y + 11 or, without the pictures, 3 units in from a frame of 77 by 92, and the thing lies on it. */
+static void auras_cards_check(void)
+{
+    int64_t shown[2] = { inventory_detail_kind == 0 ? inventory_detail_object : 0, 0 };
+    if (inventory_compare_rect.w > 0) shown[1] = item_wield_get(HERO, item_location_get(shown[0]));
+    int lit = 0;
+    for (int i = 0; i < 2; i++) {
+        if (!shown[i]) continue;
+        const SDL_FRect card = i ? inventory_compare_rect : inventory_detail_rect;
+        const float x = card.x + (game_sheet ? 13.5f : 18), y = card.y + (game_sheet ? 11 : 15);
+        assert(thing(shown[i]) && aura_of_kind(shown[i], LAID_CARD) == aura_due(thing(shown[i])));
+        for (int k = 0; k < laid_count; k++) {
+            if (laid[k].kind != LAID_CARD || laid[k].item != shown[i]) continue;
+            const SDL_FRect r = laid[k].rect;
+            lit++;
+            assert(fabsf(r.x - x) < .1f && fabsf(r.y - y) < .1f && fabsf(r.w - (game_sheet ? 72 : 71)) < .1f && fabsf(r.h - 86) < .1f);
+            if (!game_sheet) continue;
+            assert(k + 1 < laid_count && laid[k + 1].kind == LAID_THING);
+            const SDL_FRect on = laid[k + 1].rect;
+            assert(on.x > r.x && on.y > r.y && on.x + on.w < r.x + r.w && on.y + on.h < r.y + r.h && on.w >= 69 && on.h >= 84);
+        }
+    }
+    for (int i = 0; i < laid_count; i++) lit -= laid[i].kind == LAID_CARD;
+    assert(!lit);
 }
 
 static bool aura_meets(int number, SDL_FRect rect)
@@ -722,11 +754,30 @@ static void auras_check(void)
         bool figure = it->owner == HERO ? !inv.target || inv.paperdoll : inv.target_paperdoll && !inv.merchant;
         bool field = it->owner == HERO ? !inv.target || !inv.paperdoll : !inv.merchant && !inv.target_paperdoll && it->row < inv.scroll + inv.rows && it->row + it->h > inv.scroll;
         bool seen = (it->worn >= 0 ? figure : field) && THINGS + i != inven_ui_drag_item_obj_get();
-        char should = !seen || it->complexity <= 0 ? '-' : it->flags == (OIF_HEXED | OIF_IDENTIFIED) ? 'R' : 'B';
+        char should = seen ? aura_due(it) : '-';
         if (aura_of(THINGS + i) != should) {
             fprintf(stderr, "%s: thing %d has the light %c instead of %c\n", opened[scene].name, i, aura_of(THINGS + i), should);
             abort();
         }
+    }
+    auras_cards_check();
+}
+
+/* Two cards at once. The card tells no more of a curse than the field does, and a light is made once. */
+static void auras_cards_live_check(void)
+{
+    for (scene = 0; strcmp(opened[scene].name, "inventory-compare"); scene++) assert(scene + 1 < SDL_arraysize(opened));
+    window_show();
+    assert(inventory_detail_object == THINGS && inventory_compare_rect.w > 0 && aura_of_kind(THINGS, LAID_CARD) == 'B' && aura_of_kind(THINGS + 10, LAID_CARD) == 'B');
+    int made = aura_count;
+    static const struct { int complexity, flags; char light; } kinds[] = {
+        { 40, OIF_HEXED, 'B' }, { 40, OIF_HEXED | OIF_IDENTIFIED, 'R' }, { 40, OIF_IDENTIFIED, 'B' }, { 0, OIF_IDENTIFIED, '-' }, { -40, OIF_IDENTIFIED, '-' } };
+    for (int i = 0; i < SDL_arraysize(kinds); i++) {
+        enchant(0, kinds[i].complexity, kinds[i].flags);
+        window_draw();
+        auras_check();
+        assert(aura_of_kind(THINGS, LAID_CARD) == kinds[i].light && aura_of(THINGS) == kinds[i].light && aura_of_kind(THINGS + 10, LAID_CARD) == 'B');
+        assert(aura_count == made);
     }
 }
 
@@ -762,7 +813,8 @@ static void auras_live_check(void)
     made = aura_count;
     window_draw();
     auras_check();
-    assert(aura_count == made + 1);
+    /* All have one picture: a light in the field, and one on the card of the thing that was last looked at. */
+    assert(inventory_detail_object == THINGS + 2 && aura_count == made + 2);
 }
 
 /* A thing that is scrolled half out of sight has no light on the frame or on the words above, and all others have. */
@@ -960,6 +1012,7 @@ int main(int argc, char** argv)
     if (!freopen("/dev/null", "w", stdout)) return 3;
     auras_scrolled_check();
     auras_store_check();
+    auras_cards_live_check();
     auras_live_check();
     item_auras_release();
     game_windows_release();

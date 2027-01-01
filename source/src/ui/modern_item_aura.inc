@@ -96,8 +96,9 @@ static SDL_Texture* aura_texture(const ArtTexture* art, int across, int along, i
     return texture;
 }
 
-/* place: the cells of the thing, in which its picture keeps inset units to every side. */
-static void item_aura(int64_t item, tig_art_id_t id, SDL_FRect place, int inset)
+/* place: the cells of the thing, in which its picture keeps inset units to every side. framed: nothing is drawn
+ * outside of place. */
+static void item_aura_draw(int64_t item, tig_art_id_t id, SDL_FRect place, int inset, bool framed)
 {
     static Uint64 stamp;
     SDL_Color color;
@@ -123,10 +124,22 @@ static void item_aura(int64_t item, tig_art_id_t id, SDL_FRect place, int inset)
     aura->last_use = ++stamp;
     SDL_SetTextureColorMod(aura->texture, color.r, color.g, color.b);
     SDL_SetTextureAlphaMod(aura->texture, color.a);
-    float across, along;
-    SDL_GetTextureSize(aura->texture, &across, &along);
-    SDL_RenderTexture(renderer, aura->texture, NULL, &(SDL_FRect) { place.x - AURA_MARGIN, place.y - AURA_MARGIN, across * AURA_STEP, along * AURA_STEP });
+    SDL_FRect from = { 0 }, to = { place.x - AURA_MARGIN, place.y - AURA_MARGIN, 0, 0 };
+    SDL_GetTextureSize(aura->texture, &from.w, &from.h);
+    to.w = from.w * AURA_STEP;
+    to.h = from.h * AURA_STEP;
+    if (framed) {
+        from = (SDL_FRect) { AURA_MARGIN / AURA_STEP, AURA_MARGIN / AURA_STEP, place.w / AURA_STEP, place.h / AURA_STEP };
+        to = place;
+    }
+    SDL_RenderTexture(renderer, aura->texture, &from, &to);
 }
+
+/* In a field or on the figure, where the light may fall on the frame. */
+static void item_aura(int64_t item, tig_art_id_t id, SDL_FRect place, int inset) { item_aura_draw(item, id, place, inset, false); }
+
+/* In the small frame of a card: place is what its brass leaves free. */
+static void item_aura_framed(int64_t item, tig_art_id_t id, SDL_FRect place, int inset) { item_aura_draw(item, id, place, inset, true); }
 
 static void item_auras_release(void)
 {

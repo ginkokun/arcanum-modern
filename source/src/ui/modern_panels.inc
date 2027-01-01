@@ -664,8 +664,10 @@ static int inventory_detail_card(SDL_FRect r,ModernDetails* details,int scroll,i
     if(!details->count)return 0;
     SDL_FRect art={r.x+15,r.y+12,77,92};
     if(item && obj_handle_is_valid(item)){
-        fill(art,(SDL_Color){35,6,6,255});outline(art,MUTED);
-        draw_art_id(obj_field_int32_get(item,OBJ_F_ITEM_INV_AID),
+        const tig_art_id_t id=obj_field_int32_get(item,OBJ_F_ITEM_INV_AID);
+        fill(art,(SDL_Color){22,15,9,255});outline(art,MUTED);
+        item_aura_framed(item,id,(SDL_FRect){art.x+3,art.y+3,art.w-6,art.h-6},1);
+        draw_art_id(id,
             (SDL_FRect){art.x+4,art.y+4,art.w-8,art.h-8},true);
         // The examine icon includes the item's affinity and identified curses.
         if(details->icon>=0)draw_art(details->icon,(SDL_FRect){art.x+art.w-34,art.y+art.h-34,34,34},true);

@@ -931,8 +931,12 @@ static int game_card(SDL_FRect r, ModernDetails* details, int scroll, int action
     if (!details->count) return 0;
     GameCard c = game_card_places(r, details, pc, item, equipped);
     if (item && obj_handle_is_valid(item)) {
-        game_piece(PIECE_ART, c.art);
-        inventory_item(obj_field_int32_get(item, OBJ_F_ITEM_INV_AID), (SDL_FRect) { c.art.x + 5.5f, c.art.y + 5, c.art.w - 11, c.art.h - 10 });
+        /* The brown ground of the fields, and on it the light that the thing has there. */
+        const tig_art_id_t id = obj_field_int32_get(item, OBJ_F_ITEM_INV_AID);
+        const SDL_FRect place = { c.art.x + GAME_TRAY_RIM, c.art.y + GAME_TRAY_RIM, c.art.w - 2 * GAME_TRAY_RIM, c.art.h - 2 * GAME_TRAY_RIM };
+        game_tray(place);
+        item_aura_framed(item, id, place, 1);
+        inventory_item(id, (SDL_FRect) { place.x + 1, place.y + 1, place.w - 2, place.h - 2 });
         /* The examine icon includes the item's affinity and identified curses. */
         if (details->icon >= 0) {
             SDL_FRect icon = { c.art.x + c.art.w - 36, c.art.y + c.art.h - 36, 34, 34 };
