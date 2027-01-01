@@ -36,7 +36,7 @@ static const SDL_FRect APTITUDE_SIGN = { 77.5f, 58.5f, 22, 22 }; /* the lowest; 
 static SDL_Texture* aptitude_signs; /* white shapes in a row, or NULL */
 static SDL_Texture* aptitude_live; /* NULL: the panels are as they are */
 static bool aptitude_laid; /* world_sheet carries a finish */
-static bool aptitude_lost, look_lost; /* the renderer has lost what was laid, for the panels and for the character sheet */
+static bool aptitude_lost, look_lost; /* the renderer has lost what was laid, for the panels and for the windows */
 static bool aptitude_watched; /* aptitude_watch hears of it */
 static int aptitude; /* what the panels show: 0, or from -100, all technology, to 100, all magick */
 static bool aptitude_hint; /* what is drawn lies on a hint over the panel */
@@ -149,9 +149,7 @@ static void aptitude_listen(void)
     if (!aptitude_watched) aptitude_watched = SDL_AddEventWatch(aptitude_watch, NULL);
 }
 
-/* modern_aptitude_sheet.inc */
-static void aptitude_sheet_release(void);
-static void aptitude_sheet_rest(void);
+static void aptitude_sheet_release(void); /* modern_aptitude_windows.inc */
 
 static void aptitude_release(void)
 {
@@ -246,7 +244,6 @@ static void aptitude_update(void)
 {
     int value = aptitude_own(player_get_local_pc_obj());
     bool lost = aptitude_laid && aptitude_lost;
-    aptitude_sheet_rest();
     if (!world_sheet || (value == aptitude && !lost)) return;
     aptitude = value;
     aptitude_lost = false;

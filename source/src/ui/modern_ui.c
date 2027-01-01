@@ -4143,6 +4143,7 @@ static void render_overlay(SDL_Renderer* target)
     }
     else {
         float pointer_x=mouse_x,pointer_y=mouse_y;
+        aptitude_dress();
         /* Nothing behind an open window or a question answers to the pointer. */
         bool covered=game_window_over_world() || work_window_shown() || (journal && journal_painted());
         if(covered || asking_world)mouse_x=mouse_y=-1000;
@@ -4175,6 +4176,7 @@ static void render_overlay(SDL_Renderer* target)
     draw_overflow_hint();
     if(save_directory_open)save_directory_draw();
     pad_draw();
+    aptitude_undress();
     SDL_SetRenderDrawBlendMode(renderer,old_blend);
     SDL_SetRenderLogicalPresentation(renderer,old_w,old_h,old_mode);
 }

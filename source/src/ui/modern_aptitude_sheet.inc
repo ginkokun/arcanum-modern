@@ -3,14 +3,8 @@
  * of the skills wait for the roots. Included by modern_panels.inc before modern_sheet_window.inc, which draws the
  * sheet: that calls draw_aptitude_case() in place of game_case(), aptitude_on_piece() after each piece and
  * draw_aptitude_end() before its tips. Only the look is here. tools/aptitude-look/export_sheet.py makes the
- * pictures. Without them the sheet stays as it is.
- *
- * While the sheet is drawn its four pictures give way to copies in the wood and metal of the side. */
-#include "modern_aptitude_sheet_pieces.inc"
-
-enum { COAT_BOARD, COAT_PIECES, COAT_HERO, COAT_FITTINGS, COAT_COUNT };
-static const float LOOK_PIXEL = 1 / 1.5f; /* one pixel of a fitting that lies on the case, in units of the screen */
-static const float LOOK_BENCH = .942f; /* the same for a unit of the bench of tools/game-windows */
+ * pictures. Without them the sheet stays as it is. The copies it is drawn from are those of
+ * modern_aptitude_windows.inc, and so are the corners of its case. */
 static const float LOOK_SHEET = 2.3229f; /* pixels of a picture in one unit of the old sheet */
 static const float LOOK_STEMS[] = { 116, 257, 399.5f };
 /* The two balls in the roots behind a skill: middle and radius, in units of the old sheet. */
@@ -21,175 +15,9 @@ static const SDL_FPoint LOOK_SIDE_ROOT[] = { { 104, 18 }, { 84, 24 }, { 64, 14 }
 static const int LOOK_SIGNS[2][3] = { { 3, 0, 1 }, { 4, 5, 2 } };
 static const SDL_FPoint LOOK_SIGN_PLACES[] = { { 93, -14 }, { 72, -27 }, { 49, -39 } };
 
-static SDL_Texture* look_coats[COAT_COUNT]; /* the copies, or NULL */
-static SDL_Texture* look_tones[2]; /* wood and metal of the side for the case and for the sheet, while it is open */
-static SDL_Texture* look_sheet; /* the fittings, the lights and the films */
-static int look_value; /* what the copies show: 0, or from -100, all technology, to 100, all magick */
-static bool look_worn; /* the copies lie in place of the plain pictures */
-static Uint64 look_seen;
+static LookSuit* look_before; /* what was worn before the sheet */
 static SDL_FRect look_scale, look_engine; /* where both lights lie that fall on other pieces; h is 0 without one */
 static SDL_FRect look_box; /* the case */
-
-static const SheetSide* look_side(void) { return &sheet_sides[look_value > 0]; }
-static float look_power(int step) { return aptitude_power_at(look_value, step); }
-
-static SDL_Texture** look_plain(int coat)
-{
-    return coat == COAT_BOARD ? &game_board : coat == COAT_PIECES ? &game_sheet : coat == COAT_HERO ? &game_hero_sheet : &game_fittings_sheet;
-}
-
-static void look_tones_release(void)
-{
-    for (int i = 0; i < 2; i++) SDL_DestroyTexture(look_tones[i]);
-    look_tones[0] = look_tones[1] = NULL;
-}
-
-static void aptitude_sheet_release(void)
-{
-    look_tones_release();
-    for (int i = 0; i < COAT_COUNT; i++) {
-        SDL_DestroyTexture(look_coats[i]);
-        look_coats[i] = NULL;
-    }
-    SDL_DestroyTexture(look_sheet);
-    look_sheet = NULL;
-    look_value = 0;
-}
-
-/* The copies stay for the next time. Their colours are needed only when a point changes. */
-static void aptitude_sheet_rest(void)
-{
-    if (look_tones[0] && SDL_GetTicks() - look_seen > 2000) look_tones_release();
-}
-
-/* Lays one picture in the metal of the side. An outline never changes, as on the panels. */
-static bool look_lay(int coat, SDL_BlendMode tone)
-{
-    SDL_Texture* plain = *look_plain(coat);
-    const SheetSide* side = look_side();
-    float width, height;
-    SDL_GetTextureSize(plain, &width, &height);
-    /* the sheet uses little of the fittings, and that lies in their upper half */
-    if (coat == COAT_FITTINGS) height = game_fittings[FITTING_NEXT].y + game_fittings[FITTING_NEXT].h + game_fittings[FITTING_NEXT].edge + 1;
-    if (!look_coats[coat]) look_coats[coat] = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, (int)width, (int)height);
-    if (!look_coats[coat] || !SDL_SetRenderTarget(renderer, look_coats[coat])) return false;
-    const SDL_FRect all = { 0, 0, width, height };
-    SDL_SetTextureBlendMode(plain, SDL_BLENDMODE_NONE);
-    bool whole = SDL_RenderTexture(renderer, plain, &all, &all);
-    SDL_SetTextureBlendMode(plain, SDL_BLENDMODE_BLEND);
-    const float strength = (abs(look_value) - APTITUDE_CALM) / (100.0f - APTITUDE_CALM);
-    if (coat == COAT_BOARD || coat == COAT_HERO) {
-        SDL_Texture* picture = look_tones[coat == COAT_HERO];
-        whole &= SDL_SetTextureBlendMode(picture, tone);
-        SDL_SetTextureAlphaModFloat(picture, strength);
-        whole &= SDL_RenderTexture(renderer, picture, &all, &all);
-    }
-    for (int i = 0; i < side->count; i++) {
-        const SheetLook* l = &side->rows[i];
-        const bool roots = coat == COAT_HERO && l->layer == LOOK_LAID && l->owner >= HERO_WORKS0 && l->owner <= HERO_WORKS3;
-        if (!(roots && look_power(l->step) > 0) && !(coat == COAT_PIECES && l->layer == LOOK_PIECE) && !(coat == COAT_FITTINGS && l->layer == LOOK_FITTING)) continue;
-        /* roots take the whole place of the wheels behind a skill */
-        const GamePiece* p = roots ? &game_hero[l->owner] : coat == COAT_PIECES ? &game_pieces[l->owner] : &game_fittings[l->owner];
-        whole &= SDL_SetTextureBlendMode(look_sheet, roots ? SDL_BLENDMODE_NONE : tone);
-        SDL_SetTextureColorMod(look_sheet, 255, 255, 255);
-        SDL_SetTextureAlphaModFloat(look_sheet, roots ? 1 : strength);
-        const SDL_FRect src = { l->x, l->y, p->w + 2 * p->edge, p->h + 2 * p->edge }, dst = { p->x - p->edge, p->y - p->edge, src.w, src.h };
-        whole &= SDL_RenderTexture(renderer, look_sheet, &src, &dst);
-    }
-    SDL_SetTextureBlendMode(look_sheet, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureBlendMode(look_coats[coat], SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(look_coats[coat], SDL_SCALEMODE_LINEAR);
-    return whole;
-}
-
-static void look_update(int64_t obj)
-{
-    const int value = aptitude_own(obj);
-    look_seen = SDL_GetTicks();
-    if (look_lost || (value < 0) != (look_value < 0) || (value > 0) != (look_value > 0)) aptitude_sheet_release();
-    look_lost = false;
-    if (value == look_value) return;
-    look_value = value;
-    aptitude_listen();
-    const SheetSide* side = look_side();
-    float width, height;
-    SDL_GetTextureSize(game_board, &width, &height);
-    if (!look_sheet) look_sheet = game_sheet_load(side->look, GAME_HERO_WIDTH, side->height);
-    if (!look_tones[0]) look_tones[0] = game_sheet_load(side->board, (int)width, (int)height);
-    if (!look_tones[1]) look_tones[1] = game_sheet_load(side->hero, GAME_HERO_WIDTH, GAME_HERO_HEIGHT);
-    bool whole = look_sheet && look_tones[0] && look_tones[1];
-    SDL_BlendMode tone = SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD,
-        SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
-    SDL_Texture* target = SDL_GetRenderTarget(renderer);
-    for (int i = 0; i < COAT_COUNT && whole; i++) whole = look_lay(i, tone);
-    SDL_SetRenderTarget(renderer, target);
-    if (whole) return;
-    aptitude_sheet_release();
-    look_value = value; /* the sheet stays plain, and nothing is tried again before a point changes */
-}
-
-static void look_wear(void)
-{
-    for (int i = 0; i < COAT_COUNT; i++) {
-        SDL_Texture** plain = look_plain(i);
-        SDL_Texture* other = *plain;
-        *plain = look_coats[i];
-        look_coats[i] = other;
-    }
-    look_worn = !look_worn;
-}
-
-/* ---- fittings and their light ---- */
-
-static float look_seconds(void) { return SDL_GetTicks() % 3600000 / 1000.0f; }
-
-/* How bright the lamps burn, or how the balls breathe. */
-static float look_glow(int step)
-{
-    const float now = look_seconds();
-    return look_power(step) * (look_value < 0 ? .95f + .035f * sinf(now * 9.1f + step) * sinf(now * 2.3f) + .02f * sinf(now * 23) : .66f + .34f * aptitude_breath(now, 0));
-}
-
-/* What belongs to one owner, in one layer. at is the place its rows are counted from, and w and h are one pixel
- * of them on the screen. Light falls no further than within. */
-static void look_rows(int owner, int layer, SDL_FRect at, const SDL_FRect* within)
-{
-    const SheetSide* side = look_side();
-    SDL_SetTextureColorMod(look_sheet, 255, 255, 255);
-    SDL_SetTextureBlendMode(look_sheet, layer == LOOK_LIT ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND);
-    for (int i = 0; i < side->count; i++) {
-        const SheetLook* l = &side->rows[i];
-        if (l->owner != owner || l->layer != layer || look_power(l->step) <= 0) continue;
-        SDL_FRect src = { l->x, l->y, l->w, l->h }, dst = { at.x + l->left * at.w, at.y + l->top * at.h, l->w * at.w, l->h * at.h };
-        if (within) {
-            SDL_FRect part;
-            if (!SDL_GetRectIntersectionFloat(&dst, within, &part)) continue;
-            src = (SDL_FRect) { src.x + (part.x - dst.x) / at.w, src.y + (part.y - dst.y) / at.h, part.w / at.w, part.h / at.h };
-            dst = part;
-        }
-        SDL_SetTextureAlphaModFloat(look_sheet, layer == LOOK_LIT ? fminf(1, look_glow(l->step)) : 1);
-        SDL_RenderTexture(renderer, look_sheet, &src, &dst);
-    }
-    SDL_SetTextureBlendMode(look_sheet, SDL_BLENDMODE_BLEND);
-}
-
-static SDL_FRect look_find(int owner)
-{
-    const SheetSide* side = look_side();
-    int i = 0;
-    while (side->rows[i].owner != owner || side->rows[i].layer != LOOK_FILM) i++;
-    const SheetLook* l = &side->rows[i];
-    return (SDL_FRect) { l->x, l->y, l->w, l->h };
-}
-
-/* A ball with what moves in it. The large one and the small ones have films of their own. */
-static void look_ball(bool large, float x, float y, float r, float phase, int step)
-{
-    const float when = look_seconds() * 9 + phase, light = .38f + .62f * look_power(step);
-    const SDL_FRect dst = { x - r, y - r, 2 * r, 2 * r };
-    if (large) aptitude_frames(look_sheet, look_find(LOOK_SPHERE), 16, 96, 100, 100, when, dst, light);
-    else aptitude_frames(look_sheet, look_find(LOOK_PEARL), 24, 96, 32, 32, when, dst, light);
-}
 
 static void look_dot(float x, float y, float r, float strength)
 {
@@ -227,16 +55,6 @@ static void look_case(SDL_FRect box)
 {
     const float s = box.w / 818;
     const SDL_FRect whole = menu_pixels(box.x, box.y, box.x + box.w, box.y + box.h);
-    for (int i = 0; i < 4; i++) {
-        const bool right = i % 2, low = i / 2;
-        const SDL_FRect at = { right ? whole.x + whole.w : whole.x, low ? whole.y + whole.h : whole.y, LOOK_PIXEL, LOOK_PIXEL };
-        const float inset = 17 * LOOK_BENCH;
-        look_rows(LOOK_CORNER + i, LOOK_LAID, at, NULL);
-        if (look_value < 0 || look_power(2) <= 0) continue;
-        look_ball(false, at.x + (right ? -inset : inset), at.y + (low ? -inset : inset), 10.95f * LOOK_BENCH, i * 23, 2);
-        look_rows(LOOK_CORNER + i, LOOK_ABOVE, at, NULL);
-        look_rows(LOOK_CORNER + i, LOOK_LIT, at, NULL);
-    }
     /* nuts all around on the brass edge, or a twisted crest above and below */
     for (int low = 0; low < 2; low++) {
         const float x = whole.x + whole.w / 2, y = low ? whole.y + whole.h - 8 : whole.y + 8;
@@ -309,16 +127,19 @@ static void look_engine_draw(void)
 /* Draws the case of the sheet. playing: a hero in the game, with one key to close beside the black field. */
 static void draw_aptitude_case(int64_t obj, SDL_FRect box, bool playing)
 {
-    look_update(obj);
-    if (look_coats[0] && !look_worn) look_wear();
+    look_before = look_worn;
+    look_wear(NULL);
+    look_wear(look_suit(obj));
+    look_box = box;
+    look_full = true;
     game_case(box);
+    look_full = false;
     if (!look_worn) return;
     /* in the middle between the panel and the key; a lesson needs the place for the key itself */
     const float s = box.w / 818, top = box.y + 398 * s, key = box.y + box.h - 23 - 54;
     const bool lesson = tutorial_note_height > 0 && key + 54 > canvas_h - tutorial_note_height - 13;
     look_engine = (SDL_FRect) { box.x + box.w - 30 - 99, (top + key) / 2, LOOK_PIXEL, playing && !lesson ? LOOK_PIXEL : 0 };
     look_scale = (SDL_FRect) { 0 };
-    look_box = box;
     look_case(box);
 }
 
@@ -331,12 +152,15 @@ static void look_rim(int owner, SDL_FRect at, SDL_FRect r, float wide)
 
 static void draw_aptitude_end(void)
 {
-    if (!look_worn) return;
+    if (!look_worn) {
+        look_wear(look_before);
+        return;
+    }
     /* the key of the schemes lies over the scale, and the one to close under the engine */
     const float s = look_box.w / 818;
     look_rim(HERO_SCALE, look_scale, (SDL_FRect) { look_box.x + 762 * s, look_box.y + 29 * s, 34 * s, 34 * s }, 4 * s);
     look_rim(LOOK_ENGINE, look_engine, (SDL_FRect) { look_box.x + look_box.w - 30 - 198, look_box.y + look_box.h - 23 - 54, 198, 54 }, 7);
-    look_wear();
+    look_wear(look_before);
 }
 
 /* ---- on the pieces ---- */

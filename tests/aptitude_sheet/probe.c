@@ -7,7 +7,6 @@
 static int probe_points(int64_t object, int stat);
 static Uint32* probe_icon_pixels(int id, void* size);
 static void probe_finish(SDL_Texture* sheet, SDL_FRect src, SDL_FRect dst);
-static void probe_piece(SDL_Texture* sheet, int low);
 static void probe_load(const char* path);
 #include "../sheet_window/probe.c"
 #include "../aptitude_look/fakes.h"
@@ -33,9 +32,6 @@ static int probe_points(int64_t object, int stat)
 
 static int loads;
 static void probe_load(const char* path) { loads += strstr(path, "aptitude") != NULL; }
-
-/* The copy of the fittings has only their upper part. */
-static void probe_piece(SDL_Texture* sheet, int low) { assert(low <= sheet->h); }
 
 /* What is laid on the sheet stays on its case. No picture is drawn larger than it is on a sheet of full size
  * times 1.5, and none is out of its shape; only the soft dot of light has any size. */
@@ -73,7 +69,7 @@ static void sheets_check(void)
         for (int k = 0; k < side->count; k++) {
             const SheetLook* l = &side->rows[k];
             const bool works = l->layer == LOOK_LAID && l->owner >= HERO_WORKS0 && l->owner <= HERO_WORKS3;
-            const GamePiece* p = l->layer == LOOK_PIECE ? &game_pieces[l->owner] : l->layer == LOOK_FITTING ? &game_fittings[l->owner] : works ? &game_hero[l->owner] : NULL;
+            const GamePiece* p = works ? &game_hero[l->owner] : NULL;
             assert(l->x >= 0 && l->y >= 0 && l->w > 0 && l->h > 0 && l->x + l->w <= GAME_HERO_WIDTH && l->y + l->h <= side->height);
             assert(l->step >= 0 && l->step < SDL_arraysize(APTITUDE_STEPS));
             if (!p) continue;
@@ -85,15 +81,31 @@ static void sheets_check(void)
 
 static SDL_Texture* plain[COAT_COUNT];
 
+/* One frame of the game: the hero's windows, and among them the sheet of this one. Says how many pictures were
+ * loaded for it. Whatever is worn, the plain pictures are in their places after it. */
+static int frame(int64_t object, int value)
+{
+    const int former = loads;
+    aptitude_dress();
+    LookSuit* hers = look_worn;
+    assert(look_value == (hers ? aptitude_own(HERO) : 0) && !look_worn == !look_suits[LOOK_HERO].coats[0]);
+    for (int i = 0; i < COAT_COUNT; i++) assert((*look_plain(i) != plain[i]) == !!hers);
+    look_wear(NULL);
+    look_wear(look_suit(object));
+    assert(look_value == value && !look_worn == !value && !look_sheet == !value);
+    for (int i = 0; i < COAT_FITTINGS; i++) assert((*look_plain(i) != plain[i]) == !!value);
+    look_wear(hers);
+    aptitude_undress();
+    assert(!look_worn && !look_sheet && !target);
+    for (int i = 0; i < COAT_COUNT; i++) assert(*look_plain(i) == plain[i]);
+    return loads - former;
+}
+
 /* Shows the sheet of this one twice, and says how many pictures were loaded for it. */
 static int looked_at(int64_t object, int value)
 {
-    const int former = loads;
-    look_update(object);
-    const int found = loads - former;
-    look_update(object);
-    assert(loads == former + found && look_value == value && !look_worn && !target);
-    for (int i = 0; i < COAT_COUNT; i++) assert(*look_plain(i) == plain[i] && !look_coats[i] == !look_coats[0]);
+    const int found = frame(object, value);
+    assert(!frame(object, value));
     return found;
 }
 
@@ -103,33 +115,44 @@ static void probe_event(Uint32 type)
     assert(watching && watching(NULL, &event));
 }
 
-/* The pictures are loaded when a side is shown first, and not once more while the sheet stays open. */
+/* The pictures are loaded when a side is shown first. Nobody's are laid again because somebody else's sheet was open. */
 static void changes_check(void)
 {
-    enum { ALL = 3, COLOURS = 2 };
-    for (int i = 0; i < COAT_COUNT; i++) plain[i] = *look_plain(i);
+    enum { ALL = 4, COLOURS = 3 };
+    SDL_Texture *hers[COAT_COUNT], **coats = look_suits[LOOK_HERO].coats, **others = look_suits[LOOK_OTHER].coats;
+    for (int i = 0; i < COAT_COUNT; i++) {
+        float width, height;
+        plain[i] = *look_plain(i);
+        assert(SDL_GetTextureSize(plain[i], &width, &height));
+        for (int k = 0; k < 2; k++)
+            for (int n = 0; n < window_sides[k].count; n++) {
+                const WindowTone* t = &window_sides[k].rows[n];
+                assert(t->x >= 0 && t->y >= 0 && t->w > 0 && t->h > 0 && t->x + t->w <= GAME_PIECES_WIDTH && t->y + t->h <= window_sides[k].height);
+                if (t->coat == i) assert(t->left >= 0 && t->top >= 0 && t->left + t->w <= width && t->top + t->h <= height);
+            }
+    }
     hero(0);
-    assert(!looked_at(HERO, 0) && !look_coats[0] && !watching);
+    assert(!looked_at(HERO, 0) && !coats[0] && !watching);
     hero(-100);
-    assert(looked_at(HERO, -100) == ALL && look_coats[0]);
+    assert(looked_at(HERO, -100) == ALL && coats[0]);
     hero(-55);
     assert(!looked_at(HERO, -55));
-    assert(looked_at(FRIEND, 50) == ALL && looked_at(HERO, -55) == ALL);
+    memcpy(hers, coats, sizeof(hers));
+    assert(looked_at(FRIEND, 50) == ALL && others[0] && !others[COAT_PAPERS] && !others[COAT_SLIP]);
+    assert(!looked_at(HERO, -55) && !looked_at(FRIEND, 50) && !memcmp(hers, coats, sizeof(hers)));
 
-    /* While the sheet is drawn the copies lie in place of the plain pictures, and after it these are back. */
-    look_wear();
-    for (int i = 0; i < COAT_COUNT; i++) assert(look_worn && *look_plain(i) != plain[i] && look_coats[i] == plain[i]);
-    look_wear();
-
-    /* A closed sheet gives back what only a change of points needs. */
-    aptitude_sheet_rest();
-    assert(look_tones[0]);
-    look_seen = SDL_GetTicks() - 2001;
-    aptitude_sheet_rest();
-    assert(!look_tones[0] && !look_tones[1] && look_coats[0] && look_sheet);
-    assert(!looked_at(HERO, -55));
+    /* What only a change of points needs is given back. */
+    look_laid = SDL_GetTicks() - 2001;
+    aptitude_undress();
+    assert(!look_tones[0][0] && !look_tones[1][0] && coats[0] && others[0] && look_sheets[0] && look_sheets[1]);
+    assert(!looked_at(HERO, -55) && !looked_at(FRIEND, 50));
     hero(-100);
     assert(looked_at(HERO, -100) == COLOURS);
+
+    /* So is the sheet of somebody who was not looked at for long. */
+    look_suits[LOOK_OTHER].seen = SDL_GetTicks() - 60001;
+    aptitude_undress();
+    assert(!others[0] && !look_sheets[1] && coats[0] && look_sheets[0]);
 
     /* What the renderer has lost is laid again from the files. */
     static const Uint32 events[] = { SDL_EVENT_RENDER_TARGETS_RESET, SDL_EVENT_RENDER_DEVICE_RESET };
@@ -137,22 +160,24 @@ static void changes_check(void)
         probe_event(SDL_EVENT_MOUSE_MOTION);
         assert(!looked_at(HERO, -100));
         probe_event(events[i]);
-        assert(looked_at(HERO, -100) == ALL && look_coats[0]);
+        assert(looked_at(HERO, -100) == ALL && coats[0]);
     }
 
-    /* Nothing can be drawn on: the sheet stays plain, and it is not tried in every frame. */
+    /* Nothing can be drawn on: everything stays plain, and it is not tried in every frame. */
     hero(100);
     no_target = true;
-    assert(looked_at(HERO, 100) == ALL && !look_coats[0] && !look_sheet && !look_tones[0]);
+    assert(looked_at(HERO, 0) == ALL && !coats[0] && !look_sheets[1] && !look_tones[1][0]);
     no_target = false;
     hero(50);
-    assert(looked_at(HERO, 50) == ALL && look_coats[0]);
+    assert(looked_at(HERO, 50) == ALL && coats[0]);
     hero(0);
-    assert(!looked_at(HERO, 0) && !look_coats[0] && !look_sheet);
+    assert(!looked_at(HERO, 0) && !coats[0] && !look_sheets[1]);
     hero(100);
-    look_update(HERO);
+    aptitude_dress();
+    assert(look_worn);
     aptitude_release();
-    assert(!look_value && !look_coats[0] && !look_sheet && !look_tones[0] && !watching);
+    assert(!look_value && !look_worn && !coats[0] && !look_sheets[1] && !look_tones[1][0] && !watching);
+    for (int i = 0; i < COAT_COUNT; i++) assert(*look_plain(i) == plain[i]);
     loads = 0;
 }
 
@@ -171,7 +196,9 @@ __attribute__((constructor)) static void before_sheets(void)
     if (pictures) {
         game_windows_load();
         work_windows_load();
+        slip_load();
         changes_check();
+        slip_release();
         work_windows_release();
         game_windows_release();
     }

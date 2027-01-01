@@ -21,18 +21,16 @@ from menu_windows import check as menu  # noqa: E402
 from sheet_window import check as sheet  # noqa: E402
 
 SIDES = 'technology', 'magick'
-PICTURES = [f'aptitude-{side}-{name}.png' for side in SIDES for name in ('hero', 'board', 'sheet')]
+PICTURES = [f'aptitude-{side}-{name}.png' for side in SIDES for name in ('hero', 'board', 'sheet', 'windows')]
 DRAWN = 'SDL_RenderTexture(renderer, look_sheet, &src, &dst);\n'
 HOOKS = {**sheet.HOOKS, 'modern_aptitude.inc': look.HOOKS['modern_aptitude.inc'][:2] + (
     ('float light, float alpha)\n{\n    SDL_SetTextureColorModFloat(sheet,',
      'float light, float alpha)\n{\n    probe_finish(sheet, src, dst);\n    SDL_SetTextureColorModFloat(sheet,'),
-), 'modern_aptitude_sheet.inc': (
+), 'modern_aptitude_windows.inc': (
     ('look_glow(l->step)) : 1);\n        ' + DRAWN, 'look_glow(l->step)) : 1);\n        probe_finish(look_sheet, src, dst);\n        ' + DRAWN),
 ), 'modern_game_windows.inc': (
     ('static SDL_Texture* game_sheet_load(const char* path, int width, int height)\n{\n',
      'static SDL_Texture* game_sheet_load(const char* path, int width, int height)\n{\n    probe_load(path);\n'),
-    ('    if (!sheet || rect.w <= 0 || rect.h <= 0) return;\n',
-     '    if (!sheet || rect.w <= 0 || rect.h <= 0) return;\n    probe_piece(sheet, p->y + p->h + p->edge);\n'),
 )}
 
 
@@ -61,7 +59,7 @@ def outlines(pictures):
 def main():
     sdl = Path(sys.argv[1]).resolve()
     assert (sdl / 'SDL3/SDL.h').is_file(), f'{sdl} has no SDL headers'
-    sheets = [menu.PICTURES / name for name in ('game-hero.png', 'game-board.png', *(name for name in PICTURES if 'sheet' not in name))]
+    sheets = [menu.PICTURES / name for name in ('game-hero.png', 'game-board.png', *(name for name in PICTURES if 'hero' in name or 'board' in name))]
     with tempfile.TemporaryDirectory(prefix='arcanum-aptitude-sheet-') as temp, ProcessPoolExecutor(3) as unpacking:
         temp, unpacked = Path(temp), unpacking.map(look.rows, sheets)  # while the probe is built
         probe = menu.build(temp, sdl, 'aptitude_sheet', HOOKS)
@@ -92,7 +90,7 @@ def main():
                 different = next((pair for pair in zip(still, there) if pair[0] != pair[1]), None)
                 if different or len(still) != len(there):
                     found.append(f'{language}, {screens}, {points}: {different or (len(still), len(there))}')
-            same = [(-5, ''), (10, '')] + [(-100, name) for name in PICTURES[:3]] + [(100, name) for name in PICTURES[3:]]
+            same = [(-5, ''), (10, '')] + [(100 if 'magick' in name else -100, name) for name in PICTURES]
             for points, name in same if english else ():
                 if not middle.startswith(draw(language, screens[:1], points, *([name] if name else []))):
                     found.append(f'{language}, {points} without {name}: not the sheet itself')

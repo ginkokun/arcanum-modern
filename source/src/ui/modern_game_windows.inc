@@ -10,6 +10,9 @@ static SDL_Texture *game_board, *game_sheet, *game_signs_sheet;
 
 static SDL_Texture* menu_picture_load(const char* path);
 static SDL_FRect menu_pixels(float left, float top, float right, float bottom);
+/* modern_aptitude_windows.inc */
+static void draw_aptitude_corners(SDL_FRect box);
+static SDL_Color aptitude_metal(SDL_Color brass);
 
 static const SDL_Color GAME_TEXT = { 240, 230, 204, 255 }; /* figures and names */
 static const SDL_Color GAME_QUIET = { 183, 162, 121, 255 }; /* what a figure means */
@@ -183,8 +186,8 @@ static void game_rule(SDL_FRect r)
     if (!game_sheet) return;
     SDL_FRect dst = menu_pixels(r.x, top, r.x + r.w, top + 2 * thick);
     SDL_RenderTexture(renderer, game_sheet, &src, &dst);
-    fill(dst, (SDL_Color) { 75, 50, 21, 170 });
-    fill(menu_pixels(r.x, top, r.x + r.w, top + thick), (SDL_Color) { 112, 88, 60, 215 });
+    fill(dst, aptitude_metal((SDL_Color) { 75, 50, 21, 170 }));
+    fill(menu_pixels(r.x, top, r.x + r.w, top + thick), aptitude_metal((SDL_Color) { 112, 88, 60, 215 }));
 }
 
 /* The case. Its shade falls to the lower right, away from the lamp. */
@@ -195,6 +198,7 @@ static void game_case(SDL_FRect rect)
     SDL_GetTextureSize(game_board, &width, &height);
     game_piece(PIECE_HALO, (SDL_FRect) { rect.x - 24, rect.y - 24, rect.w + 72, rect.h + 74 });
     game_slices(game_board, (SDL_FRect) { 0, 0, width, height }, corners, 0, GAME_BOARD_SCALE, rect);
+    draw_aptitude_corners(rect);
 }
 
 /* A small case for a menu or a hint. */

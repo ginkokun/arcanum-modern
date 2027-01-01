@@ -366,6 +366,7 @@ static const char* inventory_filter_name(int filter)
 #include "modern_inventory_window.inc"
 #include "modern_work_windows.inc"
 #include "modern_small_windows.inc"
+#include "modern_aptitude_windows.inc"
 #include "modern_aptitude_sheet.inc"
 #include "modern_sheet_window.inc"
 

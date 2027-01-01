@@ -449,6 +449,8 @@ jobs:
             languages: French long
           - name: the finish for magick and technology changes only the look of the character sheet
             check: aptitude_sheet
+          - name: the finish for magick and technology changes only the look of the windows
+            check: aptitude_windows
     name: painted (${{ matrix.check }}${{ matrix.languages && format(', {0}', matrix.languages) }})
     env:
       CC: gcc -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all

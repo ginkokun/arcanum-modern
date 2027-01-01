@@ -3,8 +3,8 @@
 
     python3 tools/aptitude-look/export_sheet.py [--browser PATH] [--output DIR] [--places DIR]
 
-The pieces of the sheet, the case, the keys and the cards are those of tools/game-hero, tools/game-windows and
-tools/game-fittings, drawn in the wood and metal of each side and laid where the plain ones lie on their sheets.
+The pieces of the sheet and the case are those of tools/game-hero and tools/game-windows, drawn in the wood and
+metal of each side and laid where the plain ones lie on their sheets. Keys and cards come from export_windows.py.
 sheet.js adds what comes with every step. After a change of one of them this script has to run again, so that
 the finish lies on it point for point. The governor and the ball lie finished in traced/. Nothing is cut out of
 the original game. The places go to source/src/ui/modern_aptitude_sheet_pieces.inc. Four pages work at once;
@@ -28,11 +28,8 @@ def module(name, file):
 
 look = module("aptitude_look_export", HERE / "export.py")
 hero = module("game_hero_export", HERE.parent / "game-hero/export.py")
-fittings = module("game_fittings_export", HERE.parent / "game-fittings/export.py")
 windows, scene = look.windows, look.scene
 TABLES = scene.ROOT / "source/src/ui"
-# What the sheet takes from the sheets of the other windows, and the page that makes it there
-KEYS = {"PIECE": ("button", "button_on", "well", "card", "seam", "up", "down"), "FITTING": ("sign", "previous", "next")}
 SCENES = {1: ("edges", "number", "steelwork", "stems", "NAMES", "TABLE", "field", "films"),
           2: ("edges", "number", "steelwork", "stems", "NAMES", "TABLE", "works0", "works1", "works2", "works3", "largeBall", "films")}
 
@@ -49,7 +46,7 @@ def page(browser, side, call, pictures=None, script=None):
 def places(file):
     """[name, left, top] of every piece on its sheet, with its edge of shade."""
     text = (TABLES / file).read_text(encoding="utf-8")
-    return {name.lower(): (int(x) - int(edge), int(y) - int(edge)) for name, x, y, edge in re.findall(r"\[(?:HERO|PIECE|FITTING)_(\w+)\] = \{ (\d+), (\d+), \d+, \d+, (\d+),", text)}
+    return {name.lower(): (int(x) - int(edge), int(y) - int(edge)) for name, x, y, edge in re.findall(r"\[(?:HERO|PIECE|FITTING|PAPER)_(\w+)\] = \{ (\d+), (\d+), \d+, \d+, (\d+),", text)}
 
 
 def size(file, prefix):
@@ -60,8 +57,6 @@ def jobs(side):
     """Everything one side needs: what it is, and the page that makes it."""
     actions = {"actions": scene.picture("inventory-actions.png")}
     yield "board", lambda browser: page(browser, side, "make(['board'],pictures)", actions)
-    yield "PIECE", lambda browser: page(browser, side, "make(%s,pictures)" % json.dumps(next(names for names in windows.WORK if "button" in names)), actions)
-    yield "FITTING", lambda browser: page(browser, side, "make(%s,pictures)" % json.dumps(next(names for names in fittings.WORK if "sign" in names)), actions, [HERE.parent / "game-fittings/fittings.js"])
     for names in hero.WORK:
         if side == 1 or not names[0].startswith(("works", "wheels")):
             yield "hero", lambda browser, names=names: page(browser, side, "toned(%s)" % json.dumps(names), {}, [HERE.parent / "game-hero/hero.js", HERE / "sheet.js"])
@@ -77,11 +72,6 @@ def assemble(browser, side, results):
             tones |= found
         elif kind == "board":
             board = found["board"]
-        elif kind in KEYS:
-            edges = json.loads(found["places"])
-            for key in KEYS[kind]:
-                pictures[key] = found[key]
-                rows.append({"owner": "%s_%s" % (kind, key.upper()), "layer": kind, "step": 0, "picture": key, "left": -edges[key]["edge"], "top": -edges[key]["edge"]})
         else:
             for row in json.loads(found["lists"])["rows"]:
                 key = "q%d_%s" % (number, row["picture"])
@@ -132,8 +122,6 @@ typedef enum SheetLayer {
     LOOK_ABOVE, /* over what moves */
     LOOK_LIT, /* adds light */
     LOOK_FILM,
-    LOOK_PIECE, /* a piece of game-pieces.png in the metal of the side */
-    LOOK_FITTING, /* the same of game-fittings.png */
 } SheetLayer;
 typedef struct SheetLook {
     short owner, layer, step, x, y, w, h;
