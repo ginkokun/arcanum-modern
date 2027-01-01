@@ -27,7 +27,7 @@ static void journal_window_release(void)
 
 static void journal_window_load(void)
 {
-    if (game_papers_sheet) game_book_sheet = work_sheet_load("modern-ui/game-book.png", GAME_BOOK_WIDTH, GAME_BOOK_HEIGHT);
+    if (game_papers_sheet) game_book_sheet = game_sheet_load("modern-ui/game-book.png", GAME_BOOK_WIDTH, GAME_BOOK_HEIGHT);
 }
 
 static bool journal_painted(void)

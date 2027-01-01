@@ -6,14 +6,7 @@
 
 static void written_piece_tinted(int paper, SDL_FRect r, SDL_Color tint)
 {
-    const GamePiece* p = &game_papers[paper];
-    if (!p->ends[0] && !p->ends[1]) {
-        game_sheet_piece(game_papers_sheet, p, r, tint);
-        return;
-    }
-    SDL_SetTextureColorMod(game_papers_sheet, tint.r, tint.g, tint.b);
-    game_slices(game_papers_sheet, (SDL_FRect) { p->x, p->y, p->w, p->h }, p->ends, p->edge, GAME_BOARD_SCALE, r);
-    SDL_SetTextureColorMod(game_papers_sheet, 255, 255, 255);
+    game_sheet_scaled(game_papers_sheet, &game_papers[paper], GAME_BOARD_SCALE, r, tint);
 }
 
 static void written_piece(int paper, SDL_FRect r)

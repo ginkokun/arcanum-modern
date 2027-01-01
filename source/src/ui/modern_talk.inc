@@ -7,10 +7,7 @@ static bool talk_look(void) { return world_sheet && !modern_dialogue_transparent
 /* These pieces are as fine as the boards of the windows, not as the rest of their sheet. */
 static void talk_piece(int piece, SDL_FRect r)
 {
-    const GamePiece* p = &world_pieces[piece];
-    SDL_SetTextureColorMod(world_sheet, 255, 255, 255);
-    SDL_SetTextureAlphaMod(world_sheet, 255);
-    game_slices(world_sheet, (SDL_FRect) { p->x, p->y, p->w, p->h }, p->ends, p->edge, GAME_BOARD_SCALE, r);
+    game_sheet_scaled(world_sheet, &world_pieces[piece], GAME_BOARD_SCALE, r, WORLD_LIGHT);
 }
 
 static void talk_answers(SDL_FRect board, SDL_FRect view)

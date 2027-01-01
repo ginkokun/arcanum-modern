@@ -38,11 +38,7 @@ static void sheet_piece(int piece, SDL_FRect rect)
 /* Adds the piece once more: light falls on it. */
 static void sheet_piece_light(int piece, SDL_FRect rect, Uint8 strength)
 {
-    SDL_BlendMode blend;
-    SDL_GetTextureBlendMode(game_hero_sheet, &blend);
-    SDL_SetTextureBlendMode(game_hero_sheet, SDL_BLENDMODE_ADD);
-    sheet_piece_tinted(piece, rect, (SDL_Color) { 255, 255, 255, strength });
-    SDL_SetTextureBlendMode(game_hero_sheet, blend);
+    game_sheet_light(game_hero_sheet, &game_hero[piece], rect, strength);
 }
 
 /* Where the hint stands that is now in button_overflow_hint: under the part it explains, over it

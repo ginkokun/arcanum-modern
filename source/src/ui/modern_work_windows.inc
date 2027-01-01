@@ -30,23 +30,12 @@ static void work_windows_release(void)
     game_fittings_sheet = game_papers_sheet = game_hero_sheet = NULL;
 }
 
-static SDL_Texture* work_sheet_load(const char* name, int width, int height)
-{
-    float w = 0, h = 0;
-    SDL_Texture* sheet = menu_picture_load(name);
-    if (!sheet) return NULL;
-    SDL_GetTextureSize(sheet, &w, &h);
-    if (w == width && h == height) return sheet;
-    SDL_DestroyTexture(sheet);
-    return NULL;
-}
-
 /* Without their sheet, or without the case, these windows keep their former look. */
 static void work_windows_load(void)
 {
-    if (game_sheet) game_fittings_sheet = work_sheet_load("modern-ui/game-fittings.png", GAME_FITTINGS_WIDTH, GAME_FITTINGS_HEIGHT);
-    if (game_fittings_sheet) game_papers_sheet = work_sheet_load("modern-ui/game-papers.png", GAME_PAPERS_WIDTH, GAME_PAPERS_HEIGHT);
-    if (game_fittings_sheet) game_hero_sheet = work_sheet_load("modern-ui/game-hero.png", GAME_HERO_WIDTH, GAME_HERO_HEIGHT);
+    if (game_sheet) game_fittings_sheet = game_sheet_load("modern-ui/game-fittings.png", GAME_FITTINGS_WIDTH, GAME_FITTINGS_HEIGHT);
+    if (game_fittings_sheet) game_papers_sheet = game_sheet_load("modern-ui/game-papers.png", GAME_PAPERS_WIDTH, GAME_PAPERS_HEIGHT);
+    if (game_fittings_sheet) game_hero_sheet = game_sheet_load("modern-ui/game-hero.png", GAME_HERO_WIDTH, GAME_HERO_HEIGHT);
 }
 
 static void work_piece_tinted(int fitting, SDL_FRect rect, SDL_Color tint)

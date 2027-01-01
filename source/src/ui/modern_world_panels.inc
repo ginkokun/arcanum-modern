@@ -18,10 +18,7 @@ static void world_panels_release(void)
 
 static void world_panels_load(void)
 {
-    float width = 0, height = 0;
-    if (game_sheet) world_sheet = menu_picture_load("modern-ui/world-panels.png");
-    if (world_sheet) SDL_GetTextureSize(world_sheet, &width, &height);
-    if (width != WORLD_PIECES_WIDTH || height != WORLD_PIECES_HEIGHT) world_panels_release();
+    if (game_sheet) world_sheet = game_sheet_load("modern-ui/world-panels.png", WORLD_PIECES_WIDTH, WORLD_PIECES_HEIGHT);
 }
 
 /* The part of a piece from left to right and from top to bottom, all four from 0 to 1.

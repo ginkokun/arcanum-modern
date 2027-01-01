@@ -30,21 +30,26 @@ static void game_windows_release(void)
     drawing_game_window = false;
 }
 
-/* Both pictures or none. The sheet must be the one the table was written for. */
+/* A sheet of pieces, or NULL if it is not the one that its table was written for. */
+static SDL_Texture* game_sheet_load(const char* path, int width, int height)
+{
+    float w = 0, h = 0;
+    SDL_Texture* sheet = menu_picture_load(path);
+    if (!sheet) return NULL;
+    SDL_GetTextureSize(sheet, &w, &h);
+    if (w == width && h == height) return sheet;
+    SDL_DestroyTexture(sheet);
+    return NULL;
+}
+
+/* Both pictures or none. */
 static void game_windows_load(void)
 {
-    float width = 0, height = 0;
     game_board = menu_picture_load("modern-ui/game-board.png");
-    game_sheet = menu_picture_load("modern-ui/game-pieces.png");
-    if (game_sheet) SDL_GetTextureSize(game_sheet, &width, &height);
-    if (!game_board || width != GAME_PIECES_WIDTH || height != GAME_PIECES_HEIGHT) game_windows_release();
-    if (!game_sheet) return;
+    game_sheet = game_sheet_load("modern-ui/game-pieces.png", GAME_PIECES_WIDTH, GAME_PIECES_HEIGHT);
+    if (!game_board || !game_sheet) game_windows_release();
     /* Without these the containers have the signs of the game. */
-    game_signs_sheet = menu_picture_load("modern-ui/game-signs.png");
-    if (game_signs_sheet) SDL_GetTextureSize(game_signs_sheet, &width, &height);
-    if (width == GAME_SIGNS_WIDTH && height == GAME_SIGNS_HEIGHT) return;
-    SDL_DestroyTexture(game_signs_sheet);
-    game_signs_sheet = NULL;
+    else game_signs_sheet = game_sheet_load("modern-ui/game-signs.png", GAME_SIGNS_WIDTH, GAME_SIGNS_HEIGHT);
 }
 
 /* One direction of a piece: where its first end, its middle and its last end are in
@@ -94,14 +99,15 @@ static void game_slices(SDL_Texture* texture, SDL_FRect src, const short ends[4]
 }
 
 /* Lays one piece on the wood. rect is the piece itself; its shade falls outside.
- * A piece without ends is one drawing and is scaled as a whole. */
-static void game_sheet_piece(SDL_Texture* sheet, const GamePiece* p, SDL_FRect rect, SDL_Color tint)
+ * A piece without ends is one drawing and is scaled as a whole. scale is that of the others:
+ * so many pixels of the sheet in one unit. */
+static void game_sheet_scaled(SDL_Texture* sheet, const GamePiece* p, float scale, SDL_FRect rect, SDL_Color tint)
 {
     SDL_FRect src = { p->x, p->y, p->w, p->h };
     if (!sheet || rect.w <= 0 || rect.h <= 0) return;
     SDL_SetTextureColorMod(sheet, tint.r, tint.g, tint.b);
     SDL_SetTextureAlphaMod(sheet, tint.a);
-    if (p->ends[0] || p->ends[1]) game_slices(sheet, src, p->ends, p->edge, GAME_PIECE_SCALE, rect);
+    if (p->ends[0] || p->ends[1]) game_slices(sheet, src, p->ends, p->edge, scale, rect);
     else {
         float x = p->edge * rect.w / p->w, y = p->edge * rect.h / p->h;
         src = (SDL_FRect) { src.x - p->edge, src.y - p->edge, src.w + 2 * p->edge, src.h + 2 * p->edge };
@@ -110,6 +116,21 @@ static void game_sheet_piece(SDL_Texture* sheet, const GamePiece* p, SDL_FRect r
     }
     SDL_SetTextureColorMod(sheet, 255, 255, 255);
     SDL_SetTextureAlphaMod(sheet, 255);
+}
+
+static void game_sheet_piece(SDL_Texture* sheet, const GamePiece* p, SDL_FRect rect, SDL_Color tint)
+{
+    game_sheet_scaled(sheet, p, GAME_PIECE_SCALE, rect, tint);
+}
+
+/* Adds the piece once more: light falls on it. */
+static void game_sheet_light(SDL_Texture* sheet, const GamePiece* p, SDL_FRect rect, Uint8 strength)
+{
+    SDL_BlendMode blend;
+    SDL_GetTextureBlendMode(sheet, &blend);
+    SDL_SetTextureBlendMode(sheet, SDL_BLENDMODE_ADD);
+    game_sheet_piece(sheet, p, rect, (SDL_Color) { 255, 255, 255, strength });
+    SDL_SetTextureBlendMode(sheet, blend);
 }
 
 static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)
@@ -122,14 +143,9 @@ static void game_piece(int piece, SDL_FRect rect)
     game_piece_tinted(piece, rect, (SDL_Color) { 255, 255, 255, 255 });
 }
 
-/* Adds the piece once more: light falls on it. */
 static void game_piece_light(int piece, SDL_FRect rect, Uint8 strength)
 {
-    SDL_BlendMode blend;
-    SDL_GetTextureBlendMode(game_sheet, &blend);
-    SDL_SetTextureBlendMode(game_sheet, SDL_BLENDMODE_ADD);
-    game_piece_tinted(piece, rect, (SDL_Color) { 255, 255, 255, strength });
-    SDL_SetTextureBlendMode(game_sheet, blend);
+    game_sheet_light(game_sheet, &game_pieces[piece], rect, strength);
 }
 
 /* The line between two rows or two columns: a cut and the brass at its bottom. Both are
