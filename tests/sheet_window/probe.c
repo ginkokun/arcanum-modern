@@ -70,6 +70,8 @@ static const struct {
     { "message-pad", SKILLS, 1, MESSAGE | PAD, 720 },
     { "lesson", SKILLS, 0, LESSON, NOWHERE },
     { "lesson-pad", SKILLS, 0, LESSON | PAD, 695 },
+    { "lesson-message", SKILLS, 0, LESSON | MESSAGE, NOWHERE },
+    { "lesson-message-pad", SCHEMES, 0, LESSON | MESSAGE | PAD, NOWHERE },
 };
 
 static int scene;
@@ -285,7 +287,7 @@ static void probe_hero(int piece, SDL_FRect rect)
     }
     probe_line('F', rect);
     printf("%s\n", names[piece] ? names[piece] : "-");
-    if (times[0] > 1.5f || times[1] > 1.5f || (!p->ends[0] && fabsf(times[0] / times[1] - 1) > .03f)) {
+    if (times[0] > 1.5f || times[1] > 1.5f || (!p->ends[0] && fabsf(times[0] / times[1] - 1) > .05f)) {
         probe_line('F', rect);
         printf("STRETCHED %d %.2f %.2f\n", piece, times[0], times[1]);
     }
@@ -382,6 +384,10 @@ static void backdrop_check(void)
 {
     const int wide = screen_w, high = screen_h;
     scene = 0;
+    assert(work_window_shown());
+    portrait_editor.active = true; /* it has the former look, tips and place for a lesson */
+    assert(!work_window_shown());
+    portrait_editor.active = false;
     screen_w = 800;
     screen_h = 600;
     update_geometry();

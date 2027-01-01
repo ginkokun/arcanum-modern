@@ -15,7 +15,7 @@ static SDL_FRect sheet_box(void)
 {
     const float scale = sheet_scale(), width = 818 * scale, height = 399 * scale + SHEET_LOW;
     float y = fmaxf(48, (canvas_h - height) / 2 - 1);
-    if (tutorial_note_height > 0 && !gamepad.active) y = fminf(y, fmaxf(6, canvas_h - height - tutorial_note_height - 13));
+    if (play_sheet() && tutorial_note_height > 0 && !gamepad.active) y = fminf(y, fmaxf(6, canvas_h - height - tutorial_note_height - 13));
     return (SDL_FRect) { (canvas_w - width) / 2, y, width, height };
 }
 
@@ -76,6 +76,15 @@ static SDL_FRect sheet_hint_anchor(void)
     return (SDL_FRect) { x, y + height + gap > canvas_h / 2 ? y + height + gap : y - gap, 1, 0 };
 }
 
+/* The signs of disciplines and colleges stand in two rows. The hint of the lower one goes over both of
+ * them: under it are the name of what is chosen and the key that takes a point back. */
+static void sheet_hint_over(SDL_FRect r, float above, const char* text)
+{
+    if (!inside(r, mouse_x, mouse_y)) return;
+    sheet_hint_at(r, text, HINT_OVER);
+    sheet_hint_part.y -= above;
+}
+
 /* One line of letters. Words of one row stand on one line, whether they have tails or not. Too
  * long a word gets smaller and is told whole under the pointer, as in sheet_readout(). */
 static void sheet_word(int font, const char* text, SDL_FRect r, float align, SDL_Color color)
@@ -85,7 +94,10 @@ static void sheet_word(int font, const char* text, SDL_FRect r, float align, SDL
     const float scale = fminf(1, fminf(r.w / ink.w, r.h / ink.h));
     if (scale < .8f) sheet_hint_at(r, text, HINT_ON);
     if (scale < (font == 2 ? .6f : .72f) && align == 0 && ink.h <= r.h) {
-        button_label(font == 2 ? 0 : font, text, r, false, color);
+        if (font == 2) {
+            const SDL_FRect high = button_text_bounds(0, "H"), low = button_text_bounds(0, "Hg");
+            text_compact(text, r.x, r.y + fminf((r.h - high.h) / 2 - high.y, r.h - low.y - low.h), r.w, false, color);
+        } else button_label(font, text, r, false, color);
         return;
     }
     const float line = fminf((r.h - capital.h * scale) / 2 - capital.y * scale, r.h - (tail.y + tail.h) * scale);
@@ -168,7 +180,7 @@ static void sheet_dial(int64_t obj, SDL_FRect board)
     SDL_SetTextureAlphaMod(game_hero_sheet, 255);
     sheet_piece(HERO_CAP, sheet_at(board, 50.6f, 172.6f, 12.8f, 12.8f));
     snprintf(number, sizeof(number), "%d", alignment);
-    sheet_readout(1, number, sheet_at(board, 44.5f, text_scale > 100 ? 202 : 202.3f, 25, 11), true, GAME_TEXT);
+    sheet_readout(1, number, text_scale > 100 ? sheet_at(board, 43, 201.3f, 28, 13) : sheet_at(board, 44.5f, 202.3f, 25, 11), true, GAME_TEXT);
     sheet_hint_at(dial, game_text(stat_name(STAT_ALIGNMENT)), HINT_UNDER);
 }
 
@@ -208,7 +220,7 @@ static void sheet_number(int64_t obj, int index, SDL_FRect board)
         const SDL_FRect plate = sheet_at(board, cx - 86.5f - wider, cy - 14.5f - wider * .3f, 44 + wider, 29 + wider * .6f);
         const char* label = stat_short_name(sheet_stats[index]);
         sheet_piece(HERO_PLATE, plate);
-        sheet_word(3, label && *label ? game_text(label) : name, sheet_at(board, cx - 82.5f - wider * .85f, cy - 11, 36 + wider * .7f, 22), .5f, GAME_TEXT);
+        sheet_word(3, label && *label ? game_text(label) : name, sheet_at(board, cx - 82.5f - wider * .85f, cy - 11 - wider * .15f, 36 + wider * .7f, 22 + wider * .3f), .5f, GAME_TEXT);
         sheet_piece(HERO_OVAL, sheet_at(board, cx - 36, cy - 17, 72, 34));
     }
     /* The controller's frame goes round this, clear of the brass. */
@@ -372,7 +384,7 @@ static void sheet_degree_row(int64_t obj, int i, bool learned, SDL_FRect r, floa
     const char* title = game_text(tech ? schematic_ui_learned_schematic_product_name(sheet_selected, i + 1) : spell_name(sheet_selected * 5 + i));
     const SDL_Color color = learned ? GAME_NAME : GAME_TEXT;
     const float indent = tech ? 35 : 41;
-    SDL_FRect words = { r.x + indent * unit, r.y + 1.5f * unit, r.w - (indent + 4) * unit, r.h - 3 * unit };
+    SDL_FRect words = { r.x + indent * unit, r.y + 1.5f * unit, r.w - (indent + 2) * unit, r.h - 3 * unit };
     sheet_region(r, 676 + i);
     sheet_hover_detail(r, sheet_category, sheet_selected, i);
     if (chosen || inside(r, mouse_x, mouse_y)) game_row_light(r);
@@ -431,7 +443,7 @@ static void sheet_colleges(int64_t obj, SDL_FRect board)
         else if (under && !pad_focus_shown()) ellipse(sign.x + sign.w / 2, sign.y + sign.h / 2, sign.w / 2, sign.h / 2, (SDL_Color) { 255, 215, 100, 50 });
         if (chosen) sheet_piece(HERO_RING, work_inset(seat, -seat.w * .1f, -seat.h * .1f));
         game_control(sign, 660 + i, true);
-        sheet_hint_at(sign, game_text(tech ? tech_discipline_name_get(i) : spell_college_name(i)), (tech ? i % 2 : i / 8) ? HINT_UNDER : HINT_OVER);
+        sheet_hint_over(sign, tech ? i % 2 * 22.5f * unit : i / 8 * 25.5f * unit, game_text(tech ? tech_discipline_name_get(i) : spell_college_name(i)));
     }
     sheet_item(obj, sheet_category, sheet_selected, &label, &description, &value);
     snprintf(caption, sizeof(caption), "%s  %d / %d", label, value, rows);
@@ -489,7 +501,7 @@ static void sheet_panel(int64_t obj, SDL_FRect board)
     const SDL_FRect schemes = sheet_at(board, 753, 20, 34, 34);
     sheet_key(HERO_SCHEMES, schemes, schemes, 654, false, true);
     if (sheet_category == 4) sheet_piece(HERO_SQUARE, work_inset(schemes, -schemes.w * .1f, -schemes.h * .1f));
-    sheet_hint_at(schemes, character_text(140), HINT_UNDER);
+    sheet_hint_at(schemes, character_text(140), HINT_OVER);
     sheet_piece(HERO_PANEL, sheet_at(board, 503, 63, 236.5f, 326));
     if (sheet_category == 1) sheet_skills_works(obj, board);
     else if (sheet_category == 4) sheet_scheme_list(obj, board);
@@ -498,15 +510,15 @@ static void sheet_panel(int64_t obj, SDL_FRect board)
 
 /* ---- the field that describes what is chosen, and the way out ---- */
 
-static void sheet_words(const char* text, SDL_FRect r, bool heading)
+static void sheet_words(const char* text, SDL_FRect r, bool heading, float taken)
 {
-    const SDL_FRect words = { r.x + 12, r.y + 14, r.w - 61, r.h - 28 };
+    const SDL_FRect words = { r.x + 12, r.y + 14, r.w - 61, r.h - 28 - taken };
     const float line = text_line_height();
     int rows = menu_paragraph(text, (SDL_FRect) { 0, 0, words.w, 0 }, 0, GOLD);
-    description_max = SDL_max(0, rows - (int)(words.h / line));
+    description_max = SDL_max(0, rows - SDL_max(1, (int)(words.h / line)));
     description_scroll = SDL_min(description_scroll, description_max);
     /* The name of the thing stands out from what is said of it. */
-    heading = heading && description_scroll == 0;
+    heading = heading && description_scroll == 0 && words.h >= line;
     if (heading) menu_paragraph(text, (SDL_FRect) { words.x, words.y, words.w, line }, 0, GAME_NAME);
     menu_paragraph(text, (SDL_FRect) { words.x, words.y + (heading ? line : 0), words.w, words.h - (heading ? line : 0) }, description_scroll + (heading ? 1 : 0), GOLD);
     menu_button((SDL_FRect) { r.x + r.w - 44, r.y + 12, 36, 46 }, 540, "^", description_scroll > 0);
@@ -556,7 +568,6 @@ static void draw_sheet_window(int64_t obj, bool playing)
     const float s = box.w / 818;
     const SDL_FRect board = { box.x + 9 * s, box.y + 9 * s, 800 * s, 400 * s };
     const SDL_FRect field = { box.x + 30, box.y + box.h - 23 - SHEET_FIELD, box.w - 60 - SHEET_BUTTON - 8, SHEET_FIELD };
-    const SheetDetail shown = sheet_footer_detail();
     if (playing) work_backdrop();
     else inventory_hover_rect = (SDL_FRect) { 0 }; /* as in work_backdrop() */
     drawing_game_window = true;
@@ -568,17 +579,30 @@ static void draw_sheet_window(int64_t obj, bool playing)
     for (int i = 0; i < 10; i++) sheet_number(obj, i, board);
     sheet_table(obj, board);
     sheet_panel(obj, board);
+    const SheetDetail shown = sheet_footer_detail(); /* of what was drawn just now, under the pointer */
+
+    /* A message stands over the window, or under it for a controller, whose tips are over it. The note of a
+     * lesson takes that room: then the message lies in the field, over the note, and the words scroll over it. */
+    const bool message = *message_text && SDL_GetTicks() - message_time < 12000, below = playing && gamepad.active;
+    const bool inside_field = message && (below ? tutorial_note_height > 0 : box.y < 48);
+    SDL_FRect notice = { box.x + 9 * s, below ? box.y + box.h + 4 : box.y - 46, 800 * s, 44 };
+    float taken = 0;
+    if (inside_field) {
+        const float note = canvas_h - work_lesson_footer(tutorial_note_height) - tutorial_note_height;
+        notice = (SDL_FRect) { field.x + 8, fminf(field.y + field.h - 52, note - 48), field.w - 61, 44 };
+        taken = field.y + field.h - notice.y - 10;
+    }
 
     sheet_piece(HERO_WORDS, field);
     if (sheet_category == 4 && shown.category != 0) {
         const char* scheme = auto_level_scheme_name(auto_level_scheme_get(obj));
         description_scroll = description_max = 0;
         button_label(2, character_text(140), (SDL_FRect) { field.x + 12, field.y + 17, field.w - 24, 40 }, false, GAME_NAME);
-        button_label(1, scheme ? game_text(scheme) : "", (SDL_FRect) { field.x + 12, field.y + 60, field.w - 24, 52 }, false, GAME_TEXT);
+        button_label(1, scheme ? game_text(scheme) : "", (SDL_FRect) { field.x + 12, field.y + 60, field.w - 24, inside_field ? 36 : 52 }, false, GAME_TEXT);
     } else {
         char detail[8192];
         sheet_detail_text(obj, shown, detail, sizeof(detail));
-        sheet_words(detail, field, shown.category != 0);
+        sheet_words(detail, field, shown.category != 0, taken);
     }
     SDL_FRect leave = { box.x + box.w - 30 - SHEET_BUTTON, field.y + field.h - 54, SHEET_BUTTON, 54 };
     /* The note of a lesson would lie on the button: it stands higher then. */
@@ -588,8 +612,7 @@ static void draw_sheet_window(int64_t obj, bool playing)
 
     /* While a hero is made the controller's tips stand under the window, in the game over it. */
     sheet_tips_place(box, playing);
-    if (*message_text && SDL_GetTicks() - message_time < 12000) {
-        SDL_FRect notice = { box.x + 9 * s, playing && gamepad.active ? box.y + box.h + 4 : box.y - 46, 800 * s, 44 };
+    if (message) {
         hud_slip(notice);
         button_label(1, message_text, work_inset(notice, 16, 4), true, GAME_NAME);
     }

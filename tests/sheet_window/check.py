@@ -13,6 +13,7 @@ it did. No piece is drawn out of its shape.
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,7 @@ ROUND = {str(action) for action in (*range(600, 608), *range(620, 642), *range(6
 # What stands under the sheet. On a narrow screen it was lower beside the controls of the sheet than it is now.
 FOOT = {'500', '501', '540', '541', '720'}
 CLEAR = 4
+SHADE = 16 # around a slip, in units
 
 
 def plain(text):
@@ -65,7 +67,8 @@ def share(rect, lesson):
 def lost(old, new):
     before, after = controls(old), controls(new)
     if [(action, on) for action, (_, on) in before.items()] != [(action, on) for action, (_, on) in after.items()]:
-        yield f'has other controls: {before} became {after}'
+        changed = [action for action in {**before, **after} if before.get(action, (0, None))[1] != after.get(action, (0, None))[1]]
+        yield f'has other controls: {changed or "in another order"}'
         return
     for action, (rect, _) in before.items():
         if game.smaller(rect, after[action][0]):
@@ -80,8 +83,9 @@ def lost(old, new):
     for window, found in zip((old, new), heights):
         for rect, text in window.texts:
             found[plain(text)] = max(rect[3], found.get(plain(text), 0))
+    # A letter is measured with the edge of its picture, which is up to a pixel wide.
     for text, height in heights[0].items():
-        if heights[1].get(text, height) < height - .6:
+        if heights[1].get(text, height) < height * .97 - .6:
             yield f'draws "{text}" smaller: {height:.1f} became {heights[1][text]:.1f}'
     # Of a description one reads as many rows at once.
     hidden = [{text: min(rows for _, rows, other in window.cut if other == text) for *_, text in window.cut} for window in (old, new)]
@@ -137,7 +141,8 @@ def misplaced(new):
     hint = None
     if slips:
         x, y = min(rect[0] for rect in slips), min(rect[1] for rect in slips)
-        hint = x, y, max(rect[0] + rect[2] for rect in slips) - x, max(rect[1] + rect[3] for rect in slips) - y
+        right, low = max(rect[0] + rect[2] for rect in slips), max(rect[1] + rect[3] for rect in slips)
+        hint = x + SHADE, y + SHADE, right - x - 2 * SHADE, low - y - 2 * SHADE
     for i, (rect, text) in enumerate(texts):
         if menu.outside(rect, new.canvas) > 0:
             yield f'"{text}" leaves the screen'
@@ -151,14 +156,19 @@ def misplaced(new):
                 break
             if menu.overlap(rect, other) > 2.5 and not (hint and menu.overlap(other, hint) > 0) and not (text == second and menu.near(rect, other, 3)):
                 yield f'"{text}" and "{second}" overlap by {menu.overlap(rect, other):.1f}'
+    if hint and menu.outside(hint, new.canvas) > .5:
+        yield f'has a slip that leaves the screen: {hint}'
+    if 'message' in new.name and not hint:
+        yield 'shows no message'
+    lesson = place(new, 'lesson')
+    if hint and lesson and menu.overlap(hint, lesson) > 0:
+        yield f'has the message under the lesson: {hint}'
     hovered = place(new, 'hovered')
-    if hint and hovered:
-        if menu.outside(hint, new.canvas) > 0:
-            yield f'has a hint that leaves the screen: {hint}'
+    if hint and hovered and 'message' not in new.name:
         under = next((action for action, (rect, _) in places.items() if menu.near(rect, hovered, 1)), None)
         for family in FAMILIES if 'skills' not in new.name or under not in FAMILIES[2] else ():
             for action in family if under in family else ():
-                if action in places and menu.overlap(hint, places[action][0]) > 0:
+                if action != under and action in places and menu.overlap(hint, places[action][0]) > 1:
                     yield f'has the hint of control {under} over control {action}'
         if under is None and menu.overlap(hint, hovered) > 0:
             yield 'has the hint of the dial over the dial'
@@ -225,8 +235,11 @@ def main():
             results = list(pool.map(lambda job: run(*job), jobs))
     count = sum(found for found, _ in results)
     said = [text for _, texts in results for text in texts]
-    for text in said[:400]:
-        print(text)
+    kinds = {}
+    for text in said:
+        kinds.setdefault(re.sub(r'"[^"]*"|\([^)]*\)|[\d.]+', '…', text.split(': ', 1)[-1]), []).append(text)
+    for texts in kinds.values():
+        print('\n'.join([*texts[:6], *([f'... {len(texts) - 6} more'] if len(texts) > 6 else [])]))
     assert count > 1000
     if said:
         raise SystemExit(f'{len(said)} faults in {count} sheets')

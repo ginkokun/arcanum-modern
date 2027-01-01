@@ -63,7 +63,7 @@ static void work_piece(int fitting, SDL_FRect rect)
 static bool work_window_shown(void)
 {
     const int panel = native_panel();
-    if (panel == 1) return game_hero_sheet != NULL;
+    if (panel == 1) return game_hero_sheet && !portrait_editor.active;
     return panel == 9 || panel == 3 ? game_papers_sheet != NULL : game_fittings_sheet && panel >= 5 && panel <= 8;
 }
 
