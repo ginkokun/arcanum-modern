@@ -1513,7 +1513,14 @@ static void fold_search(const char* src, char* dst, size_t size)
             if (composed) { c = composed; src = next; remaining = after_mark; }
         }
         if(c>='A' && c<='Z') c+=32;
-        if(c>=0xC0 && c<=0xDF && c!=0xD7) c+=32;
+        if(c>=0xC0 && c<=0xDE && c!=0xD7) c+=32;
+        if(c==0xDF || c==0x1E9E) { /* German ß and ẞ both fold to ss. */
+            if(size<3) break;
+            *dst++='s';
+            *dst++='s';
+            size-=2;
+            continue;
+        }
         if(c>=0xE0 && c<=0xE5) c='a';
         if(c>=0xE8 && c<=0xEB) c='e';
         if(c>=0xEC && c<=0xEF) c='i';

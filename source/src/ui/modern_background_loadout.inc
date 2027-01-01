@@ -105,26 +105,34 @@ bool modern_background_loadout_generate(int64_t obj)
 }
 
 static int background_item_rows[7];
+/* The name as the installed game writes it, found as the inventory and journal
+ * searches find text: case and accents ignored ("baton" finds "Bâton"). */
+static bool background_item_shown(int id,const char* needle)
+{
+    if(!background_item_allowed(id))return false;
+    if(!*needle)return true;
+    char name[GAME_TEXT_PRESENTATION_CAPACITY];
+    fold_search(game_text(description_get(obj_field_int32_get(sub_4685A0(id),OBJ_F_DESCRIPTION))),name,sizeof(name));
+    return strstr(name,needle)!=NULL;
+}
 static void draw_background_equipment(float x,float y,float w)
 {
     button_label(0,tr("Argent de départ (vide = antécédent)","Starting money (empty = background)"),(SDL_FRect){x,y+90,w-192,MENU_BUTTON},false,MUTED);
     menu_field((SDL_FRect){x+w-180,y+90,180,MENU_BUTTON},595,background_money,background_text_field==3,true);
     menu_field((SDL_FRect){x,y+144,w,MENU_BUTTON},596,*background_item_search?background_item_search:
         tr("Rechercher un objet…","Search items…"),background_text_field==4,true);
+    char needle[sizeof(background_item_search)];
+    fold_search(background_item_search,needle,sizeof(needle));
     int count=0;
-    for(int id=0;id<BACKGROUND_ITEM_LIMIT;id++)if(background_item_allowed(id)) {
-        const char* name=game_text(description_get(obj_field_int32_get(sub_4685A0(id),OBJ_F_DESCRIPTION)));
-        if(!*background_item_search || SDL_strcasestr(name,background_item_search))count++;
-    }
+    for(int id=0;id<BACKGROUND_ITEM_LIMIT;id++)if(background_item_shown(id,needle))count++;
     background_item_pages=(count+6)/7;
     if(background_item_page>=background_item_pages)background_item_page=background_item_pages-1;
     if(background_item_page<0)background_item_page=0;
     memset(background_item_rows,0,sizeof(background_item_rows));
     int index=0,row=0;
-    for(int id=0;id<BACKGROUND_ITEM_LIMIT && row<7;id++)if(background_item_allowed(id)) {
-        const char* name=game_text(description_get(obj_field_int32_get(sub_4685A0(id),OBJ_F_DESCRIPTION)));
-        if(*background_item_search && !SDL_strcasestr(name,background_item_search))continue;
+    for(int id=0;id<BACKGROUND_ITEM_LIMIT && row<7;id++)if(background_item_shown(id,needle)) {
         if(index++<background_item_page*7)continue;
+        const char* name=game_text(description_get(obj_field_int32_get(sub_4685A0(id),OBJ_F_DESCRIPTION)));
         background_item_rows[row]=id;
         float ry=y+202+row*MENU_ROW;
         button_label(1,name,(SDL_FRect){x,ry,w-196,MENU_ROW},false,GOLD);

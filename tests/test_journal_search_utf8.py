@@ -55,6 +55,9 @@ cases = [
     (ENTRY_FR, 'ÇA ET LÀ', True), (ENTRY_FR, 'forât', False),
     (ENTRY_ES, 'camion', True), (ENTRY_ES, 'CAMIÓN', True),
     (ENTRY_ES, 'NIÑO SOÑÓ', True),
+    ('Großes Schwert', 'GROSSES', True), ('Straße', 'STRAẞE', True),
+    ('STRASSE', 'straße', True), ('GROẞ', 'gross', True),
+    ('Großes Schwert', 'groy', False),
     # Distinct letters stay distinct; no folding is added.
     (ENTRY_ES, 'nino', False), (ENTRY_RU, 'елка', False), (ENTRY_RU, 'иод', False),
     (ENTRY_UK, 'іі', False), (ENTRY_UK, 'ганок', False), (ENTRY_UK, 'европа', False),
@@ -237,6 +240,10 @@ int main(void)
         }
         assert(strlen(out)==(size_t)(p-complete) && !strncmp(out,complete,strlen(out)));
     }
+    /* A sharp S needs two bytes plus the terminator. */
+    char sharp[4];
+    fold_search("aß",sharp,3);assert(!strcmp(sharp,"a"));
+    fold_search("aß",sharp,4);assert(!strcmp(sharp,"ass"));
     /* Malformed text remains distinct from literal punctuation. */
     char invalid[16];fold_search("x\360",invalid,sizeof(invalid));
     assert(!strcmp(invalid,"x\357\277\275"));
@@ -249,6 +256,7 @@ int main(void)
     size_t length=strlen(search);backspace();assert(strlen(search)==length-2);
 
     legacy(GAME_TEXT_CP1252,"El niño soñó",''' + quoted(nfd('NIÑO SOÑÓ')) + r''');
+    legacy(GAME_TEXT_CP1252,"Straße","STRASSE");
     legacy(GAME_TEXT_CP1251,"Ёлка, їжак",''' + quoted(nfd('ЇЖАК')) + r''');
     legacy(GAME_TEXT_CP1250,"Łódź",''' + quoted(nfd('ŁÓDŹ')) + r''');
     legacy_long_name(GAME_TEXT_CP1252,'\x80');

@@ -298,8 +298,10 @@ jobs:
           ctest --test-dir build/art-release -C Release -R '^art_editor' --output-on-failure --no-tests=error
       - name: Package standalone ART Editor and test the extracted program
         run: |
-          $zlib = @(Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin" -Filter 'zlib*.dll')
-          if ($zlib.Count -ne 1) { throw 'Expected one zlib runtime DLL for ART Editor' }
+          # The vcpkg toolchain copies the DLLs that art-editor.exe imports next to it. Their names change between versions.
+          $zlib = @(Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin" -Filter '*.dll' |
+            Where-Object { Test-Path "build/art-release/Release/$($_.Name)" })
+          if ($zlib.Count -ne 1) { throw "Expected one zlib runtime DLL for ART Editor, found: $zlib" }
           python tools/package-worlded-windows.py --art --qt-bin "$env:QT_ROOT_DIR/bin" --extra-dll $zlib[0].FullName --smoke-test
       - uses: actions/upload-artifact@v7.0.2
         with:

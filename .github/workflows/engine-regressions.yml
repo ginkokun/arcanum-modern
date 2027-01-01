@@ -216,6 +216,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 tests/test_background_names.py
+          python3 tests/test_background_item_search.py
           python3 tests/test_sheet_labels.py
           python3 tests/test_sheet_navigation.py
       - name: Check compact tactical log caption
