@@ -109,6 +109,8 @@ typedef struct NativeFont {
     float size;
 } NativeFont;
 
+enum { ART_SHAPE = 48 };
+
 typedef struct ArtTexture {
     tig_art_id_t id;
     SDL_Texture* texture;
@@ -117,6 +119,7 @@ typedef struct ArtTexture {
     Uint64 last_frame;
     bool replacement;
     size_t png_deferred; /* HD bytes refused by the budget; retry when they fit. */
+    Uint8 shape[ART_SHAPE*ART_SHAPE]; /* how much of each part of an item's picture is covered */
 } ArtTexture;
 
 /* Whose brass shines around a focused control. */
@@ -1096,8 +1099,23 @@ static void art_png_release(size_t bytes)
     }
 }
 
+/* In the pixels of a PNG and of the original art the alpha is the last byte of four. */
+static void art_shape(Uint8* shape, const void* pixels, int w, int h)
+{
+    const Uint8* alpha = (const Uint8*)pixels + 3;
+    for (int y = 0; y < ART_SHAPE; y++) {
+        int top = y * h / ART_SHAPE, bottom = SDL_max(top + 1, (y + 1) * h / ART_SHAPE);
+        for (int x = 0; x < ART_SHAPE; x++) {
+            int left = x * w / ART_SHAPE, right = SDL_max(left + 1, (x + 1) * w / ART_SHAPE), sum = 0;
+            for (int row = top; row < bottom; row++)
+                for (int col = left; col < right; col++) sum += alpha[(row * w + col) * 4];
+            *shape++ = (Uint8)(sum / ((right - left) * (bottom - top)));
+        }
+    }
+}
+
 /* PNG replacements keep the inventory ART palette and frame identity. */
-static SDL_Texture* art_inventory_png(tig_art_id_t id, int* width, int* height, size_t* deferred)
+static SDL_Texture* art_inventory_png(tig_art_id_t id, int* width, int* height, size_t* deferred, Uint8* shape)
 {
     *deferred = 0;
     if (!art_can_use_inventory_png(id) || !modern_media_enabled()) {
@@ -1146,6 +1164,7 @@ static SDL_Texture* art_inventory_png(tig_art_id_t id, int* width, int* height, 
         texture = SDL_CreateTextureFromSurface(renderer, surface);
         SDL_DestroySurface(surface);
     }
+    art_shape(shape, pixels, *width, *height);
     stbi_image_free(pixels);
     if (texture) {
         SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
@@ -1217,14 +1236,16 @@ static ArtTexture* art_get(tig_art_id_t id)
     stamp++;
     int png_width, png_height;
     size_t deferred;
+    Uint8 shape[ART_SHAPE*ART_SHAPE]={0};
     for(int i=0;i<art_count;i++)if(arts[i].texture && arts[i].id==id) {
         ArtTexture* art=&arts[i];
         if(art->png_deferred && art->last_frame!=art_frame && art_png_room(art->png_deferred)) {
-            SDL_Texture* png=art_inventory_png(id,&png_width,&png_height,&deferred);
+            SDL_Texture* png=art_inventory_png(id,&png_width,&png_height,&deferred,shape);
             art->png_deferred=deferred;
             if(png) {
                 SDL_DestroyTexture(art->texture);
                 *art=(ArtTexture){id,png,png_width,png_height,stamp,art_frame,true,0};
+                memcpy(art->shape,shape,sizeof(shape));
             }
         }
         art->last_use=stamp;
@@ -1233,15 +1254,23 @@ static ArtTexture* art_get(tig_art_id_t id)
     }
     TigArtFrameData fd;
     if (tig_art_frame_data(id,&fd)!=TIG_OK || fd.width<=0 || fd.height<=0) return NULL;
-    SDL_Texture* png = art_inventory_png(id, &png_width, &png_height, &deferred);
-    if(png)return art_store(id,png,png_width,png_height,true,stamp);
+    SDL_Texture* png = art_inventory_png(id, &png_width, &png_height, &deferred, shape);
+    if(png) {
+        ArtTexture* art=art_store(id,png,png_width,png_height,true,stamp);
+        memcpy(art->shape,shape,sizeof(shape));
+        return art;
+    }
 
     Uint32* pixels=art_pixels(id,&fd);
     if (!pixels) return NULL;
     SDL_Texture* texture=rgba_texture(fd.width,fd.height,pixels);
+    if(tig_art_type(id)==TIG_ART_TYPE_ITEM)art_shape(shape,pixels,fd.width,fd.height);
     free(pixels);
     ArtTexture* art=art_store(id,texture,fd.width,fd.height,false,stamp);
-    if(art)art->png_deferred=deferred;
+    if(art) {
+        art->png_deferred=deferred;
+        memcpy(art->shape,shape,sizeof(shape));
+    }
     return art;
 }
 
@@ -1280,6 +1309,8 @@ static ArtDrawResult draw_art_id(tig_art_id_t id, SDL_FRect rect, bool fit)
     return SDL_RenderTexture(renderer,art->texture,NULL,&rect)
         ? ART_DRAW_SUBMITTED : ART_DRAW_SUBMISSION_REFUSED;
 }
+
+#include "modern_item_aura.inc"
 
 static void draw_art(int number, SDL_FRect rect, bool fit)
 {
@@ -5251,6 +5282,7 @@ void modern_ui_exit(void)
     for(int i=0;i<art_count;i++) if(arts[i].texture)SDL_DestroyTexture(arts[i].texture);
     art_count=0;
     art_png_bytes=0;
+    item_auras_release();
     SDL_DestroyTexture(wood_texture);SDL_DestroyTexture(paper_texture);
     SDL_DestroyTexture(glow_texture);
     glow_texture = NULL;

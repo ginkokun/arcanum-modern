@@ -1145,18 +1145,28 @@ static void game_cast_plate(int piece, SDL_FRect r, bool pressed)
         game_piece_tinted(piece, r, pressed ? (SDL_Color) { 150, 105, 90, 255 } : (SDL_Color) { 255, 190, 165, 255 });
 }
 
-/* One thing of a merchant's list: its look, name and price. The look is no larger than the thing is in
- * the bag beside the list, whose cells are this wide. */
+/* One thing of a merchant's list: its look, name and price. The look fits its place in the row, but is no
+ * larger than its own pixels, unless the bag beside the list, whose cells are this wide, has it larger.
+ * A picture painted anew may always have the former place, 60 to 77. */
 static void game_stock_row(SDL_FRect r, int64_t item, const char* label, int cost, float cell)
 {
     int64_t coin = cost > 0 ? sub_4685A0(BP_GOLD) : 0;
     char price[32];
     bool tight = r.w < 400, below = false; /* then the margins go to the name */
     float edge = tight ? 8 : 14, art = tight ? 60 : 68, end = r.x + r.w - (tight ? 10 : 22);
-    int across, along;
-    item_inv_icon_size(item, &across, &along);
-    const float wide = fminf(art, across * cell), tall = fminf(r.h - 20, along * cell);
-    inventory_item(obj_field_int32_get(item, OBJ_F_ITEM_INV_AID), (SDL_FRect) { r.x + edge + (art - wide) / 2, r.y + (r.h - tall) / 2, wide, tall });
+    tig_art_id_t id = obj_field_int32_get(item, OBJ_F_ITEM_INV_AID);
+    const ArtTexture* look = art_get(id);
+    float wide = art, tall = SDL_clamp(77, r.h - 20, r.h - 4);
+    if (look) {
+        int across, along;
+        item_inv_icon_size(item, &across, &along);
+        float most = fmaxf(1 / density, fminf(across * cell / look->width, along * cell / look->height));
+        if (look->replacement) most = fmaxf(most, fminf(60.0f / look->width, 77.0f / look->height));
+        float scale = fminf(most, fminf(wide / look->width, tall / look->height));
+        wide = look->width * scale;
+        tall = look->height * scale;
+    }
+    inventory_item(id, (SDL_FRect) { r.x + edge + (art - wide) / 2, r.y + (r.h - tall) / 2, wide, tall });
     SDL_FRect name = { r.x + edge + art + (tight ? 8 : 21), r.y, 0, r.h };
     if (cost > 0) {
         snprintf(price, sizeof(price), "%d", cost);

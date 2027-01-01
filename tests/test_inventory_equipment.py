@@ -47,6 +47,7 @@ enum { TIG_OK, ART_DRAW_SUBMITTED, MAX_BUTTONS=10, OBJ_F_TYPE, OBJ_TYPE_WEAPON,
 #define button_label(font,value,...) (values[labels++]=atoi(value))
 #define inventory_item(art,rect) draw_art_id(art,rect,true)
 #define inventory_item_light(...) ((void)0)
+#define item_aura(...) (assert(!draws),lights++)
 #define game_doll(...) (dolls++)
 #define game_casting(slot,...) (castings|=1<<(slot))
 #define game_total(bounds,stat,on_rack,row,value,action) do { game_rects[row]=(stat); game_values[row]=atoi(value); \
@@ -58,7 +59,7 @@ static int slots[9], next, dragged, inventory_hover, button_count, values[2], la
 static int inventory_rack=1, ids[11], draws, failed, logs, actor_seen, kind;
 static float hover_x=-1,stat_size;
 static bool drawing_game_window;
-static int dolls, castings, game_values[2];
+static int dolls, castings, lights, game_values[2];
 static SDL_FRect game_rects[2];
 
 static int tig_art_interface_id_create(int n,int a,int b,int c,int *id){
@@ -93,6 +94,7 @@ int main(void){
     slots[6]=dragged=OBJ_TYPE_ARMOR;
     equipment_slots(r,1,1,2);
     assert(draws==11 && ids[4]==800 && ids[6]==244);
+    assert(lights==1); /* before all pictures, and none for what is being dragged */
     assert(button_count==2 && buttons[0].action==2410 && buttons[1].action==2411);
     assert(values[0]==21 && values[1]==22 && actor_seen==2 && kind==2);
 

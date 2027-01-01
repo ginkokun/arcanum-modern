@@ -11,6 +11,8 @@
  */
 #include <SDL3/SDL.h>
 static void probe_piece(int piece, SDL_FRect rect);
+enum { LAID_AURA, LAID_LIGHT, LAID_THING };
+static void probe_lay(int kind, long long item, SDL_FRect rect, SDL_Color color);
 #define PROBE_WORLD
 #define main menu_main
 #include "../menu_windows/probe.c"
@@ -28,6 +30,7 @@ enum { HERO = 1, SELLER, CHEST, FRIEND, CROWD, /* and those after them */
 typedef struct Thing {
     int type, w, h, col, row, worn, count, trouble;
     int64_t owner;
+    int complexity, flags; /* above 0 magical, below 0 technical */
 } Thing;
 
 enum { SMALL_SIZE = 1, HEAVY_WEAPON };
@@ -99,6 +102,12 @@ static void wear(int number, int64_t owner, int type, int slot)
     things[number].worn = slot;
 }
 
+static void enchant(int number, int complexity, int flags)
+{
+    things[number].complexity = complexity;
+    things[number].flags = flags;
+}
+
 static void world(void)
 {
     int64_t other = target_get();
@@ -112,20 +121,30 @@ static void world(void)
     things[2].trouble = SMALL_SIZE;
     things[3].trouble = HEAVY_WEAPON;
     things[4].count = 23345;
+    enchant(0, 40, 0);
+    enchant(2, 40, OIF_HEXED | OIF_IDENTIFIED);
+    enchant(3, 40, OIF_HEXED);
+    enchant(5, -40, 0);
     if (!has(ALONE)) {
         wear(10, HERO, OBJ_TYPE_WEAPON, 4);
         wear(11, HERO, OBJ_TYPE_ARMOR, 6);
         wear(12, HERO, OBJ_TYPE_GENERIC, 1);
+        enchant(10, 40, OIF_IDENTIFIED);
+        enchant(11, 40, OIF_HEXED | OIF_IDENTIFIED);
     }
     if (has(MERCHANT)) {
-        for (int i = 0; i < 11; i++) put(20 + i, SELLER, i == 2 ? OBJ_TYPE_WEAPON : OBJ_TYPE_GENERIC, i == 3 ? 3 : 1, i == 2 ? 4 : i == 3 ? 2 : 1, i % 10, i / 10);
+        for (int i = 0; i < 11; i++) put(20 + i, SELLER, i == 2 ? OBJ_TYPE_WEAPON : OBJ_TYPE_GENERIC, i == 3 ? 3 : 1, i == 2 ? 4 : i == 1 || i == 3 ? 2 : 1, i % 10, i / 10);
         things[21].count = 12;
+        enchant(20, 40, 0);
     } else if (other) {
         put(40, other, OBJ_TYPE_WEAPON, 1, 4, 0, 0);
         put(41, other, OBJ_TYPE_ARMOR, 2, 2, 5, 1);
         put(42, other, OBJ_TYPE_GOLD, 2, 1, 7, 0);
         things[42].count = 40;
         if (other == FRIEND) wear(43, FRIEND, OBJ_TYPE_ARMOR, 6);
+        enchant(40, 40, 0);
+        enchant(41, 40, OIF_HEXED | OIF_IDENTIFIED);
+        if (other == FRIEND) enchant(43, 40, OIF_HEXED);
     }
 }
 
@@ -438,10 +457,11 @@ unsigned int item_armor_size(int race)
     return OARF_SIZE_LARGE;
 }
 
+/* As in item.c. */
 bool item_is_identified(int64_t item)
 {
-    (void)item;
-    return true;
+    const Thing* it = thing(item);
+    return !it || it->complexity <= 0 || (it->flags & OIF_IDENTIFIED) != 0;
 }
 
 int sub_462410(int64_t item, int* field)
@@ -461,6 +481,19 @@ static tig_art_id_t art_made(tig_art_id_t id, int w, int h)
     return id;
 }
 
+/* A thing that was painted anew, with twice the pixels. */
+static tig_art_id_t art_painted(int w, int h)
+{
+    tig_art_id_t id = ITEM_ART + 500 + w * 10 + h;
+    for (int i = 0; i < art_count; i++)
+        if (arts[i].id == id) return id;
+    w *= 64;
+    h *= 64;
+    art_png_bytes += (size_t)w * h * 4;
+    art_store(id, picture("", w, h), w, h, true, 0);
+    return id;
+}
+
 int obj_field_int32_get(int64_t object, int field)
 {
     const Thing* it = thing(object);
@@ -468,8 +501,10 @@ int obj_field_int32_get(int64_t object, int field)
     if (field == OBJ_F_TYPE) return it ? it->type : object == CHEST ? OBJ_TYPE_CONTAINER : object == HERO ? OBJ_TYPE_PC : OBJ_TYPE_NPC;
     if (field == FIELD_QUANTITY) return it->count;
     if (field == OBJ_F_ARMOR_FLAGS) return OARF_SIZE_SMALL;
+    if (field == OBJ_F_ITEM_FLAGS) return it ? it->flags : 0;
+    if (field == OBJ_F_ITEM_MAGIC_TECH_COMPLEXITY) return it ? it->complexity : 0;
     if (field == OBJ_F_ITEM_INV_AID || field == OBJ_F_WEAPON_PAPER_DOLL_AID || field == OBJ_F_ARMOR_PAPER_DOLL_AID)
-        return art_made(ITEM_ART + it->w * 10 + it->h, 32 * it->w, 32 * it->h);
+        return (object == THINGS + 20 || object == THINGS + 21) && has(MERCHANT) ? art_painted(it->w, it->h) : art_made(ITEM_ART + it->w * 10 + it->h, 32 * it->w, 32 * it->h);
     if (field == OBJ_F_CURRENT_AID) return art_made(ITEM_ART, 40, 90);
     return 0;
 }
@@ -517,6 +552,24 @@ static void probe_piece(int piece, SDL_FRect rect)
     probe_face(rect, kind);
 }
 
+/* Everything of a frame that lies in a field or on a figure, in the order in which it is drawn. */
+static struct {
+    int kind;
+    int64_t item;
+    SDL_FRect rect;
+    SDL_Color color;
+} laid[400];
+static int laid_count;
+
+static void probe_lay(int kind, long long item, SDL_FRect rect, SDL_Color color)
+{
+    assert(laid_count < (int)SDL_arraysize(laid));
+    laid[laid_count].kind = kind;
+    laid[laid_count].item = item;
+    laid[laid_count].rect = rect;
+    laid[laid_count++].color = color;
+}
+
 /* ---- The windows ------------------------------------------------------------ */
 
 /* A lesson's box of two lines over the quick slots, where tutorial_draw_lesson() has it. */
@@ -544,6 +597,7 @@ static void tips_check(void)
 static void window_draw(void)
 {
     printf("R\n");
+    laid_count = 0;
     button_count = 0;
     button_overflow_hint[0] = '\0';
     drawing_play_panel = true;
@@ -624,6 +678,107 @@ static void window_show(void)
         printf("%d,%d,%d,%d\n", r->x, r->y, r->w, r->h);
     }
     item_menu_close();
+}
+
+/* B blue, R red, '-' none. */
+static char aura_of(int64_t object)
+{
+    char found = '-';
+    for (int i = 0; i < laid_count; i++) {
+        if (laid[i].kind != LAID_AURA || laid[i].item != object) continue;
+        assert(found == '-' && laid[i].color.a > 0);
+        found = laid[i].color.b > laid[i].color.r ? 'B' : 'R';
+    }
+    return found;
+}
+
+static bool aura_meets(SDL_FRect light, SDL_FRect rect)
+{
+    return light.x - AURA_MARGIN < rect.x + rect.w && rect.x < light.x + light.w + AURA_MARGIN
+        && light.y - AURA_MARGIN < rect.y + rect.h && rect.y < light.y + light.h + AURA_MARGIN;
+}
+
+/* A light lies under every thing that it reaches and under the light of the pointer, and every thing in a field
+ * or on a figure has the one that it should have. Those in the list of a merchant have none. */
+static void auras_check(void)
+{
+    ModernInventory inv;
+    modern_inventory_state(&inv);
+    for (int i = 0; i < laid_count; i++)
+        for (int k = 0; laid[i].kind == LAID_AURA && k < i; k++) assert(laid[k].kind == LAID_AURA || !aura_meets(laid[i].rect, laid[k].rect));
+    for (int i = 0; i < SDL_arraysize(things); i++) {
+        const Thing* it = &things[i];
+        if (!it->w) continue;
+        bool figure = it->owner == HERO ? !inv.target || inv.paperdoll : inv.target_paperdoll && !inv.merchant;
+        bool field = it->owner == HERO ? !inv.target || !inv.paperdoll : !inv.merchant && !inv.target_paperdoll && it->row < inv.rows;
+        bool seen = (it->worn >= 0 ? figure : field) && THINGS + i != inven_ui_drag_item_obj_get();
+        char should = !seen || it->complexity <= 0 ? '-' : it->flags == (OIF_HEXED | OIF_IDENTIFIED) ? 'R' : 'B';
+        if (aura_of(THINGS + i) != should) {
+            fprintf(stderr, "%s: thing %d has the light %c instead of %c\n", opened[scene].name, i, aura_of(THINGS + i), should);
+            abort();
+        }
+    }
+}
+
+/* What changes the lights of an open inventory, and what it costs. */
+static void auras_live_check(void)
+{
+    scene = 0;
+    window_show();
+    assert(aura_of(THINGS + 3) == 'B');
+    /* The next frame after a curse is known shows it. Nothing is made again. */
+    int made = aura_count;
+    Uint64 stamp = auras[0].last_use;
+    things[3].flags |= OIF_IDENTIFIED;
+    window_draw();
+    auras_check();
+    assert(aura_of(THINGS + 3) == 'R' && aura_count == made && auras[0].last_use > stamp);
+    /* The pointer, or what it drags, over a blue and over a red one. */
+    for (int number = 0; number < 3; number += 2) {
+        assert(window_point(THINGS + number));
+        window_draw();
+        auras_check();
+        int lit = 0;
+        for (int i = 0; i < laid_count; i++) lit += laid[i].kind == LAID_LIGHT && inside(laid[i].rect, mouse_x, mouse_y);
+        assert(lit == 1);
+    }
+    mouse_x = mouse_y = -100;
+    /* A full bag of cursed and enchanted things. */
+    memset(things, 0, sizeof(things));
+    for (int i = 0; i < 60; i++) {
+        put(i, HERO, OBJ_TYPE_GENERIC, 2, 1, i % 5 * 2, i / 5);
+        enchant(i, 40, i % 2 ? OIF_HEXED | OIF_IDENTIFIED : 0);
+    }
+    made = aura_count;
+    window_draw();
+    auras_check();
+    assert(aura_count <= made + 1);
+}
+
+static int aura_at(const Uint32* pixels, int w, float x, float y)
+{
+    return pixels[(int)((y + AURA_MARGIN) / AURA_STEP) * w + (int)((x + AURA_MARGIN) / AURA_STEP)] >> 24;
+}
+
+/* The picture of a light: wide around a blade, and to be seen around a thing that fills its cells. */
+static void aura_picture_check(void)
+{
+    enum { ACROSS = 48, ALONG = 192, W = (ACROSS + 2 * AURA_MARGIN) / AURA_STEP, H = (ALONG + 2 * AURA_MARGIN) / AURA_STEP };
+    static Uint8 art[ART_SHAPE * ART_SHAPE * 4], shape[ART_SHAPE * ART_SHAPE];
+    static float cover[W * H], other[W * H];
+    static Uint32 pixels[W * H];
+    for (int full = 0; full < 2; full++) {
+        for (int i = 0; i < ART_SHAPE * ART_SHAPE; i++) art[i * 4 + 3] = full || abs(2 * (i % ART_SHAPE) - ART_SHAPE + 1) < 10 ? 255 : 0;
+        art_shape(shape, art, ART_SHAPE, ART_SHAPE);
+        assert(shape[24 * ART_SHAPE + 24] == 255 && shape[0] == (full ? 255 : 0));
+        aura_pixels(shape, ACROSS, ALONG, ACROSS, ALONG, W, H, cover, other, pixels);
+        int middle = aura_at(pixels, W, 24, 96), beside = aura_at(pixels, W, 24 + 14, 96), side = aura_at(pixels, W, ACROSS + 2, 96);
+        int neighbour = aura_at(pixels, W, ACROSS + 11, 96), below = aura_at(pixels, W, 24, ALONG + 2), end = aura_at(pixels, W, ACROSS + 14, ALONG + 14);
+        assert(middle > 245 && beside > 200 && neighbour < 20 && end < 3 && below > 90);
+        assert(full ? side > 90 : side < 110);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) assert(abs((int)(pixels[y * W + x] >> 24) - (int)(pixels[y * W + W - 1 - x] >> 24)) < 2);
+    }
 }
 
 /* The lines of a card, as the game writes them. */
@@ -717,16 +872,22 @@ int main(int argc, char** argv)
         if (i == 1) {
             cards_check();
             signs_check();
+            aura_picture_check();
         }
         for (scene = 0; scene < SDL_arraysize(opened); scene++) {
             printf("W\t%s\t%s\t%.2f\t%.2f\n", opened[scene].name, argv[i], canvas_w, canvas_h);
             window_show();
             assert(!clip_on && zoom_x == 1 && zoom_y == 1);
+            auras_check();
         }
         scene = 0;
         backdrop_check();
     }
+    /* These frames are nobody else's business. */
+    if (!freopen("/dev/null", "w", stdout)) return 3;
+    auras_live_check();
+    item_auras_release();
     game_windows_release();
-    assert(!game_sheet && !game_board && !game_signs_sheet && !drawing_game_window);
+    assert(!aura_count && !game_sheet && !game_board && !game_signs_sheet && !drawing_game_window);
     return 0;
 }

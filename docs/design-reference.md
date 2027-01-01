@@ -144,10 +144,12 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 | Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
 | Sign of a container | One picture for every sign that the engine has for its kinds of containers: a walnut chest for the general one, a safe, a bin, a plant, junk, a body, and a good, a neutral and an evil altar. All are modelled and stand in one light. The table container_signs in modern_inventory_window.inc gives the number of each: a kind that is not in it, and all of them without game-signs.png, have the sign of the game. |
 | Plate on pins | A member of the party. The pins go down behind the case and never cross its edge. |
-| Things for sale | In a merchant's list a thing is no larger than in the player's bag beside it. What is larger than its place in the row is fitted into it. |
+| Things for sale | In a merchant's list a picture fits its place in the row, but is not stretched beyond its own pixels, unless the player's bag beside it has it larger. One painted anew always has at least the place it had before, 60 units by 77. |
 | Marks | Small castings on an item: a barred red disc for what cannot be used, an iron weight for a penalty, a gold coin with an exclamation mark for what the merchant cannot afford. Their shapes differ, not only their colors. All three are alike in size: 22 units, and 18 where the item is one cell wide or high, so that two stand side by side in one cell. |
 
 Places for things that are not worn show a cast shape of what belongs there.
+
+A magical thing lies in a quiet blue light and a cursed one in a dark red light, in every field of cells and on the figure. The light is the outline of the thing itself, five units wider and soft, and fades out just outside its cells. It lies under all things, so it covers no neighbour, no number and no mark, and the light under the pointer is drawn over it. It stands still. It tells what the sign on the card of the thing tells and no more: a curse that is not known yet looks like magic. Technical and ordinary things have none, and neither have the things in the list of a merchant. item_aura in modern_item_aura.inc makes it from the picture that is shown, HD or not, once for each picture and size, and needs no file.
 
 ### Letters
 

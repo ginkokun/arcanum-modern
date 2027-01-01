@@ -6,7 +6,7 @@ exchanges with the game's own drawing code, once with the pictures of
 tools/game-windows and once without them, which is the former look. The new look must
 not cost the player anything: every control and every place is there, in the same order
 and no smaller, no letter, mark or portrait is smaller, and no word is cut or gone that
-could be read before. It stays in its case, nothing touches the brass, and what can be
+could be read before. probe.c itself checks the light around magical and cursed things. The window stays in its case, nothing touches the brass, and what can be
 clicked is where it is seen. tests/menu_windows has the screen that remembers and the
 sizes and languages.
 """
@@ -53,6 +53,9 @@ def within(head, call):
 HOOKS = {
     'modern_game_windows.inc': (
         within('static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n', '    probe_piece(piece, rect);\n'),),
+    # What lies under what: the lights around things, the light under the pointer, the things.
+    'modern_item_aura.inc': (
+        before('    SDL_SetTextureColorMod(aura->texture, color.r, color.g, color.b);\n', '    probe_lay(LAID_AURA, item, place, color);\n'),),
     'modern_item_fit.inc': (
         within('static void draw_item_mark(ItemFitMark mark,float x,float y,float size)\n{\n',
                "    if(mark)probe_face((SDL_FRect){x,y,size,size},'M');\n"),),
@@ -70,9 +73,11 @@ HOOKS = {
         before('                fill(mark,(SDL_Color){66,24,12,255});outline(mark,GOLD);\n', "                probe_face(mark,'V');\n"),
         before('    if(proto && size>12)draw_art_id(', "    if(proto && size>12)probe_face((SDL_FRect){r.x,r.y,size,r.h},'I');\n")),
     'modern_inventory_window.inc': (
+        within('static ArtDrawResult inventory_item(tig_art_id_t id, SDL_FRect rect)\n{\n', '    probe_lay(LAID_THING, 0, rect, (SDL_Color) { 0 });\n'),
+        within('static void inventory_item_light(SDL_FRect r)\n{\n', '    probe_lay(LAID_LIGHT, 0, r, (SDL_Color) { 0 });\n'),
         within('static void game_portrait(int64_t viewer, int64_t obj, SDL_FRect face)\n{\n', "    probe_face(face, 'H');\n"),
         before('    draw_portrait(portrait_get(inv->pc), face);\n', "    probe_face(face, 'H');\n"),
-        before('    inventory_item(obj_field_int32_get(item, OBJ_F_ITEM_INV_AID), (SDL_FRect) { r.x + edge + (art - wide) / 2, r.y + (r.h - tall) / 2, wide, tall });\n',
+        before('    inventory_item(id, (SDL_FRect) { r.x + edge + (art - wide) / 2, r.y + (r.h - tall) / 2, wide, tall });\n',
                "    probe_face((SDL_FRect) { r.x + edge + (art - wide) / 2, r.y + (r.h - tall) / 2, wide, tall }, 'S');\n"),
         before('\n    if (coin) inventory_item(', "\n    if (coin) probe_face((SDL_FRect) { 0, 0, side, side }, 'I');"),
         before('        if (proto && side > 12) inventory_item(', "        if (proto && side > 12) probe_face((SDL_FRect) { x, y, side, side }, 'I');\n")),
@@ -239,22 +244,26 @@ def misplaced(before, window, sign=12):
         rects = [*places.values()]
         if kind == 'P' and not any(menu.near(rect, face, 2) for rect in rects) or kind == 'A' and not any(menu.outside(face, rect) < 1 for rect in rects):
             yield f'shows a button that cannot be clicked: {face}'
-    # A thing for sale is no larger than in the player's bag beside the list, and its middle stands
-    # where that of the others does. The third one is four cells high, the fourth three wide and two high.
+    # A thing for sale fills its place in the row, but is stretched beyond its own pixels only as far as in the
+    # player's bag beside the list. The first two are painted anew, with twice the pixels, and never get less than
+    # their former place, 60 by 77. The second is two cells high, the third four, the fourth three wide and two high.
+    # Their middles stand above each other, one to a row.
     goods = [face for face, kind in window.faces if kind == 'S']
     cell = next((rect[2] / 10 for name, rect in places.items() if name.startswith(OWN_FIELD)), None)
     if goods and cell:
-        for i, face in enumerate(goods):
-            across, along = {2: (1, 4), 3: (3, 2)}.get(i, (1, 1))
-            if face[2] > cell * across + .1 or face[3] > cell * along + .1:
-                yield f'shows a thing for sale larger than in the bag: {face}, a cell is {cell:.1f}'
-        if min(min(face[2:]) for face in goods) < min(cell, 50) - .1 or goods[2][3] < cell + 1 or len(goods) > 3 and goods[3][2] < min(cell * 3, 60) - .1:
-            yield f'shows things for sale smaller than they may be: {goods}'
+        density = int(window.screen.split(':')[0].split('x')[1]) / window.canvas[3]
         middles = [face[0] + face[2] / 2 for face in goods]
         rows = [face[1] + face[3] / 2 for face in goods]
         steps = [low - high for high, low in zip(rows, rows[1:])]
         if max(middles) - min(middles) > .3 or max(steps) - min(steps) > .3:
             yield f'shows things for sale out of their places: {goods}'
+        for i, face in enumerate(goods):
+            across, along = {1: (1, 2), 2: (1, 4), 3: (3, 2)}.get(i, (1, 1))
+            most = max(cell, 64 / density, min(60 / across, 77 / along)) if i < 2 else max(cell, 32 / density)
+            if face[2] > min(most * across, 68) + .1 or face[3] > min(most * along, max(77, steps[0] - 20), steps[0] - 4) + .1:
+                yield f'shows a thing for sale too large: {face}, a cell is {cell:.1f}'
+            if face[2] < min(most * across, 60) - .1 and face[3] < min(most * along, 77) - .1:
+                yield f'shows a thing for sale smaller than it may be: {face}, a cell is {cell:.1f}'
     elif window.name.startswith(('trade', 'shop')) and not goods:
         yield 'shows nothing for sale'
     names = list(places)

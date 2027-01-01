@@ -389,19 +389,30 @@ static void inventory_grid(SDL_FRect r,int legacy_x,int legacy_y,int rows,int sc
     float cell=r.w/10;r.h=rows*cell;
     inventory_cells(r,rows);
     panel_region(r,legacy_x,legacy_y,320,rows*32,2);
-    SDL_Rect clip={(int)r.x,(int)r.y,(int)r.w,(int)r.h};SDL_SetRenderClipRect(renderer,&clip);
-    int64_t seen[120];int seen_count=0;
+    SDL_Rect clip={(int)r.x,(int)r.y,(int)r.w,(int)r.h};
+    int64_t seen[120];SDL_FRect places[120];int seen_count=0;
+    const float inset=drawing_game_window?0:3;
     for(int row=0;row<rows;row++)for(int col=0;col<10;col++) {
         int64_t obj=modern_inventory_at(legacy_x+col*32+16,legacy_y+row*32+16);
         if(!obj || obj==inven_ui_drag_item_obj_get() || !inventory_match(obj))continue;
         bool duplicate=false;for(int k=0;k<seen_count;k++)if(seen[k]==obj)duplicate=true;
         if (duplicate) continue;
-        seen[seen_count++] = obj;
         int loc=item_inventory_location_get(obj),iw,ih;item_inv_icon_size(obj,&iw,&ih);
         int rr=loc/10-scroll,cc=loc%10;
-        float inset=drawing_game_window?0:3;
-        SDL_FRect icon={r.x+cc*cell+inset,r.y+rr*cell+inset,iw*cell-2*inset,ih*cell-2*inset};
         SDL_FRect footprint={r.x+cc*cell,r.y+rr*cell,iw*cell,ih*cell};
+        seen[seen_count]=obj;
+        places[seen_count++]=footprint;
+        /* The lights lie under all things, and fall on the frame as well. A thing that is scrolled half out of sight has none there. */
+        bool cut=rr<0 || rr+ih>rows;
+        if(cut)SDL_SetRenderClipRect(renderer,&clip);
+        item_aura(obj,obj_field_int32_get(obj,OBJ_F_ITEM_INV_AID),footprint,(int)inset);
+        if(cut)SDL_SetRenderClipRect(renderer,NULL);
+    }
+    SDL_SetRenderClipRect(renderer,&clip);
+    for(int i=0;i<seen_count;i++) {
+        const int64_t obj=seen[i];
+        const SDL_FRect footprint=places[i];
+        SDL_FRect icon={footprint.x+inset,footprint.y+inset,footprint.w-2*inset,footprint.h-2*inset};
         if(inside(r,mouse_x,mouse_y) && inside(footprint,mouse_x,mouse_y)) {
             inventory_hover=obj;inventory_hover_rect=footprint;
             inventory_item_light(footprint);
@@ -507,6 +518,15 @@ static void inventory_totals(SDL_FRect bounds,int64_t actor,bool target,bool on_
     }
 }
 
+static tig_art_id_t equipment_art(int64_t obj)
+{
+    int art_field=OBJ_F_ITEM_INV_AID;
+    switch(obj_field_int32_get(obj,OBJ_F_TYPE)) {
+    case OBJ_TYPE_WEAPON:art_field=OBJ_F_WEAPON_PAPER_DOLL_AID;break;
+    case OBJ_TYPE_ARMOR:art_field=OBJ_F_ARMOR_PAPER_DOLL_AID;break;
+    }
+    return obj_field_int32_get(obj,art_field);
+}
 static void equipment_slots(SDL_FRect r,int side,int mode,int64_t actor)
 {
     // The equipment artwork is square. Keep its hit targets on the same scale.
@@ -523,6 +543,8 @@ static void equipment_slots(SDL_FRect r,int side,int mode,int64_t actor)
     if(drawing_game_window)game_doll(r);
     else if(inventory_rack)SDL_RenderTexture(renderer,inventory_rack,NULL,&r);
     else {fill(r,(SDL_Color){3,4,5,255});outline(r,GOLD);}
+    int64_t worn[9];
+    SDL_FRect places[9];
     for(int i=0;i<9;i++) {
         int xx,yy;
         if(side==1) {xx=target[i][0]+target[i][2]/2;yy=target[i][1]+target[i][3]/2+41;}
@@ -531,18 +553,20 @@ static void equipment_slots(SDL_FRect r,int side,int mode,int64_t actor)
         if(!inventory_rack && !drawing_game_window)outline(slot,MUTED);
         panel_region(slot,xx,yy,0,0,2);
         int64_t obj=modern_inventory_at(xx,yy);
-        if(obj && obj!=inven_ui_drag_item_obj_get()) {
+        places[i]=slot;
+        worn[i]=obj!=inven_ui_drag_item_obj_get()?obj:0;
+        if(worn[i])item_aura(obj,equipment_art(obj),slot,3);
+    }
+    for(int i=0;i<9;i++) {
+        SDL_FRect slot=places[i];
+        int64_t obj=worn[i];
+        if(obj) {
             if(inside(slot,mouse_x,mouse_y)) {
                 inventory_hover = obj;
                 inventory_item_light(slot);
             }
             slot.x+=3;slot.y+=3;slot.w-=6;slot.h-=6;
-            int art_field=OBJ_F_ITEM_INV_AID;
-            switch(obj_field_int32_get(obj,OBJ_F_TYPE)) {
-            case OBJ_TYPE_WEAPON:art_field=OBJ_F_WEAPON_PAPER_DOLL_AID;break;
-            case OBJ_TYPE_ARMOR:art_field=OBJ_F_ARMOR_PAPER_DOLL_AID;break;
-            }
-            inventory_item(obj_field_int32_get(obj,art_field),slot);
+            inventory_item(equipment_art(obj),slot);
             draw_item_fit(obj,actor,slot);
         } else {
             if(drawing_game_window)game_casting(i,r);
