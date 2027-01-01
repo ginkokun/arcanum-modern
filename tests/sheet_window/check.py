@@ -182,6 +182,8 @@ def explained(old, new):
     if before.keys() != after.keys() or len(after) != (15 if new.name.startswith('table') else 0):
         yield f'explains {len(after)} parts of the table, not {len(before)}'
         return
+    if after and not any(text.startswith('124 ') for _, text in described(new)): # the one under the pointer
+        yield 'does not show the text of what is under the pointer'
     for kind, (rect, words) in after.items():
         area, known = before[kind]
         if game.smaller(area, rect):
