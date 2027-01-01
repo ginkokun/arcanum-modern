@@ -64,10 +64,6 @@ jobs:
             /game/modern-ui/game-board.png
             /game/modern-ui/game-pieces.png
             /game/modern-ui/world-panels.png
-            /game/modern-ui/aptitude-technology-still.png
-            /game/modern-ui/aptitude-technology-live.png
-            /game/modern-ui/aptitude-magick-still.png
-            /game/modern-ui/aptitude-magick-live.png
             /game/modern-ui/subtitles/
             /resources/aid/
             /resources/tutorial/
@@ -290,9 +286,6 @@ jobs:
       - name: Check that the painted panels over the world keep every control, word and figure
         if: ${{ !cancelled() }}
         run: python3 tests/world_panels/check.py build/sdl/include
-      - name: Check that the finish for magick and technology changes only the look of the panels
-        if: ${{ !cancelled() }}
-        run: python3 tests/aptitude_look/check.py build/sdl/include
       - name: Check the menu's clockwork, watch and light
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_motion.py
@@ -420,3 +413,37 @@ jobs:
           python3 tests/test_map_lighting.py
           rustc --edition=2021 --test -O source/src/ui/map_tiles.rs -o "$RUNNER_TEMP/test-map-tiles"
           "$RUNNER_TEMP/test-map-tiles"
+
+  # Beside the others, so that it takes none of their time.
+  finish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CC: gcc -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /source/src/
+            /shared/
+            /source/first_party/tig/include/
+            /source/third_party/stb/
+            /game/modern-ui/Book.ttf
+            /game/modern-ui/menu-*.png
+            /game/modern-ui/game-*.png
+            /game/modern-ui/world-*.png
+            /game/modern-ui/aptitude-*.png
+            /tests/
+      # The headers alone: the same version that source/first_party/tig builds the game with.
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: libsdl-org/SDL
+          ref: release-3.4.8
+          path: build/sdl
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /include/SDL3/
+      - name: Check that the finish for magick and technology changes only the look of the panels
+        run: python3 tests/aptitude_look/check.py build/sdl/include
