@@ -35,6 +35,36 @@ with tempfile.TemporaryDirectory(prefix='script-cli-') as temporary:
     assert '{-1}' in native_dialogue, native_dialogue
     run('--compile-project', root, '--output', output, success=False)
     assert (output/'dlg/01999.dlg').read_text(encoding='cp1252') == native_dialogue
+    script = output/'scr/01999.scr'
+    draft = root/'edit.txt'
+    run('--structured', script, '--output', draft)
+    code = draft.read_text(encoding='utf-8')
+    draft.write_text(code.replace('label row_1:', 'do_nothing();\nlabel row_1:'), encoding='utf-8')
+    apply = ('--apply-structured', script, '--draft', draft, '--project', output)
+    run(*apply)
+    assert (output/'dlg/01999.dlg').read_text(encoding='cp1252') == native_dialogue
+    run(*apply, '--output', script)
+    assert (output/'dlg/01999.dlg').read_text(encoding='cp1252') == native_dialogue.replace('{-1}', '{-2}')
+    assert struct.unpack_from('<I', script.read_bytes())[0] == 0xa5a5a5a5
+    run(*apply, '--output', script, success=False)  # stale draft
+    game = Path(temporary)/'game'
+    (game/'data/scr').mkdir(parents=True)
+    (game/'data/dlg').mkdir()
+    (game/'data/scr/01999.scr').write_bytes(script.read_bytes())
+    (game/'data/dlg/01999.dlg').write_bytes((output/'dlg/01999.dlg').read_bytes())
+    resource = ('--game', game, '--module', 'Arcanum', '--script', '1999')
+    archived = root/'archive.txt'
+    run('--structured', *resource, '--output', archived)
+    text = archived.read_text(encoding='utf-8')
+    archived.write_text(text.replace('label row_2:', 'do_nothing();\nlabel row_2:'), encoding='utf-8')
+    overlay = Path(temporary)/'overlay'
+    (overlay/'scr').mkdir(parents=True)
+    args = ('--apply-structured', *resource, '--draft', archived, '--project', overlay)
+    run(*args)
+    assert not (overlay/'dlg').exists()
+    run(*args, '--output', overlay/'scr/01999.scr')
+    assert b'{-3}' in (overlay/'dlg/01999.dlg').read_bytes()
+    assert b'{-2}' in (game/'data/dlg/01999.dlg').read_bytes()
     source.write_text('do_nothing(); dialog(1); label reward: return;', encoding='utf-8')
     second = Path(temporary)/'second'
     run('--compile-project', root, '--output', second)

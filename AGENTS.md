@@ -5,18 +5,21 @@
 This repository contains Arcanum Renaissance and its complete engine source in
 `source/`. Only the selected interface resources in `game/modern-ui/` belong in Git.
 
-Use the main checkout's `game/` as the single reusable test installation, even
-when building from another worktree. Deploy each build for the user to test there.
-Keep the desktop shortcut `Arcanum Renaissance - Essai.lnk` pointed at
-`game/arcanum-modern.exe` with `game/` as its working directory. Replace test
-files and local saves freely without routine backups. Preserve tracked resources
-and uncommitted source edits. Remove temporary test installations after use.
+Reuse the main checkout's two test installations across worktrees. Deploy the
+same build to both unless the user specifies one edition. Each desktop shortcut
+targets `arcanum-modern.exe` in its own working directory.
 
-Keep test saves in `game/modules/<module>/Save/`. Never copy the main game's
-`modern-ui/save-directory.txt` into the test installation or link the two save
-folders. Deploying validated builds and mod resources to the main installation
-is authorized. Never modify, overwrite, rename or delete its saves, including
-external saves. Run tests that write saves only in the test installation.
+- `game/` uses the French edition and `Arcanum Renaissance - Essai.lnk`.
+- `game-en/` uses the English Steam edition and `Arcanum Renaissance - Essai EN.lnk`.
+  Keep the French language pack disabled there and the entire directory out of Git.
+
+Replace test files and local saves freely without routine backups. Preserve
+tracked resources and uncommitted source edits. Remove temporary installations
+after use. Keep each edition's data, settings and `modules/<module>/Save/`
+independent. Never link save folders or import `modern-ui/save-directory.txt`.
+Run tests that write saves only in the test installations. Deploying validated
+builds and mod resources to the main installation is authorized. Never modify,
+overwrite, rename or delete saves of the main or Steam game, including external saves.
 
 ## Source Organization
 

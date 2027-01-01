@@ -45,6 +45,7 @@
 #include "game/stat.h"
 #include "game/tech.h"
 #include "game/teleport.h"
+#include "game/timeevent.h"
 #include "game/wallcheck.h"
 #include "ui/charedit_ui.h"
 #include "ui/dialog_ui.h"
@@ -61,6 +62,7 @@
 #include "ui/modern_movie.h"
 #include "ui/modern_launcher.inc"
 #include "ui/modern_crash.inc"
+#include "ui/worlded_preview.inc"
 
 static void main_loop(void);
 static void handle_mouse_scroll(void);
@@ -86,9 +88,12 @@ int main(int argc, char** argv)
         return modern_maps_generate(argv[2], argc > 3 ? atoi(argv[3]) : 0, argc > 4 ? atoi(argv[4]) : 0);
 
     /* Editor preview runs only inside a marked independent installation. */
-    bool worlded_test = argc == 5 && strcmp(argv[1], "--worlded-test") == 0;
+    bool preview = argc == 2 && strcmp(argv[1], "--worlded-preview") == 0;
+    bool worlded_test = preview || (argc == 5 && strcmp(argv[1], "--worlded-test") == 0);
     int worlded_x = 0, worlded_y = 0;
-    if (worlded_test) {
+    if (preview) {
+        if (!worlded_read_preview()) return EXIT_FAILURE;
+    } else if (worlded_test) {
         FILE* marker = fopen(".worlded-playtest", "rb");
         if (!marker) return EXIT_FAILURE;
         bool marked = fgetc(marker) == '1' && fgetc(marker) == '\n' && fgetc(marker) == EOF;
@@ -99,6 +104,8 @@ int main(int argc, char** argv)
             || strspn(argv[4], "0123456789") != strlen(argv[4]) || strlen(argv[3]) > 4 || strlen(argv[4]) > 4) return EXIT_FAILURE;
         worlded_x = atoi(argv[3]); worlded_y = atoi(argv[4]);
         if (worlded_x >= 2000 || worlded_y >= 2000) return EXIT_FAILURE;
+    }
+    if (worlded_test) {
 #ifdef SDL_PLATFORM_LINUX
         // A predictable preview backend also avoids implicit EGL surface probes
         // on XWayland systems with mixed GPU drivers. Normal launches keep their
@@ -317,7 +324,9 @@ int main(int argc, char** argv)
     }
 
     pch = strstr(lpCmdLine, "-mod:");
-    if (pch != NULL) {
+    if (preview) {
+        gamelib_default_module_name_set(worlded_request.module);
+    } else if (pch != NULL) {
         gamelib_default_module_name_set(pch + 5);
     }
 
@@ -366,7 +375,9 @@ int main(int argc, char** argv)
     fflush(stdout);
 
     bool entered_game;
-    if (worlded_test) {
+    if (preview) {
+        entered_game = worlded_enter_preview();
+    } else if (worlded_test) {
         entered_game = gamelib_load(argv[2]);
         if (entered_game) {
             sub_5412D0(); intgame_mode_set(INTGAME_MODE_MAIN);
@@ -390,7 +401,7 @@ int main(int argc, char** argv)
         gamelib_exit();
         tig_exit();
         tig_memory_print_stats(TIG_MEMORY_STATS_PRINT_ALL_BLOCKS);
-        return EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
+        return preview ? EXIT_FAILURE : EXIT_SUCCESS;
     }
 
     if (strstr(lpCmdLine, "-logcheck") != NULL) {
@@ -460,6 +471,7 @@ void main_loop(void)
     intgame_draw_bar(INTGAME_BAR_FATIGUE);
 
     while (1) {
+        if (worlded_request.active && !worlded_preview_tick()) return;
         if (enable_profiler) {
             intgame_message_window_display_str(-1, "Enabling profiler...\n");
             enable_profiler = false;

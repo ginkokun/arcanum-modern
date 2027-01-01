@@ -1,0 +1,231 @@
+{"kind":"event","code":0,"name":"SAP_EXAMINE"}
+{"kind":"event","code":1,"name":"SAP_USE"}
+{"kind":"event","code":2,"name":"SAP_DESTROY"}
+{"kind":"event","code":3,"name":"SAP_UNLOCK"}
+{"kind":"event","code":4,"name":"SAP_GET"}
+{"kind":"event","code":5,"name":"SAP_DROP"}
+{"kind":"event","code":6,"name":"SAP_THROW"}
+{"kind":"event","code":7,"name":"SAP_HIT"}
+{"kind":"event","code":8,"name":"SAP_MISS"}
+{"kind":"event","code":9,"name":"SAP_DIALOG"}
+{"kind":"event","code":10,"name":"SAP_FIRST_HEARTBEAT"}
+{"kind":"event","code":11,"name":"SAP_CATCHING_THIEF_PC"}
+{"kind":"event","code":12,"name":"SAP_DYING"}
+{"kind":"event","code":13,"name":"SAP_ENTER_COMBAT"}
+{"kind":"event","code":14,"name":"SAP_EXIT_COMBAT"}
+{"kind":"event","code":15,"name":"SAP_START_COMBAT"}
+{"kind":"event","code":16,"name":"SAP_END_COMBAT"}
+{"kind":"event","code":17,"name":"SAP_BUY_OBJECT"}
+{"kind":"event","code":18,"name":"SAP_RESURRECT"}
+{"kind":"event","code":19,"name":"SAP_HEARTBEAT"}
+{"kind":"event","code":20,"name":"SAP_LEADER_KILLING"}
+{"kind":"event","code":21,"name":"SAP_INSERT_ITEM"}
+{"kind":"event","code":22,"name":"SAP_WILL_KOS"}
+{"kind":"event","code":23,"name":"SAP_TAKING_DAMAGE"}
+{"kind":"event","code":24,"name":"SAP_WIELD_ON"}
+{"kind":"event","code":25,"name":"SAP_WIELD_OFF"}
+{"kind":"event","code":26,"name":"SAP_CRITTER_HITS"}
+{"kind":"event","code":27,"name":"SAP_NEW_SECTOR"}
+{"kind":"event","code":28,"name":"SAP_REMOVE_ITEM"}
+{"kind":"event","code":29,"name":"SAP_LEADER_SLEEPING"}
+{"kind":"event","code":30,"name":"SAP_BUST"}
+{"kind":"event","code":31,"name":"SAP_DIALOG_OVERRIDE"}
+{"kind":"event","code":32,"name":"SAP_TRANSFER"}
+{"kind":"event","code":33,"name":"SAP_CAUGHT_THIEF"}
+{"kind":"event","code":34,"name":"SAP_CRITICAL_HIT"}
+{"kind":"event","code":35,"name":"SAP_CRITICAL_MISS"}
+{"kind":"condition","code":0,"name":"SCT_TRUE","syntax":"true","arguments":[]}
+{"kind":"condition","code":1,"name":"SCT_DAYTIME","syntax":"daytime()","arguments":[]}
+{"kind":"condition","code":2,"name":"SCT_HAS_GOLD","syntax":"has_gold(object, number)","arguments":[{"type":"object","role":"owner"},{"type":"number","role":"minimum"}]}
+{"kind":"condition","code":3,"name":"SCT_LOCAL_FLAG","syntax":"local_flag(number)","arguments":[{"type":"number","role":"flag"}]}
+{"kind":"condition","code":4,"name":"SCT_EQ","syntax":"eq(number, number)","arguments":[{"type":"number","role":"left"},{"type":"number","role":"right"}]}
+{"kind":"condition","code":5,"name":"SCT_LE","syntax":"le(number, number)","arguments":[{"type":"number","role":"left"},{"type":"number","role":"right"}]}
+{"kind":"condition","code":6,"name":"SCT_PC_QUEST_STATE","syntax":"pc_quest_state(object, number, number)","arguments":[{"type":"object","role":"player"},{"type":"number","role":"quest"},{"type":"number","role":"state"}]}
+{"kind":"condition","code":7,"name":"SCT_GLOBAL_QUEST_STATE","syntax":"global_quest_state(number, number)","arguments":[{"type":"number","role":"quest"},{"type":"number","role":"state"}]}
+{"kind":"condition","code":8,"name":"SCT_OBJ_HAS_BLESS","syntax":"obj_has_bless(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"blessing"}]}
+{"kind":"condition","code":9,"name":"SCT_OBJ_HAS_CURSE","syntax":"obj_has_curse(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"curse"}]}
+{"kind":"condition","code":10,"name":"SCT_OBJ_MET_PC_BEFORE","syntax":"obj_met_pc_before(object, object)","arguments":[{"type":"object","role":"npc"},{"type":"object","role":"player"}]}
+{"kind":"condition","code":11,"name":"SCT_OBJ_HAS_BAD_ASSOCIATES","syntax":"obj_has_bad_associates(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":12,"name":"SCT_OBJ_IS_POLYMORPHED","syntax":"obj_is_polymorphed(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":13,"name":"SCT_OBJ_IS_SHRUNK","syntax":"obj_is_shrunk(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":14,"name":"SCT_OBJ_HAS_BODY_SPELL","syntax":"obj_has_body_spell(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":15,"name":"SCT_OBJ_IS_INVISIBLE","syntax":"obj_is_invisible(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":16,"name":"SCT_OBJ_HAS_MIRROR_IMAGE","syntax":"obj_has_mirror_image(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":17,"name":"SCT_OBJ_HAS_ITEM_NAMED","syntax":"obj_has_item_named(object, number)","arguments":[{"type":"object","role":"owner"},{"type":"number","role":"item_name"}]}
+{"kind":"condition","code":18,"name":"SCT_OBJ_FOLLOWING_PC","syntax":"obj_following_pc(object, object)","arguments":[{"type":"object","role":"npc"},{"type":"object","role":"player"}]}
+{"kind":"condition","code":19,"name":"SCT_OBJ_IS_MONSTER_OF_TYPE","syntax":"obj_is_monster_of_type(object, number)","arguments":[{"type":"object","role":"creature"},{"type":"number","role":"monster_type"}]}
+{"kind":"condition","code":20,"name":"SCT_OBJ_IS_NAMED","syntax":"obj_is_named(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"name_id"}]}
+{"kind":"condition","code":21,"name":"SCT_OBJ_IS_WIELDING_ITEM","syntax":"obj_is_wielding_item(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"item_name"}]}
+{"kind":"condition","code":22,"name":"SCT_OBJ_IS_DEAD","syntax":"obj_is_dead(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":23,"name":"SCT_OBJ_HAS_MAX_FOLLOWERS","syntax":"obj_has_max_followers(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":24,"name":"SCT_OBJ_CAN_OPEN_CONTAINER","syntax":"obj_can_open_container(object, object)","arguments":[{"type":"object","role":"character"},{"type":"object","role":"container"}]}
+{"kind":"condition","code":25,"name":"SCT_OBJ_HAS_SURRENDERED","syntax":"obj_has_surrendered(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":26,"name":"SCT_OBJ_IS_IN_DIALOG","syntax":"obj_is_in_dialog(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":27,"name":"SCT_OBJ_IS_SWITCHED_OFF","syntax":"obj_is_switched_off(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":28,"name":"SCT_OBJ_CAN_SEE_OBJ","syntax":"obj_can_see_obj(object, object)","arguments":[{"type":"object","role":"observer"},{"type":"object","role":"target"}]}
+{"kind":"condition","code":29,"name":"SCT_OBJ_CAN_HEAR_OBJ","syntax":"obj_can_hear_obj(object, object)","arguments":[{"type":"object","role":"listener"},{"type":"object","role":"target"}]}
+{"kind":"condition","code":30,"name":"SCT_OBJ_IS_INVULNERABLE","syntax":"obj_is_invulnerable(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":31,"name":"SCT_OBJ_IS_IN_COMBAT","syntax":"obj_is_in_combat(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":32,"name":"SCT_OBJ_IS_AT_LOCATION","syntax":"obj_is_at_location(object, number, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"x"},{"type":"number","role":"y"}]}
+{"kind":"condition","code":33,"name":"SCT_OBJ_HAS_REPUTATION","syntax":"obj_has_reputation(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"reputation"}]}
+{"kind":"condition","code":34,"name":"SCT_OBJ_WITHIN_RANGE","syntax":"obj_within_range(object, number, number, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"radius"},{"type":"number","role":"x"},{"type":"number","role":"y"}]}
+{"kind":"condition","code":35,"name":"SCT_OBJ_IS_INFLUENCED_BY_SPELL","syntax":"obj_is_influenced_by_spell(object, number)","arguments":[{"type":"object","role":"target"},{"type":"number","role":"spell"}]}
+{"kind":"condition","code":36,"name":"SCT_OBJ_IS_OPEN","syntax":"obj_is_open(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":37,"name":"SCT_OBJ_IS_ANIMAL","syntax":"obj_is_animal(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":38,"name":"SCT_OBJ_IS_UNDEAD","syntax":"obj_is_undead(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":39,"name":"SCT_OBJ_JILTED","syntax":"obj_jilted(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":40,"name":"SCT_RUMOR_KNOWN","syntax":"rumor_known(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"rumor"}]}
+{"kind":"condition","code":41,"name":"SCT_RUMOR_QUELLED","syntax":"rumor_quelled(number)","arguments":[{"type":"number","role":"rumor"}]}
+{"kind":"condition","code":42,"name":"SCT_OBJ_IS_BUSTED","syntax":"obj_is_busted(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":43,"name":"SCT_GLOBAL_FLAG","syntax":"global_flag(number)","arguments":[{"type":"number","role":"flag"}]}
+{"kind":"condition","code":44,"name":"SCT_CAN_OPEN_PORTAL","syntax":"can_open_portal(object, object, number)","arguments":[{"type":"object","role":"character"},{"type":"object","role":"portal"},{"type":"number","role":"direction"}]}
+{"kind":"condition","code":45,"name":"SCT_SECTOR_IS_BLOCKED","syntax":"sector_is_blocked(number, number)","arguments":[{"type":"number","role":"tile_x"},{"type":"number","role":"tile_y"}]}
+{"kind":"condition","code":46,"name":"SCT_MONSTERGEN_DISABLED","syntax":"monstergen_disabled(number)","arguments":[{"type":"number","role":"generator"}]}
+{"kind":"condition","code":47,"name":"SCT_IDENTIFIED","syntax":"identified(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":48,"name":"SCT_KNOWS_SPELL","syntax":"knows_spell(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"spell"}]}
+{"kind":"condition","code":49,"name":"SCT_MASTERED_SPELL_COLLEGE","syntax":"mastered_spell_college(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"college"}]}
+{"kind":"condition","code":50,"name":"SCT_ITEMS_ARE_BEING_REWIELDED","syntax":"items_are_being_rewielded()","arguments":[]}
+{"kind":"condition","code":51,"name":"SCT_PROWLING","syntax":"prowling(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"condition","code":52,"name":"SCT_WAITING_FOR_LEADER","syntax":"waiting_for_leader(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":0,"name":"SAT_DO_NOTHING","syntax":"do_nothing()","arguments":[]}
+{"kind":"action","code":1,"name":"SAT_RETURN_AND_SKIP_DEFAULT","syntax":"return_and_skip_default()","arguments":[]}
+{"kind":"action","code":2,"name":"SAT_RETURN_AND_RUN_DEFAULT","syntax":"return_and_run_default()","arguments":[]}
+{"kind":"action","code":3,"name":"SAT_GOTO","syntax":"Use goto name; with label name:","arguments":[{"type":"number","role":"number"}]}
+{"kind":"action","code":4,"name":"SAT_DIALOG","syntax":"dialog(number)","arguments":[{"type":"number","role":"line"}]}
+{"kind":"action","code":5,"name":"SAT_REMOVE_THIS_SCRIPT","syntax":"remove_this_script()","arguments":[]}
+{"kind":"action","code":6,"name":"SAT_CHANGE_THIS_SCRIPT_TO_SCRIPT","syntax":"change_this_script_to_script(number)","arguments":[{"type":"number","role":"script"}]}
+{"kind":"action","code":7,"name":"SAT_CALL_SCRIPT","syntax":"call_script(number, number, object, object)","arguments":[{"type":"number","role":"script"},{"type":"number","role":"line"},{"type":"object","role":"triggerer"},{"type":"object","role":"attachee"}]}
+{"kind":"action","code":8,"name":"SAT_SET_LOCAL_FLAG","syntax":"set_local_flag(number)","arguments":[{"type":"number","role":"flag"}]}
+{"kind":"action","code":9,"name":"SAT_CLEAR_LOCAL_FLAG","syntax":"clear_local_flag(number)","arguments":[{"type":"number","role":"flag"}]}
+{"kind":"action","code":10,"name":"SAT_ASSIGN_NUM","syntax":"assign_num(number, number)","arguments":[{"type":"number","role":"out"},{"type":"number","role":"value"}]}
+{"kind":"action","code":11,"name":"SAT_ADD","syntax":"add(number, number, number)","arguments":[{"type":"number","role":"out"},{"type":"number","role":"left"},{"type":"number","role":"right"}]}
+{"kind":"action","code":12,"name":"SAT_SUBTRACT","syntax":"subtract(number, number, number)","arguments":[{"type":"number","role":"out"},{"type":"number","role":"left"},{"type":"number","role":"right"}]}
+{"kind":"action","code":13,"name":"SAT_MULTIPLY","syntax":"multiply(number, number, number)","arguments":[{"type":"number","role":"out"},{"type":"number","role":"left"},{"type":"number","role":"right"}]}
+{"kind":"action","code":14,"name":"SAT_DIVIDE","syntax":"Unavailable in the original runtime","arguments":[{"type":"number","role":"number"},{"type":"number","role":"number"},{"type":"number","role":"number"}]}
+{"kind":"action","code":15,"name":"SAT_ASSIGN_OBJ","syntax":"assign_obj(object, object)","arguments":[{"type":"object","role":"out_object"},{"type":"object","role":"source"}]}
+{"kind":"action","code":16,"name":"SAT_SET_PC_QUEST_STATE","syntax":"set_pc_quest_state(object, number, number)","arguments":[{"type":"object","role":"player"},{"type":"number","role":"quest"},{"type":"number","role":"state"}]}
+{"kind":"action","code":17,"name":"SAT_SET_QUEST_GLOBAL_STATE","syntax":"set_quest_global_state(number, number)","arguments":[{"type":"number","role":"quest"},{"type":"number","role":"state"}]}
+{"kind":"action","code":18,"name":"SAT_LOOP_FOR","syntax":"Use structured loops and break;","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":19,"name":"SAT_LOOP_END","syntax":"Use structured loops and break;","arguments":[]}
+{"kind":"action","code":20,"name":"SAT_LOOP_BREAK","syntax":"Use structured loops and break;","arguments":[]}
+{"kind":"action","code":21,"name":"SAT_CRITTER_FOLLOW","syntax":"critter_follow(object, object)","arguments":[{"type":"object","role":"follower"},{"type":"object","role":"leader"}]}
+{"kind":"action","code":22,"name":"SAT_CRITTER_DISBAND","syntax":"critter_disband(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":23,"name":"SAT_FLOAT_LINE","syntax":"float_line(number, object)","arguments":[{"type":"number","role":"line"},{"type":"object","role":"speaker"}]}
+{"kind":"action","code":24,"name":"SAT_PRINT_LINE","syntax":"print_line(number, number)","arguments":[{"type":"number","role":"line"},{"type":"number","role":"message_type"}]}
+{"kind":"action","code":25,"name":"SAT_ADD_BLESSING","syntax":"add_blessing(number, object)","arguments":[{"type":"number","role":"blessing"},{"type":"object","role":"recipient"}]}
+{"kind":"action","code":26,"name":"SAT_REMOVE_BLESSING","syntax":"remove_blessing(number, object)","arguments":[{"type":"number","role":"blessing"},{"type":"object","role":"recipient"}]}
+{"kind":"action","code":27,"name":"SAT_ADD_CURSE","syntax":"add_curse(number, object)","arguments":[{"type":"number","role":"curse"},{"type":"object","role":"recipient"}]}
+{"kind":"action","code":28,"name":"SAT_REMOVE_CURSE","syntax":"remove_curse(number, object)","arguments":[{"type":"number","role":"curse"},{"type":"object","role":"recipient"}]}
+{"kind":"action","code":29,"name":"SAT_GET_REACTION","syntax":"get_reaction(object, object, number)","arguments":[{"type":"object","role":"npc"},{"type":"object","role":"player"},{"type":"number","role":"out"}]}
+{"kind":"action","code":30,"name":"SAT_SET_REACTION","syntax":"set_reaction(object, object, number)","arguments":[{"type":"object","role":"npc"},{"type":"object","role":"player"},{"type":"number","role":"reaction"}]}
+{"kind":"action","code":31,"name":"SAT_ADJUST_REACTION","syntax":"adjust_reaction(object, object, number)","arguments":[{"type":"object","role":"npc"},{"type":"object","role":"player"},{"type":"number","role":"delta"}]}
+{"kind":"action","code":32,"name":"SAT_GET_ARMOR","syntax":"get_armor(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"out"}]}
+{"kind":"action","code":33,"name":"SAT_GET_STAT","syntax":"get_stat(number, object, number)","arguments":[{"type":"number","role":"stat"},{"type":"object","role":"character"},{"type":"number","role":"out"}]}
+{"kind":"action","code":34,"name":"SAT_GET_OBJECT_TYPE","syntax":"get_object_type(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"out"}]}
+{"kind":"action","code":35,"name":"SAT_ADJUST_GOLD","syntax":"adjust_gold(object, number)","arguments":[{"type":"object","role":"owner"},{"type":"number","role":"delta"}]}
+{"kind":"action","code":36,"name":"SAT_ATTACK","syntax":"attack(object, object)","arguments":[{"type":"object","role":"target"},{"type":"object","role":"attacker"}]}
+{"kind":"action","code":37,"name":"SAT_RANDOM","syntax":"random(number, number, number)","arguments":[{"type":"number","role":"lower"},{"type":"number","role":"upper"},{"type":"number","role":"out"}]}
+{"kind":"action","code":38,"name":"SAT_GET_SOCIAL_CLASS","syntax":"get_social_class(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"out"}]}
+{"kind":"action","code":39,"name":"SAT_GET_ORIGIN","syntax":"get_origin(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"out"}]}
+{"kind":"action","code":40,"name":"SAT_TRANSFORM_ATTACHEE_INTO_BASIC_PROTOTYPE","syntax":"transform_attachee_into_basic_prototype(number)","arguments":[{"type":"number","role":"prototype"}]}
+{"kind":"action","code":41,"name":"SAT_TRANSFER_ITEM","syntax":"transfer_item(number, object, object)","arguments":[{"type":"number","role":"item_name"},{"type":"object","role":"source"},{"type":"object","role":"recipient"}]}
+{"kind":"action","code":42,"name":"SAT_GET_STORY_STATE","syntax":"get_story_state(number)","arguments":[{"type":"number","role":"out"}]}
+{"kind":"action","code":43,"name":"SAT_SET_STORY_STATE","syntax":"set_story_state(number)","arguments":[{"type":"number","role":"state"}]}
+{"kind":"action","code":44,"name":"SAT_TELEPORT","syntax":"teleport(object, number, number, number)","arguments":[{"type":"object","role":"traveler"},{"type":"number","role":"encoded_map"},{"type":"number","role":"x"},{"type":"number","role":"y"}]}
+{"kind":"action","code":45,"name":"SAT_SET_DAY_STANDPOINT","syntax":"set_day_standpoint(object, number, number)","arguments":[{"type":"object","role":"npc"},{"type":"number","role":"x"},{"type":"number","role":"y"}]}
+{"kind":"action","code":46,"name":"SAT_SET_NIGHT_STANDPOINT","syntax":"set_night_standpoint(object, number, number)","arguments":[{"type":"object","role":"npc"},{"type":"number","role":"x"},{"type":"number","role":"y"}]}
+{"kind":"action","code":47,"name":"SAT_GET_SKILL","syntax":"get_skill(number, object, number)","arguments":[{"type":"number","role":"skill"},{"type":"object","role":"character"},{"type":"number","role":"out"}]}
+{"kind":"action","code":48,"name":"SAT_CAST_SPELL","syntax":"cast_spell(object, number, object)","arguments":[{"type":"object","role":"caster"},{"type":"number","role":"spell"},{"type":"object","role":"target"}]}
+{"kind":"action","code":49,"name":"SAT_MARK_MAP_LOCATION","syntax":"mark_map_location(number, object)","arguments":[{"type":"number","role":"area"},{"type":"object","role":"player"}]}
+{"kind":"action","code":50,"name":"SAT_SET_RUMOR","syntax":"set_rumor(number, object)","arguments":[{"type":"number","role":"rumor"},{"type":"object","role":"character"}]}
+{"kind":"action","code":51,"name":"SAT_QUELL_RUMOR","syntax":"quell_rumor(number, object)","arguments":[{"type":"number","role":"rumor"},{"type":"object","role":"character"}]}
+{"kind":"action","code":52,"name":"SAT_CREATE_OBJECT","syntax":"create_object(number, object)","arguments":[{"type":"number","role":"prototype"},{"type":"object","role":"near_object"}]}
+{"kind":"action","code":53,"name":"SAT_SET_LOCK_STATE","syntax":"set_lock_state(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"locked"}]}
+{"kind":"action","code":54,"name":"SAT_CALL_SCRIPT_IN","syntax":"call_script_in(number, number, object, object, number)","arguments":[{"type":"number","role":"script"},{"type":"number","role":"line"},{"type":"object","role":"triggerer"},{"type":"object","role":"attachee"},{"type":"number","role":"delay_seconds"}]}
+{"kind":"action","code":55,"name":"SAT_CALL_SCRIPT_AT","syntax":"call_script_at(number, number, object, object, number)","arguments":[{"type":"number","role":"script"},{"type":"number","role":"line"},{"type":"object","role":"triggerer"},{"type":"object","role":"attachee"},{"type":"number","role":"time_seconds"}]}
+{"kind":"action","code":56,"name":"SAT_TOGGLE_STATE","syntax":"toggle_state(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":57,"name":"SAT_TOGGLE_INVULNERABILITY","syntax":"toggle_invulnerability(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":58,"name":"SAT_KILL","syntax":"kill(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":59,"name":"SAT_CHANGE_ART_NUM","syntax":"change_art_num(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"art"}]}
+{"kind":"action","code":60,"name":"SAT_DAMAGE","syntax":"damage(object, number, number)","arguments":[{"type":"object","role":"target"},{"type":"number","role":"amount"},{"type":"number","role":"damage_type"}]}
+{"kind":"action","code":61,"name":"SAT_CAST_SPELL_ON","syntax":"cast_spell_on(number, object)","arguments":[{"type":"number","role":"spell"},{"type":"object","role":"target"}]}
+{"kind":"action","code":62,"name":"SAT_ACTION_PERFORM_ANIMATION","syntax":"action_perform_animation(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"animation"}]}
+{"kind":"action","code":63,"name":"SAT_GIVE_QUEST_XP","syntax":"give_quest_xp(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"quest_level"}]}
+{"kind":"action","code":64,"name":"SAT_WRITTEN_UI_START_BOOK","syntax":"written_ui_start_book(number, object)","arguments":[{"type":"number","role":"book"},{"type":"object","role":"object"}]}
+{"kind":"action","code":65,"name":"SAT_WRITTEN_UI_START_IMAGE","syntax":"written_ui_start_image(number, object)","arguments":[{"type":"number","role":"image"},{"type":"object","role":"object"}]}
+{"kind":"action","code":66,"name":"SAT_CREATE_ITEM","syntax":"create_item(number, object)","arguments":[{"type":"number","role":"prototype"},{"type":"object","role":"owner"}]}
+{"kind":"action","code":67,"name":"SAT_ACTION_WAIT_FOR_LEADER","syntax":"action_wait_for_leader(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":68,"name":"SAT_DESTROY","syntax":"destroy(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":69,"name":"SAT_ACTION_WALK_TO","syntax":"action_walk_to(object, number, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"x"},{"type":"number","role":"y"}]}
+{"kind":"action","code":70,"name":"SAT_GET_WEAPON_TYPE","syntax":"get_weapon_type(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"out"}]}
+{"kind":"action","code":71,"name":"SAT_DISTANCE_BETWEEN","syntax":"distance_between(object, object, number)","arguments":[{"type":"object","role":"first"},{"type":"object","role":"second"},{"type":"number","role":"out"}]}
+{"kind":"action","code":72,"name":"SAT_ADD_REPUTATION","syntax":"add_reputation(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"reputation"}]}
+{"kind":"action","code":73,"name":"SAT_REMOVE_REPUTATION","syntax":"remove_reputation(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"reputation"}]}
+{"kind":"action","code":74,"name":"SAT_ACTION_RUN_TO","syntax":"action_run_to(object, number, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"x"},{"type":"number","role":"y"}]}
+{"kind":"action","code":75,"name":"SAT_HEAL_HP","syntax":"heal_hp(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"amount"}]}
+{"kind":"action","code":76,"name":"SAT_HEAL_FATIGUE","syntax":"heal_fatigue(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"amount"}]}
+{"kind":"action","code":77,"name":"SAT_ADD_EFFECT","syntax":"add_effect(object, number, number)","arguments":[{"type":"object","role":"target"},{"type":"number","role":"effect"},{"type":"number","role":"cause"}]}
+{"kind":"action","code":78,"name":"SAT_REMOVE_EFFECT","syntax":"remove_effect(object, number)","arguments":[{"type":"object","role":"target"},{"type":"number","role":"effect"}]}
+{"kind":"action","code":79,"name":"SAT_ACTION_USE_ITEM","syntax":"action_use_item(object, object, object, number, number)","arguments":[{"type":"object","role":"source"},{"type":"object","role":"item"},{"type":"object","role":"target"},{"type":"number","role":"skill"},{"type":"number","role":"modifier"}]}
+{"kind":"action","code":80,"name":"SAT_GET_MAGICTECH_ADJUSTMENT","syntax":"get_magictech_adjustment(number, object, object, object, number)","arguments":[{"type":"number","role":"value"},{"type":"object","role":"item"},{"type":"object","role":"source"},{"type":"object","role":"target"},{"type":"number","role":"out"}]}
+{"kind":"action","code":81,"name":"SAT_CALL_SCRIPT_EX","syntax":"call_script_ex(object, number, number, object)","arguments":[{"type":"object","role":"attachee"},{"type":"number","role":"event"},{"type":"number","role":"line"},{"type":"object","role":"triggerer"}]}
+{"kind":"action","code":82,"name":"SAT_PLAY_SOUND","syntax":"play_sound(number)","arguments":[{"type":"number","role":"sound"}]}
+{"kind":"action","code":83,"name":"SAT_PLAY_SOUND_ON","syntax":"play_sound_on(number, object)","arguments":[{"type":"number","role":"sound"},{"type":"object","role":"object"}]}
+{"kind":"action","code":84,"name":"SAT_GET_AREA","syntax":"get_area(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"out"}]}
+{"kind":"action","code":85,"name":"SAT_QUEUE_NEWSPAPER","syntax":"queue_newspaper(number, number)","arguments":[{"type":"number","role":"newspaper"},{"type":"number","role":"priority"}]}
+{"kind":"action","code":86,"name":"SAT_FLOAT_NEWSPAPER_HEADLINE","syntax":"float_newspaper_headline(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":87,"name":"SAT_PLAY_SOUND_SCHEME","syntax":"play_sound_scheme(number, number)","arguments":[{"type":"number","role":"music"},{"type":"number","role":"ambient"}]}
+{"kind":"action","code":88,"name":"SAT_TOGGLE_OPEN_CLOSED","syntax":"toggle_open_closed(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":89,"name":"SAT_GET_FACTION","syntax":"get_faction(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"out"}]}
+{"kind":"action","code":90,"name":"SAT_GET_SCROLL_DISTANCE","syntax":"get_scroll_distance(number)","arguments":[{"type":"number","role":"out"}]}
+{"kind":"action","code":91,"name":"SAT_GET_MAGICTECH_ADJUSTMENT_EX","syntax":"get_magictech_adjustment_ex(number, object, object, number)","arguments":[{"type":"number","role":"value"},{"type":"object","role":"item"},{"type":"object","role":"source"},{"type":"number","role":"out"}]}
+{"kind":"action","code":92,"name":"SAT_RENAME","syntax":"rename(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"name_id"}]}
+{"kind":"action","code":93,"name":"SAT_ACTION_BECOME_PRONE","syntax":"action_become_prone(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":94,"name":"SAT_SET_WRITTEN_START","syntax":"set_written_start(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"start"}]}
+{"kind":"action","code":95,"name":"SAT_GET_LOCATION","syntax":"get_location(object, number, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"out_x"},{"type":"number","role":"out_y"}]}
+{"kind":"action","code":96,"name":"SAT_GET_DAY_SINCE_STARTUP","syntax":"get_day_since_startup(number)","arguments":[{"type":"number","role":"out"}]}
+{"kind":"action","code":97,"name":"SAT_GET_CURRENT_HOUR","syntax":"get_current_hour(number)","arguments":[{"type":"number","role":"out"}]}
+{"kind":"action","code":98,"name":"SAT_GET_CURRENT_MINUTE","syntax":"get_current_minute(number)","arguments":[{"type":"number","role":"out"}]}
+{"kind":"action","code":99,"name":"SAT_CHANGE_SCRIPT","syntax":"change_script(object, number, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"event"},{"type":"number","role":"script"}]}
+{"kind":"action","code":100,"name":"SAT_SET_GLOBAL_FLAG","syntax":"set_global_flag(number)","arguments":[{"type":"number","role":"flag"}]}
+{"kind":"action","code":101,"name":"SAT_CLEAR_GLOBAL_FLAG","syntax":"clear_global_flag(number)","arguments":[{"type":"number","role":"flag"}]}
+{"kind":"action","code":102,"name":"SAT_FADE_AND_TELEPORT","syntax":"fade_and_teleport(number, number, number, object, number, number, number)","arguments":[{"type":"number","role":"time"},{"type":"number","role":"sound"},{"type":"number","role":"movie"},{"type":"object","role":"traveler"},{"type":"number","role":"encoded_map"},{"type":"number","role":"x"},{"type":"number","role":"y"}]}
+{"kind":"action","code":103,"name":"SAT_FADE","syntax":"fade(number, number, number, number)","arguments":[{"type":"number","role":"time"},{"type":"number","role":"sound"},{"type":"number","role":"movie"},{"type":"number","role":"delay"}]}
+{"kind":"action","code":104,"name":"SAT_PLAY_SPELL_EYE_CANDY","syntax":"play_spell_eye_candy(number, object)","arguments":[{"type":"number","role":"effect"},{"type":"object","role":"object"}]}
+{"kind":"action","code":105,"name":"SAT_GET_HOURS_SINCE_STARTUP","syntax":"get_hours_since_startup(number)","arguments":[{"type":"number","role":"out"}]}
+{"kind":"action","code":106,"name":"SAT_TOGGLE_SECTOR_BLOCKED","syntax":"toggle_sector_blocked(number, number)","arguments":[{"type":"number","role":"tile_x"},{"type":"number","role":"tile_y"}]}
+{"kind":"action","code":107,"name":"SAT_GET_HIT_POINTS","syntax":"get_hit_points(object, number, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"out_current"},{"type":"number","role":"out_max"}]}
+{"kind":"action","code":108,"name":"SAT_GET_FATIGUE_POINTS","syntax":"get_fatigue_points(object, number, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"out_current"},{"type":"number","role":"out_max"}]}
+{"kind":"action","code":109,"name":"SAT_ACTION_STOP_ATTACKING","syntax":"action_stop_attacking(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":110,"name":"SAT_TOGGLE_MONSTER_GENERATOR","syntax":"toggle_monster_generator(number)","arguments":[{"type":"number","role":"generator"}]}
+{"kind":"action","code":111,"name":"SAT_GET_ARMOR_COVERAGE","syntax":"get_armor_coverage(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"out"}]}
+{"kind":"action","code":112,"name":"SAT_GIVE_SPELL_MASTERY_IN_COLLEGE","syntax":"give_spell_mastery_in_college(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"college"}]}
+{"kind":"action","code":113,"name":"SAT_UNFOG_TOWNMAP","syntax":"unfog_townmap(number)","arguments":[{"type":"number","role":"map"}]}
+{"kind":"action","code":114,"name":"SAT_START_WRITTEN_UI","syntax":"start_written_ui(number, object)","arguments":[{"type":"number","role":"text"},{"type":"object","role":"object"}]}
+{"kind":"action","code":115,"name":"SAT_ACTION_TRY_TO_STEAL_100_COINS","syntax":"action_try_to_steal_100_coins(object, object)","arguments":[{"type":"object","role":"thief"},{"type":"object","role":"victim"}]}
+{"kind":"action","code":116,"name":"SAT_STOP_SPELL_EYE_CANDY","syntax":"stop_spell_eye_candy(number, object)","arguments":[{"type":"number","role":"effect"},{"type":"object","role":"object"}]}
+{"kind":"action","code":117,"name":"SAT_GRANT_ONE_FATE_POINT","syntax":"grant_one_fate_point(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":118,"name":"SAT_CAST_FREE_SPELL","syntax":"cast_free_spell(object, number, object)","arguments":[{"type":"object","role":"caster"},{"type":"number","role":"spell"},{"type":"object","role":"target"}]}
+{"kind":"action","code":119,"name":"SAT_SET_PC_QUEST_UNBOTCHED","syntax":"set_pc_quest_unbotched(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"quest"}]}
+{"kind":"action","code":120,"name":"SAT_PLAY_SCRIPT_EYE_CANDY","syntax":"play_script_eye_candy(number, object)","arguments":[{"type":"number","role":"effect"},{"type":"object","role":"object"}]}
+{"kind":"action","code":121,"name":"SAT_ACTION_CAST_UNRESISTABLE_SPELL","syntax":"action_cast_unresistable_spell(object, number, object)","arguments":[{"type":"object","role":"caster"},{"type":"number","role":"spell"},{"type":"object","role":"target"}]}
+{"kind":"action","code":122,"name":"SAT_ACTION_CAST_FREE_UNRESISTABLE_SPELL","syntax":"action_cast_free_unresistable_spell(object, number, object)","arguments":[{"type":"object","role":"caster"},{"type":"number","role":"spell"},{"type":"object","role":"target"}]}
+{"kind":"action","code":123,"name":"SAT_TOUCH_ART","syntax":"touch_art(number)","arguments":[{"type":"number","role":"art"}]}
+{"kind":"action","code":124,"name":"SAT_STOP_SCRIPT_EYE_CANDY","syntax":"stop_script_eye_candy(number, object)","arguments":[{"type":"number","role":"effect"},{"type":"object","role":"object"}]}
+{"kind":"action","code":125,"name":"SAT_REMOVE_SCRIPT_CALL","syntax":"remove_script_call(number, object)","arguments":[{"type":"number","role":"script"},{"type":"object","role":"attachee"}]}
+{"kind":"action","code":126,"name":"SAT_DESTROY_ITEM_NAMED","syntax":"destroy_item_named(number, object)","arguments":[{"type":"number","role":"item_name"},{"type":"object","role":"owner"}]}
+{"kind":"action","code":127,"name":"SAT_TOGGLE_ITEM_INVENTORY_DISPLAY","syntax":"toggle_item_inventory_display(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":128,"name":"SAT_HEAL_POISON","syntax":"heal_poison(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"amount"}]}
+{"kind":"action","code":129,"name":"SAT_START_SCHEMATIC_UI","syntax":"start_schematic_ui(object)","arguments":[{"type":"object","role":"object"}]}
+{"kind":"action","code":130,"name":"SAT_STOP_SPELL","syntax":"stop_spell(number, object)","arguments":[{"type":"number","role":"spell"},{"type":"object","role":"object"}]}
+{"kind":"action","code":131,"name":"SAT_QUEUE_SLIDE","syntax":"queue_slide(number)","arguments":[{"type":"number","role":"slide"}]}
+{"kind":"action","code":132,"name":"SAT_END_GAME_AND_PLAY_SLIDES","syntax":"end_game_and_play_slides()","arguments":[]}
+{"kind":"action","code":133,"name":"SAT_SET_ROTATION","syntax":"set_rotation(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"rotation"}]}
+{"kind":"action","code":134,"name":"SAT_SET_FACTION","syntax":"set_faction(object, number)","arguments":[{"type":"object","role":"object"},{"type":"number","role":"faction"}]}
+{"kind":"action","code":135,"name":"SAT_DRAIN_CHARGES","syntax":"drain_charges(number, object)","arguments":[{"type":"number","role":"quantity"},{"type":"object","role":"object"}]}
+{"kind":"action","code":136,"name":"SAT_CAST_UNRESISTABLE_SPELL","syntax":"cast_unresistable_spell(number, object)","arguments":[{"type":"number","role":"spell"},{"type":"object","role":"target"}]}
+{"kind":"action","code":137,"name":"SAT_ADJUST_STAT","syntax":"adjust_stat(number, object, number)","arguments":[{"type":"number","role":"stat"},{"type":"object","role":"character"},{"type":"number","role":"delta"}]}
+{"kind":"action","code":138,"name":"SAT_APPLY_UNRESISTABLE_DAMAGE","syntax":"apply_unresistable_damage(object, number, number)","arguments":[{"type":"object","role":"target"},{"type":"number","role":"amount"},{"type":"number","role":"damage_type"}]}
+{"kind":"action","code":139,"name":"SAT_SET_AUTOLEVEL_SCHEME","syntax":"set_autolevel_scheme(object, number)","arguments":[{"type":"object","role":"character"},{"type":"number","role":"scheme"}]}
+{"kind":"action","code":140,"name":"SAT_SET_DAY_STANDPOINT_EX","syntax":"set_day_standpoint_ex(object, number, number, number)","arguments":[{"type":"object","role":"npc"},{"type":"number","role":"x"},{"type":"number","role":"y"},{"type":"number","role":"encoded_map"}]}
+{"kind":"action","code":141,"name":"SAT_SET_NIGHT_STANDPOINT_EX","syntax":"set_night_standpoint_ex(object, number, number, number)","arguments":[{"type":"object","role":"npc"},{"type":"number","role":"x"},{"type":"number","role":"y"},{"type":"number","role":"encoded_map"}]}

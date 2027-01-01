@@ -610,7 +610,12 @@ pub fn community_notice(language: &str) -> String {
         "N’incluez pas de données personnelles dans le message. Aucun journal, fichier de sauvegarde ou identifiant de votre ordinateur n’est joint. La connexion nécessite votre adresse IP, mais le service ne la conserve pas dans ses journaux applicatifs.",
         "Keep personal information out of the message. No logs, saves or computer identifiers are attached. The connection requires your IP address, but the feedback service does not record it in application logs.",
     );
-    format!("{delivery}\r\n\r\n{privacy}")
+    let draft = localized(
+        language,
+        "Un message non envoyé reste uniquement sur cet ordinateur, sans l’adresse, jusqu’à ce que vous l’envoyiez ou l’effaciez.",
+        "An unsent message is kept only on this computer, without the address, until you send or clear it.",
+    );
+    format!("{delivery}\r\n\r\n{privacy}\r\n\r\n{draft}")
 }
 
 #[cfg(test)]

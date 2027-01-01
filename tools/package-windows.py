@@ -123,7 +123,7 @@ def house_files():
     spec.loader.exec_module(builder)
     with tempfile.TemporaryDirectory(prefix='arcanum-house-') as directory:
         target = Path(directory)
-        builder.build(json.loads((ROOT/'resources/house/catalog.json').read_text()), target)
+        builder.build(json.loads((ROOT/'resources/house/catalog.json').read_text(encoding='utf-8')), target)
         files = {}
         for path in target.rglob('*'):
             if not path.is_file():

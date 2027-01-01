@@ -1,4 +1,7 @@
-# Campaign projects
+# Campaign projects (legacy Qt editor)
+
+> These instructions apply to `worlded-explorer`. For `worlded-renaissance-v2`,
+> see the [current WorldEd guide](../tools/worlded-renaissance-v2/docs/users/scenarios.md).
 
 Open **Resources > Campaign…** to edit campaign resources. A campaign project is
 separate from a zone or house project. It stores only your overrides, together

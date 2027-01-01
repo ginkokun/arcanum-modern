@@ -49,7 +49,7 @@ set_property(SOURCE src/ui/modern_map_generator.c APPEND PROPERTY COMPILE_DEFINI
     "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,arcanum-ce>:ARCANUM_RUST_MAPS>")
 target_link_libraries(arcanum-ce PRIVATE "${map_library}")
 if(WIN32)
-    target_link_libraries(arcanum-ce PRIVATE ws2_32 userenv advapi32 bcrypt ntdll dbghelp)
+    target_link_libraries(arcanum-ce PRIVATE ws2_32 userenv advapi32 bcrypt ntdll dbghelp synchronization)
 elseif(APPLE)
     target_link_libraries(arcanum-ce PRIVATE "-framework Security" "-framework CoreFoundation")
 else()

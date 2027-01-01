@@ -1,4 +1,15 @@
-# Script editing
+# ScrEditor Renaissance
+
+Extract `worlded-renaissance-win.zip` and run `screditor-renaissance.exe`.
+Open scripts and dialogues directly or use a project folder. Start with the
+[user guide](../tools/screditor-renaissance/docs/users/README.md),
+[language reference](../tools/screditor-renaissance/docs/users/language.md)
+or [agent guide](../tools/screditor-renaissance/docs/agents/README.md).
+See [build instructions](worlded-build.md) for Windows, Linux and macOS.
+
+## Legacy Qt script editor
+
+The remaining sections describe the source-only `script-editor` program.
 
 Script Editor Renaissance edits Arcanum scripts and conversations without opening
 a map. It runs on Windows and Linux and shares its script editor and compiler with
@@ -8,13 +19,8 @@ on each row.
 
 ## Start a project
 
-On Windows, extract `worlded-renaissance-win.zip` and run `script-editor.exe`
-from the same folder as `worlded-explorer.exe`. The archive contains both editors,
-their shared runtime and this guide. Keep the libraries and plugin folders beside
-the executables. You can launch the script editor without opening WorldED.
-
-On Linux, build the `script-editor` target with the instructions below and run
-it from the build folder. It uses the Qt libraries installed for that build.
+Build `script-editor` using the [Qt instructions](worlded-build.md#legacy-qt-tools)
+and run it from the build folder.
 
 Choose **File > Open project folder** for a folder containing your scripts and
 dialogues. **Choose Arcanum installation** adds campaign resources to the library
@@ -318,13 +324,8 @@ ctest --test-dir build/worlded-linux -R script_editor --output-on-failure
 ```
 
 On Windows add `--config Release` to the build and `-C Release` to CTest.
-The script editor and its guide are included in `worlded-renaissance-win.zip`.
-Follow the Windows packaging steps in [Building WorldED](worlded-build.md) to
-produce that shared archive. The packager checks executable startup and the Qt
-platform plugin without the SDK on PATH.
 
 ## Companion editors
 
 The **Tools** menu opens WorldED or [ART Editor](art-editor.md) with the current
-Arcanum installation. All three editors use the same resource readers and ship
-together in the WorldED Windows package with one shared Qt runtime.
+Arcanum installation. Build the Qt tools in the same folder to use this menu.

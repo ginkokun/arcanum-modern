@@ -1050,6 +1050,11 @@ void map_paths(char** base_path_ptr, char** save_path_ptr)
 // 0x4102F0
 bool map_preprocess_mobile(const char* name)
 {
+    return map_build_mobiles(name, false);
+}
+
+bool map_build_mobiles(const char* name, bool refresh)
+{
     TigGuid guid;
     TigGuid file_guid;
     TigFile* stream;
@@ -1068,7 +1073,7 @@ bool map_preprocess_mobile(const char* name)
     strcat(path, name);
     map_obfuscate_name(&(path[5]));
 
-    if (tig_file_exists(path, NULL)) {
+    if (!refresh && tig_file_exists(path, NULL)) {
         stream = tig_file_fopen(path, "rb");
         if (stream == NULL) {
             tig_debug_printf("Error opening file %s\n", path);
@@ -1113,6 +1118,15 @@ bool map_preprocess_mobile(const char* name)
 
     for (index = 0; index < file_list.count; index++) {
         strcpy(pch, file_list.entries[index].path);
+        if (refresh) {
+            // A loose deletion marker masks an object inherited from a DAT.
+            char* ext = strrchr(pch, '.');
+            if (ext) {
+                strcpy(ext, ".del");
+                if (tig_file_exists(path, NULL)) continue;
+                strcpy(pch, file_list.entries[index].path);
+            }
+        }
         if (!objf_solitary_read(&obj, path)) {
             // FIXME: Leaking `stream`.
             tig_file_list_destroy(&file_list);

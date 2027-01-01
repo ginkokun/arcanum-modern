@@ -1,39 +1,105 @@
-name: WorldED explorer and formats
+name: WorldEd, ScrEditor and ART Editor
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - '.gitattributes'
       - 'tools/worlded/**'
-      - 'tools/script-editor/**'
+      - 'tools/worlded-renaissance-v2/**'
+      - 'source/src/game/obj.h'
+      - 'tools/world-updates/**'
+      - 'resources/world-updates/**'
+      - 'tests/test_world_updates.py'
+      - 'tests/world_updates_codec/**'
+      - 'shared/world_updates_*'
+      - 'tools/screditor-renaissance/**'
+      - 'tests/test_rust_editors.py'
+      - 'tests/test_worlded_windows_package.py'
+      - 'tools/package-worlded-windows.py'
+      - 'tools/build-rust.py'
+      - 'worlded-renaissance-guide.html'
+      - 'tests/test_worlded_v2_cli.py'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tools/build-uap.py'
       - 'examples/scripts/**'
       - 'tests/test_script_editor_cli.py'
       - 'tools/house/**'
       - 'resources/house/**'
       - 'tests/test_house_catalog.py'
-      - 'tests/test_house_export.py'
-      - 'tests/test_worlded.py'
-      - 'tests/test_worlded_gui.py'
       - '.github/workflows/worlded.yml'
   push:
     branches: [main]
     paths:
       - '.gitattributes'
       - 'tools/worlded/**'
-      - 'tools/script-editor/**'
+      - 'tools/worlded-renaissance-v2/**'
+      - 'source/src/game/obj.h'
+      - 'tools/world-updates/**'
+      - 'resources/world-updates/**'
+      - 'tests/test_world_updates.py'
+      - 'tests/world_updates_codec/**'
+      - 'shared/world_updates_*'
+      - 'tools/screditor-renaissance/**'
+      - 'tests/test_rust_editors.py'
+      - 'tests/test_worlded_windows_package.py'
+      - 'tools/package-worlded-windows.py'
+      - 'tools/build-rust.py'
+      - 'worlded-renaissance-guide.html'
+      - 'tests/test_worlded_v2_cli.py'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tools/build-uap.py'
       - 'examples/scripts/**'
       - 'tests/test_script_editor_cli.py'
       - 'tools/house/**'
       - 'resources/house/**'
       - 'tests/test_house_catalog.py'
-      - 'tests/test_house_export.py'
-      - 'tests/test_worlded.py'
-      - 'tests/test_worlded_gui.py'
       - '.github/workflows/worlded.yml'
 permissions:
   contents: read
 jobs:
-  explorer:
+  native-editors:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      WORLDED_TEST_PYTHON: python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev
+      - name: Build native Renaissance package reader
+        shell: bash
+        run: |
+          cmake -S tests/world_updates_codec -B build/editor-codec -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/editor-codec --config Release
+          codec=build/editor-codec/world-update-codec-check
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            codec=build/editor-codec/Release/world-update-codec-check.exe
+          fi
+          echo "WORLDED_TEST_CODEC=$GITHUB_WORKSPACE/$codec" >> "$GITHUB_ENV"
+      - run: cargo build --locked -p worlded-renaissance-v2 -p screditor-renaissance
+      - run: cargo test --locked -p worlded-renaissance-v2 -p screditor-renaissance
+      - run: python tests/test_worlded_v2_cli.py target/debug
+      - run: python tests/test_world_updates.py
+      - run: python -X utf8 tests/test_house_catalog.py
+      - run: python -X utf8 tests/test_worlded_windows_package.py
+      - run: python tests/test_script_editor_cli.py target/debug/screditor-renaissance${{ runner.os == 'Windows' && '.exe' || '' }}
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a python tests/test_rust_editors.py target/debug
+      - if: runner.os != 'Linux'
+        env:
+          WORLDED_TEST_MESA: ${{ runner.os == 'Windows' && '1' || '0' }}
+        run: python tests/test_rust_editors.py target/debug
+  art-editor:
     strategy:
       fail-fast: false
       matrix:
@@ -67,11 +133,7 @@ jobs:
         env:
           CXXFLAGS: ${{ runner.os == 'Linux' && '-Werror=misleading-indentation -Werror=c++20-compat' || '' }}
         run: cmake -S tools/worlded -B build/worlded -DCMAKE_BUILD_TYPE=Release -DWORLDED_BUILD_GUI=ON
-      - name: Build
-        run: cmake --build build/worlded --config Release --parallel 4
-      - name: Test
-        run: ctest --test-dir build/worlded -C Release --output-on-failure
-      - name: Test housing catalogue
-        env:
-          PYTHONUTF8: '1'
-        run: python tests/test_house_catalog.py
+      - name: Build ART Editor
+        run: cmake --build build/worlded --config Release --target art-editor art-editor-check --parallel 4
+      - name: Test ART Editor
+        run: ctest --test-dir build/worlded -C Release -R '^art_editor' --output-on-failure --no-tests=error

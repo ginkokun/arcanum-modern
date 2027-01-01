@@ -108,6 +108,40 @@ static bool push_key(const char* name, bool repeat)
     return false;
 }
 
+static bool push_button(const char* name, bool down)
+{
+    static const struct { const char* name; int button; } buttons[] = {
+        {"a", SDL_GAMEPAD_BUTTON_SOUTH}, {"b", SDL_GAMEPAD_BUTTON_EAST}, {"x", SDL_GAMEPAD_BUTTON_WEST}, {"y", SDL_GAMEPAD_BUTTON_NORTH},
+        {"lb", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}, {"rb", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER},
+        {"up", SDL_GAMEPAD_BUTTON_DPAD_UP}, {"down", SDL_GAMEPAD_BUTTON_DPAD_DOWN},
+        {"left", SDL_GAMEPAD_BUTTON_DPAD_LEFT}, {"right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
+    };
+    for (size_t i = 0; i < SDL_arraysize(buttons); ++i)
+        if (!strcmp(name, buttons[i].name)) {
+            SDL_Event e = {.gbutton = {.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP, .button = (Uint8)buttons[i].button, .down = down}};
+            return SDL_PushEvent(&e);
+        }
+    return false;
+}
+
+/* What the ring cannot come to from where it is. */
+static void report_reach(void)
+{
+    bool reached[ITEM_COUNT] = {0};
+    int queue[ITEM_COUNT], count = 0;
+    if (focus_item == NOTHING) return;
+    reached[queue[count++] = focus_item] = true;
+    for (int i = 0; i < count; ++i)
+        for (int way = 0; way < 4; ++way) {
+            int next = next_item(queue[i], way == 0 ? 1 : way == 1 ? -1 : 0, way == 2 ? 1 : way == 3 ? -1 : 0);
+            if (!reached[next]) reached[queue[count++] = next] = true;
+        }
+    printf("reached %d", count);
+    for (int i = 0; i < ITEM_COUNT; ++i)
+        if ((items[i].is & ENABLED) && !reached[i]) printf(", not %s", item_names[i]);
+    puts("");
+}
+
 static bool push_mouse(SDL_Window* window, SDL_EventType type, float x, float y)
 {
     SDL_Event e = {.type = type};
@@ -123,6 +157,19 @@ static bool push_mouse(SDL_Window* window, SDL_EventType type, float x, float y)
         e.button.y = y;
     }
     return SDL_PushEvent(&e);
+}
+
+/* As when the window comes to a desktop of this scale, with the title bar that it has at 200%. */
+static bool move_to(const char* desktop, SDL_Window* window)
+{
+    SDL_Rect work;
+    if (sscanf(desktop, "%f,%d,%d,%d,%d", &forced_scale, &work.x, &work.y, &work.w, &work.h) != 5) return false;
+    SDL_Rect area = launcher_client_area(work, 64, 16, 16, 16);
+    int units = first_size(area, forced_scale), w, h;
+    follow_display_scale(window, area);
+    if (!SDL_SyncWindow(window) || !update_layout(window) || !SDL_GetWindowSize(window, &w, &h)) return false;
+    printf("window %d by %d, %d by %d units, would open at %d by %d\n", w, h, canvas_w, canvas_h, 45 * units, 31 * units);
+    return true;
 }
 
 static bool check_step(const char* step, const char** path, SDL_Window* window)
@@ -142,6 +189,19 @@ static bool check_step(const char* step, const char** path, SDL_Window* window)
     else if (!strcmp(name, "width") && value) printf("width %.2f\n", text_width(BOOK, TEXT, value));
     else if (!strcmp(name, "wait") && value) SDL_Delay((Uint32)atoi(value));
     else if (!strcmp(name, "stage")) printf("stage %u\n", (unsigned)stage_due);
+    else if (!strcmp(name, "reach")) report_reach();
+    else if (!strcmp(name, "pad") && value) return push_button(value, true) && push_button(value, false);
+    else if (!strcmp(name, "hold") && value) return push_button(value, true);
+    else if (!strcmp(name, "let-go") && value) return push_button(value, false);
+    else if ((!strcmp(name, "stick") || !strcmp(name, "scroll")) && value) {
+        SDL_GamepadAxis axis = *name == 's' && name[1] == 'c' ? SDL_GAMEPAD_AXIS_RIGHTY : SDL_GAMEPAD_AXIS_LEFTY;
+        SDL_Event e = {.gaxis = {.type = SDL_EVENT_GAMEPAD_AXIS_MOTION, .axis = (Uint8)axis, .value = (Sint16)atoi(value)}};
+        return SDL_PushEvent(&e);
+    } else if (!strcmp(name, "unplug")) {
+        SDL_Event e = {.gdevice = {.type = SDL_EVENT_GAMEPAD_REMOVED}};
+        return SDL_PushEvent(&e);
+    } else if (!strcmp(name, "message")) printf("message %s\n", feedback_text);
+    else if (!strcmp(name, "ring")) printf("ring %s\n", !ring_shown ? "hidden" : focus_item == NOTHING ? "nothing" : item_names[focus_item]);
     else if (!strcmp(name, "focus")) puts(focus_item == NOTHING ? "focus nothing" : item_names[focus_item]);
     else if (!strcmp(name, "text"))
         printf("text line %d of %d, %d in view, %.0f wide\n", news.top, news.count, flow_rows(&news, news.top), news.box.w);
@@ -152,6 +212,7 @@ static bool check_step(const char* step, const char** path, SDL_Window* window)
                 items[i].r.w, items[i].r.h, items[i].is & ENABLED ? "on" : "off");
     } else if (!strcmp(name, "size") && value && sscanf(value, "%dx%d", &w, &h) == 2)
         return SDL_SetWindowSize(window, w, h) && SDL_SyncWindow(window) && update_layout(window);
+    else if (!strcmp(name, "desktop") && value) return move_to(value, window);
     else if (!strcmp(name, "key") && value) return push_key(value, false);
     else if (!strcmp(name, "held") && value) return push_key(value, true);
     else if (!strcmp(name, "type") && value) {
@@ -186,6 +247,8 @@ static int run_check(int argc, char** argv, SDL_Window* window)
         read_state(path);
         if (!state) return 1;
         watch_cards(window);
+        keep_draft(false);
+        pad_tick();
         if (!handle_events(path, window)) break;
     }
     fflush(stdout);

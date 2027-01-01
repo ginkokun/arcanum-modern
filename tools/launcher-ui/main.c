@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "window_fit.h"
 #include "paint.h"
 #include "notes.h"
 
@@ -39,7 +40,7 @@ static const char* const default_labels[LABEL_COUNT][3] = {
     {"Feedbacks", "Feedbacks", "Opiniones"},
     {"Remove", "Retirer", "Quitar"},
     {"Refresh", "Actualiser", "Actualizar lista"},
-    {"Older releases on GitHub", "Versions plus anciennes sur GitHub", "Versiones anteriores en GitHub"},
+    {"Older releases on GitHub", "Anciennes versions sur GitHub", "Versiones anteriores en GitHub"},
     {"Send", "Envoyer", "Enviar"},
     {"Privacy", "Confidentialité", "Privacidad"},
     {"You like it? Star it on GitHub!", "Ça vous plaît ? Une étoile sur GitHub !", "¿Te gusta? ¡Dale una estrella en GitHub!"},
@@ -52,6 +53,7 @@ static struct {
     char* data; // All strings below are parts of it.
     const char *play, *first, *second, *caption, *name, *selected;
     const char *again, *again_command; // The key beside the lines of a failure.
+    const char* draft;                 // Of the message, from the last time.
     const char *improvements, *release_notes, *notes_title, *languages, *auto_start;
     const char *news, *news_styles, *movies;
     const char* questions;           // How many are open. A launcher that says it takes answers by name.
@@ -193,7 +195,8 @@ static void read_extra(char* data)
             extra.name = field[2];
             extra.selected = field[3];
             extra.can_choose = *field[4] == '1';
-        } else if (!strcmp(name, "improvements") && count == 2) extra.improvements = field[1];
+        } else if (!strcmp(name, "draft") && count == 2) extra.draft = field[1];
+        else if (!strcmp(name, "improvements") && count == 2) extra.improvements = field[1];
         else if (!strcmp(name, "release-notes") && count == 3) {
             extra.release_notes = field[1];
             extra.notes_title = field[2];
@@ -272,10 +275,22 @@ static int focus_item = PLAY;
 static bool ring_shown;             // Since the keyboard was used to move.
 static float mouse_x = -1, mouse_y = -1;
 static bool mouse_down;
+static struct {
+    SDL_Gamepad* device;
+    SDL_JoystickID id;
+    bool shown;                  // Its buttons are drawn, from the first use until it is gone.
+    bool swapped;                // A is on the right.
+    bool waits;                  // The ring had to leave Play, and comes back.
+    bool answered;               // It was on Install or Try again, which has been pressed.
+    Uint32 x_does;
+    Uint64 ready, pressed, moved, again, x_since;
+    int way_x, way_y, held_x, held_y;
+    float stick_x, stick_y, scroll, rest;
+} pad;
 
-static Flow news, card_text[CARD_COUNT], list_note;
-enum { NEWS_FLOW, FLOW_COUNT = 1 + CARD_COUNT };
-static Flow* flows[FLOW_COUNT] = {&news, &card_text[HD_CARD], &card_text[PATCH_CARD]};
+static Flow news, card_text[CARD_COUNT], list_note, privacy;
+enum { NEWS_FLOW, PRIVACY_FLOW = 1 + CARD_COUNT, FLOW_COUNT };
+static Flow* flows[FLOW_COUNT] = {&news, &card_text[HD_CARD], &card_text[PATCH_CARD], &privacy};
 static SDL_FRect flow_wells[FLOW_COUNT];
 
 static const float TEXT = 15.2f, CARD_TEXT = 14.6f;
@@ -284,7 +299,7 @@ enum { INK = 0xecd8b1, NEWS_INK = 0xdfcdb5, GOLD = 0xc9ac78, BRIGHT = 0xfff0ce, 
 static struct {
     float left, right, top, bottom, line; // `line` is the top of the last line.
     SDL_FRect state, groove, content, title, hint, label, cards[CARD_COUNT], list;
-    float big; // The letters of Play.
+    float big, tabs_end; // The letters of Play; the right end of the tabs.
 } at;
 
 static char feedback_text[8001], feedback_email[1025];
@@ -451,14 +466,20 @@ static void arrange(void)
     fit_note();
     y += key.h + 6;
     at.state = (SDL_FRect){at.left, y, w, 40};
-    if (extra.again) put_item(AGAIN, (SDL_FRect){at.right - 160, y + 5, 160, 30}, true);
+    if (extra.again) {
+        float again_w = SDL_max(160.f, pad.shown ? SDL_ceilf(text_width(BOOK, TEXT, extra.again)) + 52 : 0);
+        put_item(AGAIN, (SDL_FRect){at.right - again_w, y + 5, again_w, 30}, true);
+    }
     y += 42;
     at.groove = (SDL_FRect){middle - key.w / 2 - 40, y, key.w + 80, 7};
     y += 11;
 
-    x = at.left;
+    // The signs of the two shoulder buttons stand at both ends of the tabs.
+    const float sign = pad.shown ? 34 : 0, close = pad.shown ? 12 : 0;
+    x = at.left + sign;
     const struct { enum Item item; const char* label; float least, more; } tabs[] = {
-        {NEWS, chrome_label(LABEL_NEWS), 140, 28}, {IMPROVEMENTS, improvements_label(), 186, 53}, {FEEDBACKS, chrome_label(LABEL_FEEDBACKS), 140, 28},
+        {NEWS, chrome_label(LABEL_NEWS), pad.shown ? 130 : 140, 28 - close}, {IMPROVEMENTS, improvements_label(), pad.shown ? 168 : 186, 53 - close},
+        {FEEDBACKS, chrome_label(LABEL_FEEDBACKS), 140, 28 - close},
     };
     for (size_t i = 0; i < SDL_arraysize(tabs); ++i) {
         if (tabs[i].item == IMPROVEMENTS && !has_improvements()) continue;
@@ -466,6 +487,8 @@ static void arrange(void)
         put_item(tabs[i].item, (SDL_FRect){x, y, tab_w, 30}, true);
         x += tab_w;
     }
+    at.tabs_end = x;
+    x += sign;
     at.title = (SDL_FRect){x + 10, y, at.right - x - 10, 30};
     if (view() == NEWS_VIEW) put_item(RELEASES, at.title, true);
     y += 34;
@@ -497,17 +520,21 @@ static void arrange(void)
             put_item(MOVIE + n, (SDL_FRect){r.x + 12 + each * n, r.y + r.h - 85, each, 36}, true);
         }
     }
-    if (view() == FEEDBACK_VIEW) {
+    if (view() != FEEDBACK_VIEW) flow_set(&privacy, NULL, NULL);
+    else {
         float low = c.y + c.h - 88;
         bool can_send = community_available && !community_busy;
-        put_item(MESSAGE, (SDL_FRect){c.x, c.y, w, c.h - 92}, true);
+        bool reads = privacy.text != NULL;
+        if (!reads) put_item(MESSAGE, (SDL_FRect){c.x, c.y, w, c.h - 92}, true);
         const char* label = strchr(state_notes, '\n');
         float label_w = 8 + SDL_clamp(SDL_ceilf(text_width(BOOK, TEXT, label ? label + 1 : "")), 272.f, 302.f);
-        put_item(EMAIL, (SDL_FRect){c.x + label_w, low, w - label_w, 28}, true);
+        if (!reads) put_item(EMAIL, (SDL_FRect){c.x + label_w, low, w - label_w, 28}, true);
         at.hint = (SDL_FRect){c.x, low + 29, w, 24};
         put_item(SEND, (SDL_FRect){c.x + w - 210, low + 54, 210, 34}, can_send);
         put_item(PRIVACY, (SDL_FRect){c.x, low + 56, 192, 30}, true);
         put_item(STAR, (SDL_FRect){c.x + 202, low + 56, 342, 30}, true);
+        flow_wells[PRIVACY_FLOW] = (SDL_FRect){c.x, c.y, w, c.h - 42};
+        flow_fit(&privacy, (SDL_FRect){c.x + 14, c.y + 7, w - 48, c.h - 56}, TEXT, TEXT * LINE_HEIGHT);
     }
     if (view() == LANGUAGES_VIEW) {
         static const float widths[] = {64, 64, 222, 164, 222};
@@ -526,9 +553,20 @@ static void arrange(void)
     if (focus_item != NOTHING && !items[focus_item].is) {
         // A letter typed for a field that is gone must not press anything, nor a second press of Install.
         bool nothing = focus_item == AGAIN || focus_item == MESSAGE || focus_item == EMAIL || (focus_item >= MOVIE && focus_item <= PATCH_ONLY);
-        focus_item = nothing ? NOTHING : PLAY;
-        ring_shown = false;
+        // With a controller the ring finds its place in place_ring().
+        pad.answered = focus_item == AGAIN || (focus_item >= INSTALL && focus_item <= PATCH_ONLY);
+        pad.waits |= pad.answered;
+        focus_item = nothing || pad.shown ? NOTHING : PLAY;
+        ring_shown &= pad.shown;
     }
+}
+
+static int open_questions(void)
+{
+    if (extra.questions) return atoi(extra.questions);
+    int asked = 0;
+    for (int i = 0; i < CARD_COUNT; ++i) asked += extra.cards[i].button && *extra.cards[i].button;
+    return asked;
 }
 
 static Uint32 checksum(const char* data)
@@ -618,7 +656,10 @@ static void read_state(const char* path)
         focus_item = LANGUAGE;
     }
     // The question of an older launcher turns this box into its Install key.
-    if (next_offer && !offer && !extra.data && focus_item == AUTO_START) focus_item = PLAY;
+    if (next_offer && !offer && !extra.data && focus_item == AUTO_START) {
+        focus_item = PLAY;
+        pad.moved = SDL_GetTicks();
+    }
     percent = next_percent;
     offer = next_offer;
     packs_tab = next_tab == 2;
@@ -975,9 +1016,16 @@ static void draw_lines(SDL_FRect r, float size, float pitch, const char* text, S
     }
 }
 
+/* Without its caption. */
+static SDL_FRect language_field(void)
+{
+    SDL_FRect r = items[LANGUAGE].r;
+    return (SDL_FRect){r.x, r.y + 19, r.w, r.h - 19};
+}
+
 static void draw_language(void)
 {
-    SDL_FRect r = items[LANGUAGE].r, field = {r.x, r.y + 19, r.w, r.h - 19};
+    SDL_FRect r = items[LANGUAGE].r, field = language_field();
     char caption[256] = "", name[256];
     if (extra.name) {
         snprintf(caption, sizeof(caption), "%s:", extra.caption);
@@ -996,11 +1044,19 @@ static void draw_language(void)
         enum Piece icon = picker_pending ? ICON_CROSS : picker_tab ? ICON_UP : ICON_DOWN;
         draw_piece(icon, (SDL_FRect){field.x + field.w - 22, field.y + field.h / 2 - 6, 12, 12});
         room -= 20;
+        if (pad.shown && !picker_pending) {
+            draw_button(field.x + 9 + room - 24, field.y + field.h / 2 - 12, "Y");
+            room -= 33;
+        }
     }
     if (picker_pending) {
         float w = SDL_min(text_width(BOOK, TEXT, picker_cancel), field.w * .6f);
         text_in((SDL_FRect){field.x + 9 + room - w, field.y, w, field.h}, BOOK, TEXT, picker_cancel, color(0xffd99a), RIGHT);
         room -= w + 8;
+        if (pad.shown) {
+            draw_button(field.x + 9 + room - 24, field.y + field.h / 2 - 12, "X");
+            room -= 32;
+        }
     }
     float size = fitted(BOOK, TEXT, name, room);
     if (size < 13.95f) {
@@ -1028,7 +1084,13 @@ static void draw_status(void)
     bool two = *second != 0;
     if (extra.again) {
         SDL_FRect key = items[AGAIN].r;
-        draw_key(key, extra.again, pointed_at(AGAIN) ? BRIGHT : 0xffd99a, false, pointed_at(AGAIN));
+        SDL_Color ink = color(pointed_at(AGAIN) ? BRIGHT : 0xffd99a);
+        draw_key(key, "", 0, false, pointed_at(AGAIN));
+        if (pad.shown && !picker_pending) {
+            float x = key.x + (key.w - 24 - text_width(BOOK, TEXT, extra.again)) / 2;
+            draw_button(x - 8, key.y + 3, "X");
+            text_in((SDL_FRect){x + 24, key.y, key.x + key.w - x - 24, key.h}, BOOK, TEXT, extra.again, ink, LEFT);
+        } else text_in((SDL_FRect){key.x + 6, key.y, key.w - 12, key.h}, BOOK, TEXT, extra.again, ink, CENTER);
         // In the middle of the window, if there is room beside the key.
         float widest = SDL_max(text_width(BOOK, TEXT, first), two ? text_width(BOOK, TEXT, second) : 0), side = r.w - status_width();
         r.w -= side;
@@ -1150,10 +1212,9 @@ static void draw_message(SDL_FRect r, bool focused)
     SDL_SetRenderClipRect(renderer, NULL);
 }
 
-static void draw_feedback(void)
+static void draw_email(void)
 {
     SDL_FRect r = items[EMAIL].r;
-    draw_message(items[MESSAGE].r, focus_item == MESSAGE);
     const char* label = state_notes ? strchr(state_notes, '\n') : NULL;
     text_in((SDL_FRect){at.left, r.y, r.x - at.left - 8, r.h}, BOOK, TEXT, label ? label + 1 : "", color(INK), LEFT);
     draw_well(r, focus_item == EMAIL);
@@ -1164,9 +1225,21 @@ static void draw_feedback(void)
     if (focus_item == EMAIL) fill((SDL_FRect){x + length, r.y + 6, 1.5f, 17}, color(0xf1ce9f));
     SDL_SetRenderClipRect(renderer, NULL);
     text_in(at.hint, BOOK, TEXT, state_notes ? state_notes : "", color(MUTED), LEFT);
+}
+
+static void draw_feedback(void)
+{
+    if (privacy.text) {
+        draw_well(flow_wells[PRIVACY_FLOW], false);
+        draw_flow(&privacy, color(NEWS_INK));
+        draw_rod(&privacy, flow_wells[PRIVACY_FLOW]);
+    } else {
+        draw_message(items[MESSAGE].r, focus_item == MESSAGE);
+        draw_email();
+    }
     bool can_send = (items[SEND].is & ENABLED) != 0;
     draw_plaque(items[SEND].r, PLAQUE, 17, chrome_label(LABEL_SEND), color(!can_send ? MUTED : pointed_at(SEND) ? RED : KEY_INK));
-    draw_small_key(PRIVACY, chrome_label(LABEL_PRIVACY), false);
+    draw_small_key(PRIVACY, chrome_label(LABEL_PRIVACY), privacy.text != NULL);
     draw_small_key(STAR, chrome_label(LABEL_GITHUB), false);
 }
 
@@ -1215,8 +1288,10 @@ static void watch_cards(SDL_Window* window)
     }
 }
 
+static void keep_draft(bool now);
 static void press_play(void)
 {
+    keep_draft(true);
     if (!extra.questions) {
         action("play");
         return;
@@ -1241,12 +1316,16 @@ static void draw(void)
 {
     draw_stage(SDL_GetTicks() / 1000.);
     draw_play();
+    if (pad.shown && ring_shown && focus_item == PLAY && playable && !picker_tab)
+        draw_button(items[PLAY].r.x - 36, items[PLAY].r.y + items[PLAY].r.h / 2 - 12, "A");
     draw_language();
     draw_status();
-    int asked = 0;
-    if (extra.questions) asked = atoi(extra.questions);
-    else for (int i = 0; i < CARD_COUNT; ++i) asked += extra.cards[i].button && *extra.cards[i].button;
+    int asked = open_questions();
     enum View shown = view();
+    if (pad.shown) {
+        draw_button(at.left, items[NEWS].r.y + 3, "LB");
+        draw_button(at.tabs_end, items[NEWS].r.y + 3, "RB");
+    }
     draw_tab(items[NEWS].r, chrome_label(LABEL_NEWS), shown == NEWS_VIEW, pointed_at(NEWS), 0);
     if (has_improvements())
         draw_tab(items[IMPROVEMENTS].r, improvements_label(), shown == IMPROVEMENTS_VIEW, pointed_at(IMPROVEMENTS), asked);
@@ -1276,9 +1355,9 @@ static void draw(void)
     draw_last_line();
     draw_picker();
     // A frame around a key that cannot be pressed would mislead.
-    if (ring_shown && !picker_tab && focus_item != NOTHING && focus_item != MESSAGE && focus_item != EMAIL
+    if (ring_shown && !picker_tab && focus_item != NOTHING && (pad.shown || (focus_item != MESSAGE && focus_item != EMAIL))
         && (items[focus_item].is & ENABLED))
-        draw_ring(items[focus_item].r, 2);
+        draw_ring(focus_item == LANGUAGE ? language_field() : items[focus_item].r, focus_item == LANGUAGE ? -1 : 2);
 }
 
 /* ---- The mouse and the keyboard ---- */
@@ -1293,8 +1372,34 @@ static void write_hex(const char* field)
     for (const unsigned char* p = (const unsigned char*)field; *p; ++p) printf("%02x", *p);
 }
 
+/* The launcher keeps the text for the next time, if it says so. `now`: before something ends the window. */
+static void keep_draft(bool now)
+{
+    static char kept[sizeof(feedback_text)], last[sizeof(feedback_text)];
+    static Uint64 changed;
+    static bool begun;
+    if (!extra.draft) return;
+    if (!begun) {
+        begun = true;
+        if (!*feedback_text) SDL_utf8strlcpy(feedback_text, extra.draft, sizeof(feedback_text));
+        SDL_strlcpy(kept, feedback_text, sizeof(kept));
+        SDL_strlcpy(last, kept, sizeof(last));
+    }
+    if (strcmp(last, feedback_text)) {
+        SDL_strlcpy(last, feedback_text, sizeof(last));
+        changed = SDL_GetTicks();
+    }
+    if (!strcmp(kept, feedback_text) || (!now && SDL_GetTicks() - changed < 500)) return;
+    SDL_strlcpy(kept, feedback_text, sizeof(kept));
+    fputs("draft:", stdout);
+    write_hex(feedback_text);
+    puts("");
+    fflush(stdout);
+}
+
 static void send_feedback(void)
 {
+    keep_draft(true);
     fputs("feedback:", stdout);
     write_hex(feedback_text);
     if (*feedback_email) {
@@ -1305,18 +1410,22 @@ static void send_feedback(void)
     fflush(stdout);
 }
 
-static void show_privacy(const char* path, SDL_Window* window)
+/* In the place of the message, and away with the next press. A box of the system could not be
+ * closed with a controller. */
+static void show_privacy(const char* path)
 {
-    char* notice = load_beside(path, ".privacy", 65535);
-    if (!notice || (SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN)) {
-        SDL_free(notice);
-        return;
+    char* notice = privacy.text ? NULL : load_beside(path, ".privacy", 65535);
+    if (notice) {
+        char* to = notice;
+        for (const char* from = notice; *from; ++from)
+            if (*from != '\r') *to++ = *from;
+        *to = 0;
     }
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, chrome_label(LABEL_PRIVACY), notice, window);
-    SDL_free(notice);
+    flow_set(&privacy, notice, NULL);
+    arrange();
 }
 
-static void press(int item, const char* path, SDL_Window* window)
+static void press(int item, const char* path)
 {
     static const char* const pack_actions[] = {"previous", "next", "apply", "remove", "refresh"};
     if (item < 0 || !(items[item].is & ENABLED)) return;
@@ -1333,8 +1442,12 @@ static void press(int item, const char* path, SDL_Window* window)
     case FEEDBACKS: action("feedback"); break;
     case RELEASES: action("releases"); break;
     case MESSAGE: case EMAIL: break;
-    case SEND: send_feedback(); break;
-    case PRIVACY: show_privacy(path, window); break;
+    case SEND:
+        // What becomes of it is told where the privacy text is.
+        if (privacy.text) show_privacy(path);
+        send_feedback();
+        break;
+    case PRIVACY: show_privacy(path); break;
     case STAR: action("github"); break;
     case AUTO_START: action(extra.data ? "auto-start" : "auto"); break;
     default:
@@ -1428,7 +1541,11 @@ static void append_feedback(const char* input)
     size_t capacity = focus_item == EMAIL ? sizeof(feedback_email) : sizeof(feedback_text);
     size_t n = strlen(field), add = strlen(input);
     if (focus_item == EMAIL && strpbrk(input, "\r\n")) return;
-    if (add < capacity - n) memcpy(field + n, input, add + 1);
+    if (add >= capacity - n) return;
+    // Windows pastes two characters for the end of a line.
+    for (; *input; ++input)
+        if (*input != '\r') field[n++] = *input;
+    field[n] = 0;
 }
 
 static bool feedback_event(const SDL_Event* event)
@@ -1471,7 +1588,7 @@ static bool feedback_event(const SDL_Event* event)
 static Flow* scrolled_flow(bool pointed)
 {
     if (view() == NEWS_VIEW || view() == LANGUAGES_VIEW) return &news;
-    if (view() != IMPROVEMENTS_VIEW) return NULL;
+    if (view() == FEEDBACK_VIEW) return privacy.text ? &privacy : NULL;
     Flow* found = NULL;
     for (int i = 0; i < CARD_COUNT; ++i) {
         if (pointed && inside(at.cards[i], mouse_x, mouse_y)) return &card_text[i];
@@ -1484,7 +1601,7 @@ static bool scroll_event(const SDL_Event* event)
 {
     if (picker_tab) return false;
     for (int i = 0; i < FLOW_COUNT; ++i) {
-        bool shown = i == NEWS_FLOW ? view() == NEWS_VIEW || view() == LANGUAGES_VIEW : view() == IMPROVEMENTS_VIEW;
+        bool shown = i == NEWS_FLOW ? view() == NEWS_VIEW || view() == LANGUAGES_VIEW : view() == (i == PRIVACY_FLOW ? FEEDBACK_VIEW : IMPROVEMENTS_VIEW);
         if ((shown || event->type == SDL_EVENT_MOUSE_BUTTON_UP) && flow_event(flows[i], flow_wells[i], event)) return true;
     }
     Flow* f = scrolled_flow(event->type == SDL_EVENT_MOUSE_WHEEL);
@@ -1504,7 +1621,7 @@ static bool scroll_event(const SDL_Event* event)
 }
 
 // False when the window closes.
-static bool window_event(const SDL_Event* event, const char* path, SDL_Window* window)
+static bool window_event(const SDL_Event* event, const char* path)
 {
     switch (event->type) {
     case SDL_EVENT_MOUSE_MOTION:
@@ -1523,32 +1640,56 @@ static bool window_event(const SDL_Event* event, const char* path, SDL_Window* w
     default: break;
     }
     if (scroll_event(event) || language_event(event) || feedback_event(event)) return true;
+    if (privacy.text && event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_ESCAPE) {
+        show_privacy(path);
+        return true;
+    }
     if (event->type == SDL_EVENT_QUIT || (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_ESCAPE)) {
         if (!closable) return true;
+        keep_draft(true);
         action("quit");
         return false;
     }
     if (event->type == SDL_EVENT_MOUSE_BUTTON_UP && event->button.button == SDL_BUTTON_LEFT) {
-        press(item_at(event->button.x, event->button.y), path, window);
+        press(item_at(event->button.x, event->button.y), path);
     } else if (event->type == SDL_EVENT_KEY_DOWN) {
         if (event->key.key == SDLK_TAB) move_focus(event->key.mod & SDL_KMOD_SHIFT ? -1 : 1);
         // A held key never presses again.
         else if ((event->key.key == SDLK_RETURN || event->key.key == SDLK_SPACE) && !event->key.repeat)
-            press(focus_item, path, window);
+            press(focus_item, path);
     }
     return true;
 }
+
+#include "pad.h"
 
 /* ---- The window ---- */
 static bool stage_ready;
 static Uint64 stage_due; // When the table and the board are painted for a new size.
 
-// Window points keep the text at a stable size across Retina and standard
-// displays. Only scale down when the original layout cannot fit.
+enum { COMFORTABLE = 26, SMALL = 20, SMALLEST = 14 }; // Times 45 by 31.
+
+/* SDL sizes a window in points on macOS and Wayland, and in pixels on Windows and X11, where the
+ * desktop scale (150%, 200%) is left to the application. Window units for each unit of the
+ * launcher: 1 wherever the system already scales. */
+static float forced_scale; // A check chooses it.
+static float window_scale(SDL_Window* window)
+{
+    if (forced_scale > 0) return forced_scale;
+    float points = SDL_GetWindowPixelDensity(window);
+    float scale = points > 0 ? SDL_GetWindowDisplayScale(window) / points : 1;
+    return SDL_max(scale, 1);
+}
+
+// Launcher units keep the text at a stable size across Retina, scaled and
+// standard displays. Only scale down when the original layout cannot fit.
 static bool update_layout(SDL_Window* window)
 {
     int w, h;
     if (!SDL_GetWindowSize(window, &w, &h)) return false;
+    float scale = window_scale(window);
+    w = (int)(w / scale + .5f);
+    h = (int)(h / scale + .5f);
     int width = SDL_max(900, SDL_min(w, (h * 45 + 15) / 31));
     int height = (width * 31 + 22) / 45;
     if (!SDL_SetRenderLogicalPresentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX)) return false;
@@ -1571,6 +1712,44 @@ static bool update_layout(SDL_Window* window)
     set_stage();
     arrange();
     return true;
+}
+
+static SDL_Rect window_area(SDL_Window* window)
+{
+    SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    SDL_Rect work;
+    if (!SDL_GetDisplayUsableBounds(display, &work) && !SDL_GetDisplayBounds(display, &work))
+        work = (SDL_Rect){0, 0, 1000, 760};
+    int top, left, bottom, right;
+    SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
+    return launcher_client_area(work, top, left, bottom, right);
+}
+
+/* The size that was asked for is remembered only while there is no room for it. A size that the
+ * player chooses on the smaller display replaces it with the next move. */
+static float layout_scale = 1;
+static SDL_Point shrunk;
+static SDL_FPoint preferred;
+static void follow_display_scale(SDL_Window* window, SDL_Rect area)
+{
+    float scale = window_scale(window);
+    SDL_Rect current = {0};
+    if (!SDL_GetWindowSize(window, &current.w, &current.h)) return;
+    if (current.w != shrunk.x || current.h != shrunk.y) {
+        if (scale == layout_scale && current.w <= area.w && current.h <= area.h) return;
+        preferred = (SDL_FPoint){current.w / layout_scale, current.h / layout_scale};
+    }
+    bool placed = SDL_GetWindowPosition(window, &current.x, &current.y);
+    SDL_Point wanted = {(int)(preferred.x * scale + .5f), (int)(preferred.y * scale + .5f)};
+    SDL_Rect next = launcher_fit_window(current, wanted, area);
+    int minimum = SDL_min(next.w / 45, (int)(SMALLEST * scale));
+    if (!SDL_SetWindowMinimumSize(window, 45 * minimum, 31 * minimum) || !SDL_SetWindowSize(window, next.w, next.h)) {
+        SDL_Log("Window scale: %s", SDL_GetError());
+        return;
+    }
+    shrunk = next.w != wanted.x || next.h != wanted.y ? (SDL_Point){next.w, next.h} : (SDL_Point){0};
+    layout_scale = scale;
+    if (placed) SDL_SetWindowPosition(window, next.x, next.y);
 }
 
 /* While the window changes its size, the last picture of the board is stretched. */
@@ -1626,11 +1805,10 @@ static bool game_mode(void)
     return (desktop && !SDL_strcasecmp(desktop, "gamescope")) || SDL_getenv("GAMESCOPE_WAYLAND_DISPLAY") || SDL_getenv("SteamGamepadUI");
 }
 
-static int first_size(SDL_Rect usable)
+static int first_size(SDL_Rect area, float scale)
 {
-    enum { COMFORTABLE = 26, SMALL = 20 };
-    int units = SDL_min((usable.w - 20) / 45, (usable.h - 60) / 31);
-    return units >= COMFORTABLE && !game_mode() ? COMFORTABLE : SDL_clamp(units, 1, SMALL);
+    int units = SDL_min(area.w / 45, area.h / 31), comfortable = (int)(COMFORTABLE * scale);
+    return units >= comfortable && !game_mode() ? comfortable : SDL_min(units, (int)(SMALL * scale));
 }
 
 // False when the window closes, or cannot be drawn any more.
@@ -1638,7 +1816,9 @@ static bool handle_events(const char* path, SDL_Window* window)
 {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
-        if (event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+        bool moved = event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED;
+        if (moved && !forced_scale) follow_display_scale(window, window_area(window));
+        if (moved || event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
             if (!update_layout(window)) return false;
             continue;
         }
@@ -1653,7 +1833,7 @@ static bool handle_events(const char* path, SDL_Window* window)
             continue;
         }
         SDL_ConvertEventToRenderCoordinates(renderer, &event);
-        if (!window_event(&event, path, window)) return false;
+        if (!pad_event(&event, path, window) && !window_event(&event, path)) return false;
     }
     return true;
 }
@@ -1671,16 +1851,26 @@ int main(int argc, char** argv)
         fprintf(stderr, "%s\n", SDL_GetError());
         return 1;
     }
-    SDL_Rect usable = {0, 0, 1000, 760};
-    SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable);
-    // Whole multiples of 45:31, from 900 by 620 logical units.
-    int units = check ? 20 : first_size(usable);
-    SDL_Window* window = SDL_CreateWindow("Arcanum Renaissance", 45 * units, 31 * units,
-        SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE | (check ? SDL_WINDOW_HIDDEN : 0));
+    // The desktop scale is known once the window exists: it gets its size before it is shown.
+    SDL_Window* window = SDL_CreateWindow("Arcanum Renaissance", 45 * SMALL, 31 * SMALL,
+        SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
     if (!window) return 1;
+    if (check) forced_scale = 1;
+    layout_scale = window_scale(window);
+    SDL_Rect area = window_area(window);
+    // Whole multiples of 45:31, from 900 by 620 logical units.
+    int units = check ? SMALL : first_size(area, layout_scale);
+    if (units < (int)(SMALL * layout_scale)) {
+        shrunk = (SDL_Point){45 * units, 31 * units};
+        preferred = (SDL_FPoint){45 * SMALL, 31 * SMALL};
+    }
+    if (units != SMALL) {
+        if (!SDL_SetWindowSize(window, 45 * units, 31 * units)) SDL_Log("Window size: %s", SDL_GetError());
+        SDL_SetWindowPosition(window, area.x + (area.w - 45 * units) / 2, area.y + (area.h - 31 * units) / 2);
+    }
     const float ratio = 45.f / 31.f;
     if (!SDL_SetWindowAspectRatio(window, ratio, ratio)) SDL_Log("Window aspect: %s", SDL_GetError());
-    int minimum = SDL_min(units, 14);
+    int minimum = SDL_min(units, (int)(SMALLEST * layout_scale));
     SDL_SetWindowMinimumSize(window, 45 * minimum, 31 * minimum);
     renderer = SDL_CreateRenderer(window, NULL);
     if (!renderer) return 1;
@@ -1693,6 +1883,7 @@ int main(int argc, char** argv)
     load_pictures(argv[3]);
     if (check && !signs.rgba) return 1;
     if (!update_layout(window)) return 1;
+    if (!check) SDL_ShowWindow(window);
     /* The launcher suggests a movie size for this screen. */
     const SDL_DisplayMode* mode = check ? NULL : SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window));
     if (mode) {
@@ -1705,10 +1896,18 @@ int main(int argc, char** argv)
     do {
         read_state(argv[1]);
         if (state) {
+            keep_draft(false);
+            pad_tick();
             update_stage(false);
             draw();
             SDL_RenderPresent(renderer);
             watch_cards(window);
+            // The first picture does not wait for it, and without it the launcher works as well.
+            static bool asked;
+            if (!asked) {
+                asked = true;
+                pad_start();
+            }
         }
         SDL_Delay(33);
     } while (handle_events(argv[1], window));

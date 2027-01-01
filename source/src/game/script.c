@@ -2,6 +2,7 @@
 #include "game/script_internal.h"
 
 #include <limits.h>
+#include <stdio.h>
 
 #include "game/ai.h"
 #include "game/anim.h"
@@ -75,6 +76,7 @@ typedef struct ScriptState {
     /* 039C */ int lc_vars[10];
     /* 03C4 */ int field_3C4;
     /* 03C8 */ int64_t lc_objs[10];
+    const ScriptCondition* test;
 } ScriptState;
 
 static int script_execute_condition(ScriptCondition* condition, int line, ScriptState* state);
@@ -149,6 +151,8 @@ static ScriptCacheEntry* script_cache_entries;
 // 0x5E2FF8
 static int64_t qword_5E2FF8;
 
+#include "game/script_preview.inc"
+
 // 0x4446E0
 bool script_init(GameInitInfo* init_info)
 {
@@ -218,6 +222,7 @@ void script_reset(void)
 void script_exit(void)
 {
     int index;
+    script_preview_end();
 
     for (index = 0; index < MAX_CACHE_ENTRIES; index++) {
         cache_remove(index);
@@ -362,6 +367,7 @@ bool script_execute(ScriptInvocation* invocation)
                 break;
             }
 
+            state.test = &statement;
             next = script_execute_condition(&statement, line, &state);
             if (next == NEXT) {
                 if (line < script_file->num_entries - 1) {
@@ -1508,6 +1514,7 @@ int script_execute_action(ScriptAction* action, int line, ScriptState* state)
     int64_t handles[100];
     CombatContext combat;
 
+    if (preview_scripts.active) preview_record(state, action, line);
     switch (action->type) {
     case SAT_RETURN_AND_SKIP_DEFAULT:
         return RETURN_AND_SKIP_DEFAULT;
@@ -3340,6 +3347,11 @@ bool script_load_hdr(Script* scr)
     TigFile* stream;
     bool rc;
 
+    PreviewCode* preview = preview_code(scr->num);
+    if (preview) {
+        scr->hdr = preview->header;
+        return true;
+    }
     if (!script_name_build_scr_name(scr->num, path, sizeof(path))) {
         return false;
     }
@@ -3408,6 +3420,11 @@ ScriptFile* script_lock(int script_id)
         return NULL;
     }
 
+    PreviewCode* preview = preview_code(script_id);
+    if (preview) {
+        preview->locks++;
+        return preview->code;
+    }
     cache_entry_id = cache_find(script_id);
     if (script_cache_entries[cache_entry_id].script_id == script_id) {
         script_cache_entries[cache_entry_id].ref_count++;
@@ -3438,6 +3455,11 @@ void script_unlock(int script_id)
         return;
     }
 
+    PreviewCode* preview = preview_code(script_id);
+    if (preview) {
+        preview->locks--;
+        return;
+    }
     cache_entry_id = cache_find(script_id);
     script_cache_entries[cache_entry_id].ref_count--;
 }

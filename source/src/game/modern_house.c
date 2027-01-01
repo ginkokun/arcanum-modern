@@ -136,7 +136,16 @@ void modern_house_load(void)
         mes_file_handle_t* handles[]={&p.objects,&p.terrain,&p.roofs,&p.removed};
         const char* files[]={"scene","terrain","roofs","removed"};
         bool valid=true;
-        for(int i=0;i<4;i++){char path[160];snprintf(path,sizeof(path),"house/%s/%s.mes",p.scene,files[i]);*handles[i]=MES_FILE_HANDLE_INVALID;if(!mes_load(path,handles[i]))valid=false;}
+        for (int i = 0; i < 4; i++) {
+            char path[160];
+            snprintf(path, sizeof(path), "house/%s/%s.mes", p.scene, files[i]);
+            *handles[i] = MES_FILE_HANDLE_INVALID;
+            // WorldEd emits a zero-byte delta for each untouched layer.
+            // scene.mes is mandatory and must always contain entries.
+            TigFileInfo info;
+            if (i != 0 && tig_file_exists(path, &info) && info.size == 0) continue;
+            if (!mes_load(path, handles[i])) valid = false;
+        }
         p.vegetation=MES_FILE_HANDLE_INVALID;
         if(valid){
             char path[160];snprintf(path,sizeof(path),"house/%s/vegetation.mes",p.scene);
@@ -247,12 +256,12 @@ static void hide_scenery(int64_t obj){rw_scene_hide(obj);}
 static void terrain(Property* p, Sector* sec)
 {
     MesFileEntry e;
-    for(bool more=mes_find_first(p->terrain,&e);more;more=mes_find_next(p->terrain,&e)){
+    for(bool more=p->terrain!=MES_FILE_HANDLE_INVALID && mes_find_first(p->terrain,&e);more;more=mes_find_next(p->terrain,&e)){
         if(e.num<0 || e.num>=4096)continue;
         uint32_t aid=(uint32_t)strtoul(e.str,NULL,10);
         if(sec->tiles.art_ids[e.num]!=aid)rw_scene_ground(sec,(unsigned)e.num,aid);
     }
-    for(bool more=mes_find_first(p->roofs,&e);more;more=mes_find_next(p->roofs,&e)){
+    for(bool more=p->roofs!=MES_FILE_HANDLE_INVALID && mes_find_first(p->roofs,&e);more;more=mes_find_next(p->roofs,&e)){
         if(e.num>=0 && e.num<256){
             uint32_t current=sec->roofs.art_ids[e.num],aid=(uint32_t)strtoul(e.str,NULL,10);
             uint32_t normalized=tig_art_roof_id_fade_set(tig_art_roof_id_fill_set(current,0),0);
@@ -260,7 +269,7 @@ static void terrain(Property* p, Sector* sec)
             if(normalized!=expected)rw_scene_roof(sec,(unsigned)e.num,aid);
         }
     }
-    for(bool more=mes_find_first(p->removed,&e);more;more=mes_find_next(p->removed,&e)){
+    for(bool more=p->removed!=MES_FILE_HANDLE_INVALID && mes_find_first(p->removed,&e);more;more=mes_find_next(p->removed,&e)){
         long long loc,aid;int dx,dy;
         if(sscanf(e.str,"%lld %lld %d %d",&loc,&aid,&dx,&dy)!=4)continue;
         for(ObjectNode* n=sec->objects.heads[tile_id_from_loc(loc)];n;n=n->next){
@@ -480,6 +489,62 @@ bool modern_house_script(ScriptInvocation* inv,bool* result)
     }
     dialog_ui_start_dialog(inv->triggerer_obj,inv->attachee_obj,script,0,line);
     return true;
+}
+
+/* Called only from the isolated WorldEd test loop. Use the actual seller
+ * script so the price, key transfer and lock updates follow normal gameplay. */
+const char* modern_house_preview_trade(int slot, bool automatic)
+{
+    static bool started;
+    static int balance;
+    if (!ready) return "missing catalogue";
+    if (property_count != 1 || properties[0].slot != slot) return "unexpected listing";
+    if (!on_main_map()) return "wrong map";
+    Property* p = &properties[0];
+    if (!property_package(p)) return "missing housing package";
+    int64_t pc = player_get_local_pc_obj();
+    if (!started) {
+        int64_t seller = find_seller();
+        if (!seller) return NULL;
+        if (owned(p) || sub_463370(pc, p->key)) return "ownership or key conflict";
+        int gold = item_gold_get(pc);
+        if (gold < p->price && !item_gold_transfer(OBJ_HANDLE_NULL, pc, p->price - gold, OBJ_HANDLE_NULL))
+            return "cannot fund test character";
+        balance = item_gold_get(pc);
+        Script script = { 0 };
+        obj_arrayfield_script_get(seller, OBJ_F_SCRIPTS_IDX, SAP_DIALOG, &script);
+        ScriptInvocation inv = { 0 };
+        inv.script = &script;
+        inv.line = 100 + slot * 10 + (automatic ? 1 : 0);
+        inv.triggerer_obj = pc;
+        inv.attachee_obj = seller;
+        inv.attachment_point = SAP_DIALOG;
+        bool result;
+        started = true;
+        if (!modern_house_script(&inv, &result)) return "seller unavailable";
+    }
+    if (!owned(p)) return automatic ? "sale rejected" : "pending";
+    if (!sub_463370(pc, p->key) || script_global_var_get(p->discovered) != 1
+        || item_gold_get(pc) != balance - p->price) return "incorrect key, discovery or price";
+    MesFileEntry entry;
+    for (bool more = mes_find_first(p->objects, &entry); more; more = mes_find_next(p->objects, &entry)) {
+        char role[20], id[40];
+        if (entry.num < 100 || sscanf(entry.str, "%19s %39s", role, id) != 2) continue;
+        if (strcmp(role, "portal") && strcmp(role, "chest") && strcmp(role, "guard")) continue;
+        int64_t obj = lookup(id);
+        if (!obj) return "missing property object";
+        if (!strcmp(role, "guard")) {
+            Script guard = { 0 };
+            obj_arrayfield_script_get(obj, OBJ_F_SCRIPTS_IDX, SAP_DIALOG, &guard);
+            if (guard.num == ESTATE_GUARD) return "guard still selling";
+        } else {
+            bool door = !strcmp(role, "portal");
+            if (obj_field_int32_get(obj, door ? OBJ_F_PORTAL_KEY_ID : OBJ_F_CONTAINER_KEY_ID) != p->key
+                || (obj_field_int32_get(obj, door ? OBJ_F_PORTAL_FLAGS : OBJ_F_CONTAINER_FLAGS) & (4 | 16)))
+                return "incorrect property lock";
+        }
+    }
+    return "purchased";
 }
 
 bool modern_house_location(int index, int* x, int* y, const char** name)

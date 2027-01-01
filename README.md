@@ -77,15 +77,15 @@ Edwin Harrow, in the office inside Tarant Town Hall, sells a furnished woodland 
 coins. The house is on the main map and supports storage in existing saves.
 See [player housing](docs/housing.md) for the catalogue and content authoring.
 
-### WorldED
+### WorldEd and ScrEditor
 
-WorldED is the English-language editor for sectors, buildings, objects, scripts
-and dialogues. See [the editor guide](docs/worlded.md),
-[Windows and Linux build instructions](docs/worlded-build.md), and
-[the house authoring workflow](docs/housing.md#creating-a-house).
-[Script Editor Renaissance](docs/script-editor.md) provides standalone script and
-dialogue editing on Windows and Linux, with the same structured language and
-native instruction editor used by WorldED.
+[Download the Windows x64 editors](https://github.com/adraenor/arcanum-modern/releases/latest/download/worlded-renaissance-win.zip)
+and extract the entire ZIP. Open `worlded-renaissance-guide.html` in a browser.
+Use [WorldEd](tools/worlded-renaissance-v2/docs/users/README.md) to create a
+module, change the campaign or design a [house for Edwin Harrow](docs/housing.md#creating-a-house).
+Use [ScrEditor](tools/screditor-renaissance/docs/users/README.md) for scripts
+and dialogues. Both editors [build on Windows, Linux and macOS](docs/worlded-build.md).
+[ART Editor](docs/art-editor.md) is a separate download for sprites and animations.
 
 ## Installation
 

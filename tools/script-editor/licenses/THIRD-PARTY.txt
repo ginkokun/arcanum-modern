@@ -1,4 +1,4 @@
-Script Editor Renaissance uses Qt Core, Gui and Widgets under LGPL version 3.
+ART Editor Renaissance and the legacy Qt script editor use Qt Core, Gui and Widgets under LGPL version 3.
 The dynamically linked libraries can be replaced with compatible builds.
 The license text is in LGPL-3.txt and GPL-3.txt. Qt includes third-party code;
 consult the matching Qt source distribution for its individual notices.

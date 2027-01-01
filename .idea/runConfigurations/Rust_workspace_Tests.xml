@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Rust - workspace tests" type="CargoCommandRunConfiguration" factoryName="Cargo Command" folderName="Tests">
+    <option name="command" value="test --workspace --locked" />
+    <option name="workingDirectory" value="file://$PROJECT_DIR$" />
+    <method v="2">
+      <option name="CARGO.BUILD_TASK_PROVIDER" enabled="true" />
+    </method>
+  </configuration>
+</component>

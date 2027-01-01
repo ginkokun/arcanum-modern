@@ -3,10 +3,12 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -23,6 +25,56 @@ class Packages(unittest.TestCase):
     def compiled(self,data,name):
         source=self.source/(name+'.json');source.write_text(json.dumps(data),encoding='utf-8')
         return package.compile_package(source,self.root/name)
+    def check_contribution(self, folder):
+        self.assertFalse((folder / "runtime.rwp").exists())
+        compiled = package.compile_package(folder / "manifest.json", self.root / ("build-" + folder.name))
+        manifest, _ = package.load_package(compiled)
+        self.assertEqual(manifest["package_id"], folder.name)
+        expected = {"manifest.json", *(item["path"] for item in manifest.get("resources", []))}
+        self.assertEqual({p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}, expected)
+        if os.environ.get("WORLDED_TEST_CODEC"):
+            subprocess.run([os.environ["WORLDED_TEST_CODEC"], compiled], check=True, timeout=30)
+        return compiled
+
+    def test_contributed_sources(self):
+        for folder in (ROOT / "resources/world-updates").glob("*/"):
+            with self.subTest(package=folder.name):
+                self.check_contribution(folder)
+
+    def test_prepare_mod_and_contribution(self):
+        data = copy.deepcopy(self.base)
+        payload = self.source / "dlg" / "49001.dlg"
+        payload.parent.mkdir()
+        payload.write_bytes(b"{1}{test}{}{}{}{}{}\r\n")
+        data["resources"] = [{"path": "dlg/49001.dlg",
+                              "sha256": hashlib.sha256(payload.read_bytes()).hexdigest()}]
+        original = self.compiled(data, "export")
+        (original / "unrelated.dat").write_bytes(b"private")
+        result = package.prepare_package(original, self.root / "ready")
+        source = result / "contribution/resources/world-updates/test.base"
+        self.assertFalse((source / "runtime.rwp").exists())
+        self.assertFalse((source / "unrelated.dat").exists())
+        rebuilt = self.check_contribution(source)
+        with zipfile.ZipFile(result / "test.base-r1.zip") as bundle:
+            self.assertEqual(set(bundle.namelist()), {
+                "test.base/manifest.json", "test.base/runtime.rwp", "test.base/dlg/49001.dlg"})
+            bundle.extractall(self.root / "unpacked")
+        installed = package.install_package(self.root / "unpacked/test.base", self.game)
+        self.assertEqual(package.load_package(original), package.load_package(installed))
+        self.assertEqual(package.load_package(rebuilt), package.load_package(installed))
+        with self.assertRaises(FileExistsError):
+            package.prepare_package(original, result)
+        (original / "dlg/49001.dlg").write_bytes(b"unexpected content")
+        with self.assertRaisesRegex(ValueError, "digest"):
+            package.prepare_package(original, self.root / "bad")
+        self.assertFalse((self.root / "bad").exists())
+
+    def test_prepare_rejects_incomplete_housing_packages(self):
+        house = self.compiled(dict(self.base, package_id="housing.1"), "house")
+        with self.assertRaisesRegex(ValueError, "catalog"):
+            package.prepare_package(house, self.root / "bad")
+        self.assertFalse((self.root / "bad").exists())
+
     def test_install_replay_skipped_revision_and_immutability(self):
         first=self.compiled(self.base,'v1');target=package.install_package(first,self.game)
         registry=self.game/'ArcanumModern/world-updates/index.mes';original=registry.read_bytes()
@@ -102,7 +154,8 @@ class Packages(unittest.TestCase):
         for value in ('../outside','/absolute','objects/../x','objects/X.mob','objects\\x'):
             with self.assertRaises(ValueError):package.relative(value)
     def test_worlded_binary_matches_compiler_and_native_reader(self):
-        fixture=ROOT/'build/world-update-export-fixture';native=ROOT/'build/world-update-codec-tests/Release/world-update-codec-check.exe'
+        fixture = ROOT / "build/world-update-export-fixture"
+        native = Path(os.environ.get("WORLDED_TEST_CODEC", ROOT / "build/world-update-codec-tests/Release/world-update-codec-check.exe"))
         if not fixture.exists() or not native.exists():self.skipTest('Build exporter fixture and native codec first')
         manifest,_=package.load_package(fixture)
         self.assertEqual(len(manifest['operations']),3)

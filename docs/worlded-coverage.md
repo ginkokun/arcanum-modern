@@ -1,4 +1,7 @@
-# WorldED feature coverage
+# WorldED feature coverage (legacy Qt editor)
+
+> These instructions apply to `worlded-explorer`. For `worlded-renaissance-v2`,
+> see the [current WorldEd guide](../tools/worlded-renaissance-v2/docs/users/README.md).
 
 WorldED edits local sectors and campaign resources in separate projects. The
 [editor guide](worlded.md), [inventory guide](worlded-inventory.md) and

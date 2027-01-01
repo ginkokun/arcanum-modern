@@ -1,4 +1,10 @@
-# WorldED Renaissance
+# ART Editor and legacy Qt tools
+
+For current releases, use [WorldEd](../worlded-renaissance-v2/README.md)
+and [ScrEditor](../screditor-renaissance/README.md). [ART Editor](../../docs/art-editor.md)
+builds separately from this directory.
+
+## Legacy WorldED
 
 WorldED is the C++17 / Qt 6 editor for Arcanum Renaissance. Use it to explore
 game resources, edit sectors, build houses, and write scripts and dialogues.
@@ -6,8 +12,8 @@ It reads your own Arcanum installation and saves edits in a separate project.
 The interface is in English; game resource names keep the installation's language.
 
 - [Using WorldED](../../docs/worlded.md): choose a sector, edit a scene and test it.
-- [Building WorldED on Windows and Linux](../../docs/worlded-build.md): dependencies,
-  commands, tests and Windows DLL deployment.
+- [Building WorldED on Windows and Linux](../../docs/worlded-build.md#legacy-qt-tools): dependencies,
+  commands and tests.
 - [Creating and selling houses](../../docs/housing.md): export a scene, add a
   catalogue entry and verify purchases and existing saves.
 - [Terrain format reference](TERRAIN.md): material pairs and brush rules.
@@ -26,8 +32,8 @@ The interface is in English; game resource names keep the installation's languag
 The GUI and housing exporter require `WORLDED_BUILD_GUI=ON` when configuring
 CMake. The default build produces only the `worlded` CLI. These programs do not
 require compiling the game engine. Playing a test scene requires a compatible
-Renaissance executable. The inventory helper is built with the engine and ships
-beside the editor in the Windows package.
+Renaissance executable. Build the inventory helper with the engine and place it
+beside `worlded-explorer`.
 
 ## CLI examples
 

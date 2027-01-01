@@ -230,6 +230,8 @@ impl Controls {
         // A window that reads this line says so, and is then shown all questions at once.
         let asked = u8::from(v.question().is_some()) + u8::from(v.hd_state == HdState::Asking);
         out.add("questions", &[&if asked == 0 { String::new() } else { asked.to_string() }]);
+        // A window that reads this line answers with what is written, for the next time.
+        out.add("draft", &[&self.draft]);
         crate::hd_offer::show(v, lang, &mut out);
         out.add_card("patch", &window::patch_card(v, self.patch, lang));
         // The name of each card in the answers of the window.
@@ -330,6 +332,12 @@ impl Controls {
             }
             return;
         }
+        if let Some(text) = action.strip_prefix("draft:") {
+            if let Some(text) = decode_text(text) {
+                crate::save_draft(&self.app.root, &text);
+            }
+            return;
+        }
         if let Some(level) = action.strip_prefix("window:") {
             self.together = true;
             let level = level.parse::<u32>().unwrap_or(1);
@@ -366,8 +374,11 @@ impl Controls {
 
 fn decode_feedback(fields: &str) -> Option<(String, String)> {
     let (body, email) = fields.split_once(':').unwrap_or((fields, ""));
-    let decode = |hex: &str| String::from_utf8(hex::decode(hex).ok()?).ok();
-    Some((decode(body)?, decode(email)?))
+    Some((decode_text(body)?, decode_text(email)?))
+}
+
+fn decode_text(hex: &str) -> Option<String> {
+    String::from_utf8(hex::decode(hex).ok()?).ok()
 }
 
 fn publish_state(dir: &Path, name: &str) -> io::Result<()> {
@@ -860,6 +871,46 @@ mod tests {
         ui.renderer_action("again:start");
         assert!(app.snapshot().start_again && ui.tick() == Next::Wait);
         assert!(!ui.window_state("").contains("\nagain\t"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_feedback_is_kept_until_it_is_sent() -> Result<()> {
+        let _labels = crate::TEST_LABELS.lock().unwrap();
+        let tmp = tempfile::tempdir()?;
+        let app = App::new(tmp.path().to_owned(), vec![], false);
+        let new = || Controls::new(&app, Preferences::default());
+        let file = tmp.path().join("modern-ui/feedback-draft.txt");
+        fs::create_dir(tmp.path().join("modern-ui"))?;
+        let mut ui = new();
+        assert!(ui.window_state("").contains("\ndraft\t\n") && !file.exists());
+        let text = "The lamp\tis too bright.\nТемнее \\ ja";
+        ui.renderer_action(&format!("draft:{}", hex::encode(text)));
+        assert_eq!(fs::read_to_string(&file)?, text);
+        // The next launcher begins with it.
+        let mut ui = new();
+        assert!(ui.window_state("").contains("\ndraft\tThe lamp\\tis too bright.\\nТемнее \\\\ ja\n"));
+        // A broken answer changes nothing, and a message that was not sent stays.
+        ui.renderer_action("draft:zz");
+        let mut ends = |sent: Option<&str>| {
+            let (tx, rx) = mpsc::channel();
+            tx.send(("Told.".into(), sent.map(Into::into))).unwrap();
+            ui.sending = Some(rx);
+            assert!(ui.tick() == Next::Wait && ui.sending.is_none() && ui.feedback_status == "Told.");
+            file.exists()
+        };
+        assert!(ends(None));
+        // So does one that was written while another one was sent.
+        assert!(ends(Some("The lamp")));
+        assert!(!ends(Some(text)));
+        // Nothing is kept of a message that was deleted.
+        ui.renderer_action(&format!("draft:{}", hex::encode("Hello")));
+        assert!(file.exists());
+        ui.renderer_action("draft:");
+        assert!(!file.exists());
+        // What is not a text is not shown.
+        fs::write(&file, b"\xff\xfe")?;
+        assert_eq!(new().draft, "");
         Ok(())
     }
 

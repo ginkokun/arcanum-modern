@@ -70,7 +70,7 @@ fn safe_install_path(name: &str) -> bool {
         return !["uap-", "hd-", "tutorial/", "background-", "notebook-"]
             .iter()
             .any(|prefix| path.starts_with(prefix))
-            && !matches!(path, "save-directory.txt" | "launcher.json");
+            && !matches!(path, "save-directory.txt" | "launcher.json" | "feedback-draft.txt");
     }
     if lower == "arcanummodern/world-updates/index.mes" {
         return false;

@@ -5,14 +5,23 @@ import re
 import markdown
 
 root = Path(__file__).resolve().parents[2]
-source = (root/'docs/script-editor.md').read_text(encoding='utf-8')
-source = source.replace('](../examples/', '](examples/')
-for name in ('worlded-build.md',):
-    source = source.replace(']('+name+')', '](docs/'+name+')')
+
+
+def read_guide(name):
+    """Resolve documentation links from the repository root in both HTML files."""
+    text = (root/'docs'/name).read_text(encoding='utf-8')
+    text = re.sub(r'\]\((?=[\w.-]+\.md[)#])', '](docs/', text)
+    return text.replace('](../', '](')
+
+
+legacy = read_guide('script-editor.md').split('## Legacy Qt script editor\n', 1)[1]
+source = ('# Script editing\n\n'
+          'For `screditor-renaissance.exe`, open the [ScrEditor guide]'
+          '(worlded-renaissance-guide.html#language).\n\n' + legacy)
 body = markdown.markdown(source, extensions=['fenced_code', 'tables', 'toc'])
 page = '''<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Script Editor Renaissance — Guide</title>
+<title>Script Editor — Legacy Qt guide</title>
 <style>
 :root{color-scheme:light dark}body{font:17px/1.65 system-ui,sans-serif;max-width:960px;margin:3rem auto;padding:0 1.5rem}
 h1,h2{line-height:1.2}h2{margin-top:2.5rem}a{color:light-dark(#12599b,#86bfff)}
@@ -33,9 +42,9 @@ def section(identifier, title, content):
     html = html.replace('<table>', '<div class="table-wrap"><table>').replace('</table>', '</table></div>')
     return f'<section id="{identifier}"><h2>{title}</h2>\n{html}</section>'
 
-scripts = section('scripts', 'Scripts and conversations', source)
+scripts = section('scripts', 'Scripts and conversations', '# Script editing\n' + legacy)
 manual = re.sub(r'<section id="scripts">.*?</section>', lambda _:scripts, manual, flags=re.S)
-mod_source = (root/'docs/worlded-modding.md').read_text(encoding='utf-8')
+mod_source = read_guide('worlded-modding.md')
 modding = section('modding', 'Create a mod for Arcanum Renaissance', mod_source)
 if '<section id="modding">' in manual:
     manual = re.sub(r'<section id="modding">.*?</section>', lambda _:modding, manual, flags=re.S)
@@ -49,4 +58,4 @@ def heading(match):
     title = re.sub(r'^\d+\. ', '', match[2])
     return match[1]+str(number)+'. '+title+'</h2>'
 manual = re.sub(r'(<section id="[^"]+"><h2>)(.*?)</h2>', heading, manual)
-manual_path.write_text(manual, encoding='utf-8', newline='\r\n')
+manual_path.write_text(manual, encoding='utf-8', newline='\n')

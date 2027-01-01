@@ -131,6 +131,76 @@ def test_feedback(ui):
     assert ui.run(form, 'click=message', 'type=a', ui.state(), 'key=space', 'key=return', 'focus') == ['focus nothing']
 
 
+def test_a_message_is_kept(ui):
+    def draft(text):
+        return 'draft:' + text.encode().hex()
+    def form(kept):
+        escaped = kept.replace('\\', '\\\\').replace('\n', '\\n').replace('\t', '\\t')
+        return ui.state('Status\nEmail', tab=1, new=(f'draft\t{escaped}',))
+    # It is told a moment after the last letter, once, and never the address.
+    assert ui.run(form(''), 'click=message', 'type=Темно', 'type= здесь', 'wait=1', 'wait=600', 'focus', 'click=email',
+                  'type=me@example.org', 'wait=1', 'wait=600', 'focus', 'message') == [draft('Темно здесь'), 'message', 'email', 'message Темно здесь']
+    # The window begins with it, and tells nothing that the launcher knows.
+    kept = 'A \\ b\tc\nd'
+    assert ui.run(form(kept), 'wait=600', 'message', 'click=message', 'key=backspace', 'click=play') == [
+        *('message ' + kept).split('\n'), draft(kept[:-1]), 'play']
+    # Before it is sent and before the window closes at the latest, also when nothing is left.
+    sent = 'feedback:' + 'Ten letters'.encode().hex()
+    assert ui.run(form('Ten letter'), 'click=message', 'type=s', 'click=send') == [draft('Ten letters'), sent]
+    assert ui.run(form('T'), 'click=message', 'key=backspace', 'key=escape') == ['draft:', 'quit']
+    # What is pasted on Windows is the same text after the next start.
+    assert ui.run(form(''), 'click=message', 'type=a\r\nb', 'wait=1', 'wait=600') == [draft('a\nb')]
+    # What becomes of the message is seen, also when it is sent from below the privacy text.
+    seen, *_, still_seen = ui.run(form('Ten letters'), 'click=send', 'frame', 'click=privacy', 'click=send', 'frame')[1:]
+    assert seen == still_seen
+    # A new state does not bring the old text back, and an older launcher is told nothing.
+    assert ui.run(form('T'), 'click=message', 'type=o', 'wait=1', 'wait=600', form('T'), 'message') == [draft('To'), 'message To']
+    assert ui.run(ui.state(tab=1), 'click=message', 'type=a', 'wait=1', 'wait=600', 'key=escape') == ['quit']
+
+
+def test_the_controller(ui):
+    plain = ui.state(new=())
+    # The first press shows the ring. Only Play can be pressed without it, since that is where it is.
+    assert ui.run(plain, 'ring', 'pad=down', 'ring', 'pad=down', 'ring') == ['ring hidden', 'ring play', 'ring feedbacks']
+    assert ui.run(plain, 'pad=a') == ['play']
+    assert ui.run(plain, 'click=auto', 'pad=a', 'ring', 'pad=a') == ['auto-start', 'ring auto', 'auto-start']
+    # Everything that can be pressed is reached, on every page.
+    asked = ui.state(new=ASKED + named('hd', 'uap'), offer=21)
+    failed = ui.state(new=('again\tTry again\tagain:start',))
+    for state in (plain, asked, failed, ui.state(new=(), tab=1), ui.state(new=(), playable='false'),
+                  ui.state('Status\nEmail', tab=1, new=('again\tTry again\tagain:patch',))):
+        reached = [line for line in ui.run(state, 'pad=down', 'reach') if line.startswith('reached')]
+        assert len(reached) == 1 and 'not' not in reached[0], reached
+    # The buttons with a letter.
+    assert ui.run(plain, 'pad=y', 'pad=rb', 'pad=x', 'pad=b') == ['game-language', 'improvements']
+    assert ui.run(failed, 'wait=600', 'pad=x', 'pad=b') == ['again:start']
+    # The second of two presses does not begin what has taken the place of the first.
+    loading = ui.state(new=('again\tTry again\tagain:patch',), picker='0 1\nGame language: English\nDownload\nCancel')
+    patch = ui.state(new=('again\tTry again\tagain:patch',))
+    assert ui.run(loading, 'wait=600', 'pad=x', patch, 'pad=x', 'wait=600', 'pad=x') == ['cancel-picker', 'again:patch']
+    # After one card is answered, the ring does not go to Play while that would refuse the other.
+    working = (ASKED[0], 'card\thd\twork\tHD\t\ttext\t\t')
+    other = ui.state(new=(*working, ASKED[-1]) + named('uap'))
+    done = ui.state(new=(*working, 'card\tpatch\tdone\tUAP\t\ttext\t\t') + named())
+    again = ui.state(new=(*ASKED, *named('hd'), 'again\tTry again\tagain:patch'))
+    for first, pressed in ((asked, 'install-hd'), (again, 'again')):
+        lines = ui.run(first, f'click={pressed}', 'pad=down', other, 'wait=1', 'wait=1500', 'ring', done, 'wait=1', 'wait=1500', 'ring')
+        assert lines[-2:] == ['ring improvements', 'ring play'], lines
+    # A page is turned, and the ring does not wander to Play by itself.
+    lines = ui.run(asked, 'wait=1', 'click=install-hd', 'pad=down', 'pad=lb', ui.state(new=named('hd', 'uap')), 'wait=1', 'wait=1500', 'ring')
+    assert lines[-1] == 'ring news', lines
+    # A grey Play is left for what can be done, and a held button is one press.
+    assert ui.run(ui.state(new=('again\tTry again\tplay',), playable='false'), 'pad=down', 'ring') == ['ring again']
+    assert ui.run(plain, 'hold=a', 'wait=700', 'focus') == ['play', 'play']
+    # A held direction goes on, and a stick works as the cross does.
+    assert ui.run(plain, 'pad=down', 'hold=down', 'wait=500', 'focus', 'let-go=down', 'wait=500', 'focus') == ['auto'] * 2
+    assert ui.run(plain, 'pad=up', 'stick=30000', 'focus', 'stick=0', 'focus') == ['play', 'feedbacks']
+    # Without it the letters are gone, and the mouse and the keys work on.
+    before, shown, after = ui.run(plain, 'frame', 'pad=down', 'frame', 'unplug', 'frame')
+    assert before == after != shown
+    assert ui.run(plain, 'pad=down', 'unplug', 'ring', 'click=play', 'key=tab', 'focus') == ['ring hidden', 'play', 'language']
+
+
 def test_letters(ui):
     """Nothing that the font has is drawn as a question mark."""
     words = [('Čeština', '?e?tina'), ('Łódź', '?ód?'), ('Русский', '?' * 7), ('Українська', '?' * 10)]
@@ -360,6 +430,33 @@ def test_a_larger_window_has_more_text_not_larger_letters(ui):
     assert scrolled[0] == back[0] == 6, (scrolled, back)
     assert end[0] + end[2] == end[1], end
     assert first[-1] == 'play' and first[-2] != second[-2]
+
+
+def test_the_window_follows_the_desktop_scale(ui):
+    """Windows and X11 size windows in pixels: a 200% desktop needs twice as many."""
+    large, full_hd = '0,0,3840,2160', '-1920,0,1920,1040' # The second one has a taskbar.
+    state = ui.state('An ordinary line\n' + 'Long ' * 950)
+    def moved(*desktops, before=()):
+        lines = ui.run(state, *before, *(step for desktop in desktops for step in (f'desktop={desktop}', 'text')))
+        sizes = [tuple(map(int, re.findall(r'\d+', line))) for line in lines if line.startswith('window')]
+        return sizes, [line for line in lines if line.startswith('text')]
+
+    # The same layout covers more pixels.
+    sizes, rows = moved(f'1.5,{large}', f'2,{large}', f'1,{large}')
+    assert sizes == [(1350, 930, 900, 620, 1755, 1209), (1800, 1240, 900, 620, 2340, 1612), (900, 620, 900, 620, 1170, 806)], sizes
+    assert len(set(rows)) == 1, rows
+    # A larger window keeps its lines on a display of another scale.
+    sizes, rows = moved(f'1,{large}', f'2,{large}', f'1,{large}', before=('size=1350x930',))
+    assert [size[:4] for size in sizes] == [(1350, 930, 1350, 930), (2700, 1860, 1350, 930), (1350, 930, 1350, 930)], sizes
+    assert len(set(rows)) == 1, rows
+    # Enlarged by hand on a 200% display it shows more, and not larger letters.
+    assert ui.run(state, f'desktop=2,{large}', 'size=2700x1860', 'text')[-1] == rows[0]
+    # Where there is no room it shrinks as a whole, and back on the large display it has the size from before.
+    sizes, rows = moved(f'1,{large}', f'2,{full_hd}', f'1,{large}', before=('size=1350x930',))
+    assert sizes[1] == (1350, 930, 900, 620, 1350, 930) and sizes[0] == sizes[2] and rows[0] == rows[2], sizes
+    # Smaller than the normal minimum at 200%, and Play can still be pressed.
+    lines = ui.run(state, 'desktop=2,0,0,1280,680', 'click=play')
+    assert lines[0].startswith('window 855 by 589, 900 by 620 units') and lines[-1] == 'play', lines
 
 
 def test_a_wide_window_has_one_lamp_and_one_orb(ui):
@@ -616,9 +713,9 @@ def test_words_keep_their_size(ui):
         room[name] = 320
         texts = [part for part in texts if part[0] != name] + [
             (name, line) for text in (name, *words[name], *french_and_spanish(name)) for line in re.split(r'(?<=\.) |(?<=。)', text)]
-    # The texts of the cards have several lines, see card_texts().
+    # The privacy text and those of the cards have several lines, see card_texts().
     for name in words:
-        if name.startswith(('Unofficial patch', 'Fix dialogues', 'What happened')):
+        if name.startswith(('Unofficial patch', 'Fix dialogues', 'What happened', 'An unsent message')):
             room[name] = float('inf')
     # "Try again" stands beside the two lines.
     failed, still = 'The patch could not be installed.', 'You can play: no partial patch is active.'
