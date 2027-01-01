@@ -328,6 +328,18 @@ static SDL_FRect pad_focus_place(PadFocus node)
     return pad_sheet() && game_hero_sheet && !portrait_editor.active?sheet_former_place(node.action,node.rect):node.rect;
 }
 
+/* What up and down pass by in the log book. They go along the chapters and on to the size of the letters, or
+ * along the marks of the entries and on to the filters and the keys for the pages; left and right lead from
+ * one to the other. */
+static bool pad_journal_past(int action,int candidate)
+{
+    bool mark=candidate>=2000 && candidate<2128,tab=candidate>=100 && candidate<108;
+    bool filter=(candidate>=210 && candidate<=214) || candidate==2300,size=candidate==202 || candidate==203;
+    if(action>=100 && action<108)return mark || filter || (candidate==202 && pad_action_available(203));
+    if(action==202 || action==203)return mark || filter;
+    return (tab || size) && ((action>=2000 && action<2128) || (action>=210 && action<=214) || action==2300);
+}
+
 static void pad_move_focus(int dx,int dy)
 {
     SDL_FRect rects[PAD_FOCUS_CAPACITY];
@@ -359,6 +371,7 @@ static void pad_move_focus(int dx,int dy)
             float y=rects[pad_focus_index].y+rects[pad_focus_index].h/2,best=FLT_MAX,across=FLT_MAX;
             for(int i=0;i<pad_focus_count;i++) {
                 int candidate=pad_focus_nodes[i].action;
+                if(journal && journal_painted() && pad_journal_past(action,candidate))continue;
                 /* The found schematics lie between two disciplines: the way up is to the inner one. */
                 if(panel==7 && action==924 && candidate==937)continue;
                 /* Down to the wheels, not to Accept in the same row. */
@@ -1585,7 +1598,7 @@ static void pad_draw(void)
         pad_sheet_tips(work_tips, true);
         return;
     }
-    if (work_window_shown() || work_quantity_shown()) {
+    if (work_window_shown() || work_quantity_shown() || (journal && journal_painted())) {
         if (drawing_game_window && work_tips.w > 0) {
             if (work_tips_above) fill((SDL_FRect) { work_tips.x - 8, work_tips.y - 2, work_tips.w + 16, work_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
             if (work_tips_back.w > 0) {

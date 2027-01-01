@@ -1361,6 +1361,8 @@ static void button(SDL_FRect rect, int action, const char* label, int icon, bool
 #include "modern_notebook.inc"
 #include "modern_background_profile.inc"
 
+static float journal_marks_room; /* 0 in the former look, whose lines all end before the marks */
+
 static void add_line(const char* text,int style,bool heading)
 {
     if(line_count==line_capacity) {
@@ -1376,6 +1378,7 @@ static void add_line(const char* text,int style,bool heading)
 
 static void wrap_text(const char* input,int style,bool is_entry)
 {
+    const size_t top=line_count;
     const char *p=input;
     bool first=is_entry;
     while(*p) {
@@ -1386,13 +1389,15 @@ static void wrap_text(const char* input,int style,bool is_entry)
         float width=0;
         int previous=0;
         int f=(first && chapter<4)?0:1;
+        /* The star and the pin stand beside the first line of an entry only. */
+        float limit=is_entry && line_count==top?text_width-journal_marks_room:text_width;
         while(*scan && *scan!='\n' && *scan!='\r') {
             const char* prev=scan;
             int c=codepoint(&scan);
             if(japanese_break(previous,c)) last_space=prev;
             previous=c;
             float advance=fonts[f].glyphs[glyph_index(c)].xadvance/fonts[f].density;
-            if(width+advance>text_width || scan-start>=500) {
+            if(width+advance>limit || scan-start>=500) {
                 end=last_space?last_space:prev;
                 if(end==start) end=scan;
                 break;
@@ -1402,6 +1407,14 @@ static void wrap_text(const char* input,int style,bool is_entry)
         }
         if(end==start) {p++;continue;}
         char row[512];size_t length=(size_t)(end-start);
+        /* Before the heading of an entry takes a second row for its marks, its wide gaps close up. */
+        if(journal_marks_room>0 && is_entry && line_count==top && *end && *end!='\n' && *end!='\r') {
+            const char* rest=start;size_t used=0;
+            for(;*rest && *rest!='\n' && *rest!='\r' && used<sizeof(row)-1;rest++)
+                if(*rest!=' ' || (rest[1] && rest[1]!=' ' && rest[1]!='\n' && rest[1]!='\r'))row[used++]=*rest;
+            row[used]=0;
+            if((!*rest || *rest=='\n' || *rest=='\r') && text_measure(f,row)<=limit) {add_line(row,style,f==0);p=rest;continue;}
+        }
         memcpy(row,start,length);row[length]=0;
         add_line(row,style,f==0);
         p=end;
@@ -1579,6 +1592,10 @@ static void log_font_build(Uint64 started, int failed, int reduced)
     fclose(log);
 }
 
+static bool journal_painted(void);
+static void journal_geometry(void);
+static void draw_journal_window(void);
+
 static void update_geometry(void)
 {
     int w,h;
@@ -1607,6 +1624,8 @@ static void update_geometry(void)
     text_width=(book.w-104)/2-70;
     lines_per_page=(int)((book.h-115)/(text_line_height()));
     if(lines_per_page<1) lines_per_page=1;
+    journal_marks_room=0;
+    if(journal && journal_painted())journal_geometry();
 }
 
 /* Small journal symbols rendered at output resolution, independent of fonts. */
@@ -1648,10 +1667,62 @@ static void journal_symbol(SDL_FRect r,bool pin,bool active,bool available)
     }
 }
 
+static void game_control(SDL_FRect rect,int action,bool available);
+static void journal_ink(SDL_FRect r,bool pin,bool active,bool available);
+
+/* A star or a pin beside an entry. */
+static void journal_mark(SDL_FRect r,int action,bool pin,bool active,bool available)
+{
+    if(drawing_game_window) {
+        game_control(r,action,available);
+        journal_ink(r,pin,active,available);
+        return;
+    }
+    button(r,action,"",-1,active,available);
+    journal_symbol(r,pin,active,available);
+}
+
+/* The rows of one page, and the marks of the entries that begin there. Without a hint it is only a
+ * picture of them, for the leaf in the air and the page that it will cover. */
+static void journal_rows(int page,float x,float top,float marks,const char** hint,SDL_FRect* hovered)
+{
+    int start=page*lines_per_page;
+    for(int row=0;row<lines_per_page && start+row<(int)line_count;row++) {
+        BookLine* l=&lines[start+row];
+        SDL_Color c=INK;
+        if(l->heading) c=(SDL_Color){114,76,37,255};
+        else if(l->style==1) c=(SDL_Color){34,63,78,255};
+        else if(l->style==2) c=(SDL_Color){49,84,47,255};
+        else if(l->style==3) c=(SDL_Color){121,44,36,255};
+        float y=top+row*text_line_height();
+        text_draw(l->heading?0:1,l->text,x,y,c);
+        if(l->entry_start && l->entry>=0 && (!hint || journal_target_count<64)){
+            bool favorite=journal_mark_index(chapter,l->entry)>=0,tracked=tracked_quest==l->entry;
+            float middle=drawing_game_window?y+(text_line_height()-27)/2:y;
+            SDL_FRect star={marks,middle,27,27},pin={marks+(drawing_game_window?29:30),middle,27,27};
+            if(!hint){
+                journal_ink(star,false,favorite,true);
+                if(chapter==1)journal_ink(pin,true,tracked,l->style==1 || tracked);
+            }else{
+                int index=journal_target_count++;journal_targets[index]=(JournalMark){chapter,l->entry};
+                journal_mark(star,2000+index*2,false,favorite,true);
+                if(inside(star,mouse_x,mouse_y)){*hovered=star;*hint=favorite?tr("Retirer des favoris","Remove favorite"):tr("Ajouter aux favoris","Add favorite");}
+                if(chapter==1){
+                    bool can_track=l->style==1 || tracked;
+                    journal_mark(pin,2001+index*2,true,tracked,can_track);
+                    if(inside(pin,mouse_x,mouse_y)){*hovered=pin;*hint=tracked?tr("Ne plus suivre cette quête","Stop tracking quest"):can_track?tr("Suivre cette quête","Track quest"):tr("Cette quête n’est pas en cours","This quest is not in progress");}
+                }
+            }
+        }
+        if(l->style==4 && !l->heading) rule(x,y+text_size()*.65f,text_measure(1,l->text),c);
+    }
+}
+
 static void draw_journal(void)
 {
     const char* symbol_hint=NULL;SDL_FRect symbol_hover={0};
     notebook_sync();journal_target_count=0;
+    if(journal_painted()){draw_journal_window();return;}
     fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){8,6,4,160});
     SDL_FRect journal_frame=panel;
     if(chapter==7)journal_frame.h+=58;
@@ -1699,31 +1770,7 @@ static void draw_journal(void)
     rule(pages[1].x+24,book.y+65,pages[1].w-48,(SDL_Color){137,115,75,150});
     if(dirty) rebuild_book();
     for(int side=0;side<2;side++) {
-        int start=(spread*2+side)*lines_per_page;
-        for(int row=0;row<lines_per_page && start+row<(int)line_count;row++) {
-            BookLine* l=&lines[start+row];
-            SDL_Color c=INK;
-            if(l->heading) c=(SDL_Color){114,76,37,255};
-            else if(l->style==1) c=(SDL_Color){34,63,78,255};
-            else if(l->style==2) c=(SDL_Color){49,84,47,255};
-            else if(l->style==3) c=(SDL_Color){121,44,36,255};
-            float x=pages[side].x+22,y=book.y+80+row*text_line_height();
-            text_draw(l->heading?0:1,l->text,x,y,c);
-            if(l->entry_start && l->entry>=0 && journal_target_count<64){
-                int index=journal_target_count++;journal_targets[index]=(JournalMark){chapter,l->entry};
-                float bx=pages[side].x+pages[side].w-63;
-                bool favorite=journal_mark_index(chapter,l->entry)>=0,tracked=tracked_quest==l->entry;
-                SDL_FRect star={bx,y,27,27},pin={bx+30,y,27,27};
-                button(star,2000+index*2,"",-1,favorite,true);journal_symbol(star,false,favorite,true);
-                if(inside(star,mouse_x,mouse_y)){symbol_hover=star;symbol_hint=favorite?tr("Retirer des favoris","Remove favorite"):tr("Ajouter aux favoris","Add favorite");}
-                if(chapter==1){
-                    bool can_track=l->style==1 || tracked;
-                    button(pin,2001+index*2,"",-1,tracked,can_track);journal_symbol(pin,true,tracked,can_track);
-                    if(inside(pin,mouse_x,mouse_y)){symbol_hover=pin;symbol_hint=tracked?tr("Ne plus suivre cette quête","Stop tracking quest"):can_track?tr("Suivre cette quête","Track quest"):tr("Cette quête n’est pas en cours","This quest is not in progress");}
-                }
-            }
-            if(l->style==4 && !l->heading) rule(x,y+text_size()*.65f,text_measure(1,l->text),c);
-        }
+        journal_rows(spread*2+side,pages[side].x+22,book.y+80,pages[side].x+pages[side].w-63,&symbol_hint,&symbol_hover);
         char number[32];snprintf(number,sizeof(number),"- %d -",spread*2+side+1);
         button_label(0,number,(SDL_FRect){pages[side].x,book.y+book.h-43,pages[side].w,27},true,INK);
     }
@@ -4007,7 +4054,7 @@ static void draw_gameplay_hud(void)
     bool show_bars=hud && !journal && (!panel || panel==4);
     if(show_bars && tactical_active())draw_tactical_preview();
     /* Only the world is seen behind a painted window. */
-    if(hud_hidden || game_window_over_world() || work_window_shown())return;
+    if(hud_hidden || game_window_over_world() || work_window_shown() || (journal && journal_painted()))return;
 
     if(show_bars) {
         if(tactical_active())draw_tactical_hud();else draw_hud();
@@ -4082,7 +4129,7 @@ static void render_overlay(SDL_Renderer* target)
     else {
         float pointer_x=mouse_x,pointer_y=mouse_y;
         /* Nothing behind an open window or a question answers to the pointer. */
-        if(game_window_over_world() || work_window_shown() || asking_world)mouse_x=mouse_y=-1000;
+        if(game_window_over_world() || work_window_shown() || (journal && journal_painted()) || asking_world)mouse_x=mouse_y=-1000;
         if(!hud_hidden)draw_floating_health();
         work_backdrop_early();
         draw_world_bubbles();
@@ -4257,7 +4304,7 @@ static void activate(int action)
         hotkey_ui_process_event(&message);
         break;
     }
-    case 200: logbook_ui_close();break;
+    case 200: case 206: logbook_ui_close();break;
     case 201: search_focus(true);break;
     case 202: if(text_scale>75) {text_scale-=25;dirty=true;spread=0;save_settings();} break;
     case 203: if(text_scale<150) {text_scale+=25;dirty=true;spread=0;save_settings();} break;
@@ -4639,6 +4686,7 @@ static bool modern_ui_start(void)
     slip_load();
     world_panels_load();
     work_windows_load();
+    journal_window_load();
     SDL_Surface* background=menu_scene?NULL:SDL_LoadPNG("modern-ui/menu-background.png");
     if(background) {
         menu_background_width=(float)background->w;menu_background_height=(float)background->h;
@@ -5191,6 +5239,7 @@ void modern_ui_exit(void)
     game_windows_release();
     slip_release();
     world_panels_release();
+    journal_window_release();
     work_windows_release();
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;

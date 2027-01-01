@@ -149,13 +149,21 @@ static void journal_symbol(SDL_FRect r,bool pin,bool a,bool b)
 {(void)r;(void)pin;(void)a;(void)b;}
 static SDL_Color menu_control_color(SDL_FRect r,bool a,bool b)
 {(void)r;(void)a;(void)b;return GOLD;}
+/* The painted log book has a test of its own: tests/book_window. */
+static bool journal,drawing_game_window;
+static float journal_marks_room;
+static bool journal_painted(void){return false;}
+static void journal_geometry(void){assert(0);}
+static void draw_journal_window(void){assert(0);}
+static void game_control(SDL_FRect r,int action,bool on){(void)r;(void)action;(void)on;assert(0);}
+static void journal_ink(SDL_FRect r,bool pin,bool a,bool b){(void)r;(void)pin;(void)a;(void)b;assert(0);}
 enum {QUEST_STATE_COMPLETED, QUEST_STATE_BOTCHED, QUEST_STATE_MENTIONED};
 static const char* modern_logbook_state_label(int s){(void)s;return "";}
 '''
 code += append_utf8_source(ui)
 for name in ('credit_spacing_codepoint', 'native_font_credit_coverage', 'make_font',
              'text_measure', 'text_draw_scaled', 'text_draw', 'add_line', 'wrap_text',
-             'fold_search', 'rebuild_book', 'update_geometry', 'draw_journal'):
+             'fold_search', 'rebuild_book', 'update_geometry', 'journal_mark', 'journal_rows', 'draw_journal'):
     code += '\n' + function(name)
 
 code += r'''

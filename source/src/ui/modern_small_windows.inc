@@ -227,7 +227,7 @@ static void draw_fate_window(void)
         SDL_FRect lamp = { cell.x + cell.w - 44.5f, cell.y + (cell.h - 21.7f) / 2, 21.7f, 21.7f };
         bool active = modern_fate_active(i);
         SDL_Color color = work_row(row, 970 + i, true);
-        if (active) color = game_control_color(true, false, true);
+        if (active) color = (SDL_Color) { 255, 210, 180, 255 }; /* on the dark tray, not on red */
         if (i) game_seam((SDL_FRect) { cell.x + 11, cell.y - 1, cell.w - 22, 2 });
         button_label(1, game_text(modern_fate_text(i)), (SDL_FRect) { cell.x + 22.6f, row.y + 2, cell.w - 102, row.h - 4 }, false, color);
         work_lamp(lamp, active);

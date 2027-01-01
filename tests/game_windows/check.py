@@ -23,6 +23,8 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from menu_windows import check as menu  # noqa: E402
 
 BOARD, SHEET, SLIP = 'game-board.png', 'game-pieces.png', 'game-slip.png'
+# The signs of containers, and the windows that have one: the last container is of an unknown kind.
+CONTAINERS, SIGNED = 'game-signs.png', {'chest': True, 'chest-pad': True, 'chest-lesson-pad': False}
 # The Steam Deck with large letters as well, and a screen of 5:4.
 SCREENS = (*menu.SCREENS, '1280x800:150:150', '1280x1024:125:125', '1280x1024:100:100')
 # The arrows of a card. A card that shows more needs none.
@@ -190,7 +192,28 @@ def lost(before, after):
             yield f'hides {rows} rows of "{text[:40]}" and has no arrows: {rect}'
 
 
-def misplaced(before, window):
+# Attack and defence of the hero and of whom they look at: two corners of the doll, or two rows of one counter.
+CORNERS = tuple(f'control {action}' for action in (738, 739, 2410, 2411))
+
+
+def draws(face, kind, rect, sign):
+    """Whether this is the drawing of a control. A sign is that only when it fills it up to so much, and a
+    tray only when it is about as large, as the field of the search: the others merely hold things."""
+    return (menu.outside(face, rect) < 3 and (kind != 'G' or menu.outside(rect, face) < sign)
+            or menu.outside(rect, face) < 3 and (kind != 'T' or menu.outside(face, rect) < 12))
+
+
+def unseen(before, window, misplaced):
+    """The rule itself: when a button loses its plate, the test has to say so."""
+    plates = [face for face, kind in window.faces if kind == 'P']
+    for rect, _, action in [control for control in window.controls if any(menu.near(control[0], face, 2) for face in plates)][-1:]:
+        faces, window.faces = window.faces, [(face, kind) for face, kind in window.faces if kind != 'P' or menu.outside(face, rect) >= 3]
+        if not any(text.startswith(f'control {action} is not drawn') for text in misplaced(before, window)):
+            yield f'could lose the plate of control {action} unseen'
+        window.faces = faces
+
+
+def misplaced(before, window, sign=12):
     """What does not stand where it belongs."""
     boards = [rect for rect, name in window.pictures if name.endswith(BOARD)]
     if not boards:
@@ -201,11 +224,12 @@ def misplaced(before, window):
     if menu.outside(case, window.canvas) > 0:
         yield f'does not fit on the screen: {case}'
     places, former = named(window), named(before)
-    faces = [face for face, kind in window.faces if kind in 'PATRGL']
+    faces = [(face, kind) for face, kind in window.faces if kind in 'PATRGL']
+    shared = [face for face, kind in window.faces if kind in 'CT']
     for name, rect in places.items():
         if menu.outside(rect, case) > 0:
             yield f'{name} leaves the case by {menu.outside(rect, case):.1f}'
-        if name.startswith('control') and not any(menu.outside(rect, face) < 3 or menu.outside(face, rect) < 3 for face in faces):
+        if name.startswith('control') and not any(draws(face, kind, rect, sign) for face, kind in faces) and not (name in CORNERS and any(menu.outside(rect, face) < 3 for face in shared)):
             yield f'{name} is not drawn where it is clicked: {rect}'
     # The buttons of the window wait while a number is asked for.
     for face, kind in window.faces if window.name != 'trade-quantity' else ():
@@ -292,11 +316,18 @@ def main():
             if draw(language, screens[:1], BOARD, SLIP) not in former:
                 said.append(f'{language}: without {BOARD} the windows are not the former ones')
             (before, asked), (after, asked_too) = menu.windows(former), menu.windows(painted)
+            for window in after:
+                if any(name.endswith(CONTAINERS) for _, name in window.pictures) != SIGNED.get(window.name, False):
+                    said.append(f'{language}, {window.screen}: {window.name} has the wrong sign of a container')
+            # Without their sheet every container has the sign of the game, which probe.c asks for, and all else stays.
+            for window, plain in zip(after, menu.windows(draw(language, screens[:1], CONTAINERS))[0]):
+                if plain.pictures != [found for found in window.pictures if not found[1].endswith(CONTAINERS)]:
+                    said.append(f'{language}, {window.screen}: {window.name} without {CONTAINERS} changes more than the sign')
             said += [f'{language}: {text}' for text in {**asked, **asked_too}]
             assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
             for old, new in zip(before, after):
                 faults = ['has pictures of the new look without its sheet'] if any('/game-' in name for _, name in old.pictures) else []
-                faults += [*lost(old, new), *misplaced(old, new)]
+                faults += [*lost(old, new), *misplaced(old, new), *unseen(old, new, misplaced)]
                 said += [f'{language}, {new.screen}: {new.name} {text}' for text in dict.fromkeys(faults)]
             return len(after), said
 

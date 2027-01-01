@@ -219,8 +219,8 @@ async function make(names, pictures) {
   return { ...made, places: JSON.stringify(places) };
 }
 /* Where every picture lies on its sheet, and the lines of the table that says so. */
-async function lay(order, places, pictures, prefix) {
-  const list = await Promise.all(order.map(async n => ({ ...places[n], picture: await load(pictures[n]) }))), W = 2048, floor = new Int32Array(W).fill(1);
+async function lay(order, places, pictures, prefix, wide = 2048) {
+  const list = await Promise.all(order.map(async n => ({ ...places[n], picture: await load(pictures[n]) }))), W = wide, floor = new Int32Array(W).fill(1);
   for (const s of [...list].sort((a, b) => b.picture.height - a.picture.height)) {
     const w = s.picture.width + 1; s.y = Infinity;
     for (let x = 1; x + w <= W; x++) { let y = 1; for (let i = x; i < x + w && y < s.y; i++) y = Math.max(y, floor[i]); if (y < s.y) { s.x = x; s.y = y; } }
@@ -229,8 +229,8 @@ async function lay(order, places, pictures, prefix) {
   const c = document.createElement('canvas'); c.width = W; c.height = Math.ceil(Math.max(...floor) / 4) * 4; const g = c.getContext('2d'); for (const s of list) g.drawImage(s.picture, s.x, s.y);
   return { picture: c, names: list.map(s => `    ${prefix}_${s.name.toUpperCase()},`), table: list.map(s => `    [${prefix}_${s.name.toUpperCase()}] = { ${s.x + s.edge}, ${s.y + s.edge}, ${s.w}, ${s.h}, ${s.edge}, { ${s.ends.join(', ')} } },`) };
 }
-async function sheet(order, places, pictures) {
-  const { picture: c, names, table } = await lay(order, places, pictures, 'PIECE');
+async function sheet(order, places, pictures, wide) {
+  const { picture: c, names, table } = await lay(order, places, pictures, 'PIECE', wide);
   return { 'game-pieces.png': c, 'modern_game_pieces.inc': `/* Written by tools/game-windows/export.py: where every piece lies on game-pieces.png. */
 enum {
     GAME_PIECES_WIDTH = ${c.width},

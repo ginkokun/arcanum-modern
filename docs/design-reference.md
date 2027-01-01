@@ -123,7 +123,7 @@ A missing picture must never leave a window empty. Without a board the same plac
 
 ## Game windows
 
-The windows that open over the world are one case of dark walnut with everything let into it. The inventory, the trade and the containers have this look, and so have the panels over the world and the character sheet; the Log Book still has its former frame. modern_game_windows.inc draws the shared parts, and modern_inventory_window.inc the parts of these windows. The look has no setting.
+The windows that open over the world are one case of dark walnut with everything let into it. All of them have this look, and so have the panels over the world. modern_game_windows.inc draws the shared parts, and modern_inventory_window.inc the parts of these windows. The look has no setting.
 
 A window that changes its look must cost the player nothing. Every control stays, in the same order and place, no smaller and with no smaller letters than before. What the new look has no drawing for keeps its place in it.
 
@@ -142,7 +142,7 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 | Line | Between rows or columns, drawn by game_seam: a dark cut of one pixel and the brass at its bottom, one pixel at 1920x1080 or two between the rows of a list, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. The line under the head of a card, game_rule, stands out from it instead: its upper edge takes the light, and its brass is even, because on black every spot would show. |
 | Button | Every command with a word. Red marks what is switched on. |
 | Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
-| Sign of a container | A walnut chest with iron straps and a brass lock, a picture of its own (PIECE_CHEST), for any container that the game shows with its general sign. Safes, bodies and other containers with a sign of their own keep it. |
+| Sign of a container | One picture for every sign that the engine has for its kinds of containers: a walnut chest for the general one, a safe, a bin, a plant, junk, a body, and a good, a neutral and an evil altar. All are modelled and stand in one light. The table container_signs in modern_inventory_window.inc gives the number of each: a kind that is not in it, and all of them without game-signs.png, have the sign of the game. |
 | Plate on pins | A member of the party. The pins go down behind the case and never cross its edge. |
 | Marks | Small castings on an item: a barred red disc for what cannot be used, an iron weight for a penalty, a gold coin with an exclamation mark for what the merchant cannot afford. Their shapes differ, not only their colors. All three are alike in size: 22 units, and 18 where the item is one cell wide or high, so that two stand side by side in one cell. |
 
@@ -280,6 +280,25 @@ modern_sheet_window.inc draws the sheet of the hero, of a companion and of a her
 - With the note of a lesson the window goes up for the mouse. For a controller the button that closes it goes to the top of the field, clear of the note. A message then lies in the field, over the note, and for that moment takes the place of the words.
 
 Without game-hero.png the sheet has its former look. tests/sheet_window compares both.
+
+### The log book
+
+modern_book_window.inc lays the log book on the case. The open book is that of game-papers.png, and these are its own:
+
+| Part | Use |
+| --- | --- |
+| Ribbon | Red cloth in the back of the book, between the two columns. It hides no letter. |
+| Star and pin | Ink outlines beside the first line of an entry. Gold fills the star of a favourite, red the pin of the quest that is followed, and a quest that cannot be followed has a pale pin. |
+
+- Chapters, search, filters, marks and the keys for the size of the letters are all there, in the same order and no lower than before. Filters and search are a little narrower and a third higher.
+- A second key closes the log book beside the two that turn the pages. The cross at the top stays.
+- Letters keep their size, and the title plate is higher for large ones, as on the other windows. Only the first line of an entry ends before the marks, the others take the whole column. With large letters, on a narrow screen and in the chapters without a pin the marks stand a little in the margin, and a heading that is still too long closes its wide gaps before it takes a second row, so a page has room for at least as much as before.
+- The note of a lesson covers no control: while it is there, the window and the book are lower.
+- One turn of the page lets a leaf pass over the book for a quarter of a second. It has the former page in front and the new one on its back, drawn narrower as it stands up, and the page that it will cover keeps its former words until then, so nothing flashes at its first or last moment and no words are seen twice. The controls are those of the new pages from the first moment; their hints wait for the leaf. Pages that are leafed through quickly, another chapter and a jump have none.
+- In a narrow book the whole of the paper is pressed together. Other pieces lose a part of their middle when they get less than half as long; across a page that would be a seam.
+- The controller's tips stand on the free wood under the chapters. Up and down go along the chapters and on to the size of the letters, or along the marks of the entries and on to the filters; left and right lead from one to the other.
+
+Without game-book.png the log book has its former look. tests/book_window reads every chapter to its last page in both and compares them.
 
 ### Without the pictures
 
@@ -463,6 +482,8 @@ Separate the artwork from the information that changes during play. Paint socket
 | world-panels.png | 2048 × 1932 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
 | game-fittings.png | 2048 × 1340 | What the inventory does not need: for spells, skills, schematics, sleep, fate, amounts and maps, on the same scale. |
 | game-hero.png | 2048 × 1920 | The character sheet: lens, dials, plates, keys, tubes and wheels, 2.32 pixels to a unit of the sheet of 800 × 400. |
+| game-book.png | 128 × 752 | The ribbon and the marks of the log book. |
+| game-signs.png | 508 × 508 | The nine signs of containers, each as large as a screen of 3840 × 2160 shows it. |
 | game-papers.png | 2048 × 2252 | What one reads: the book, a sheet, a plaque, the writing pad and the print, and the slip of a note, 1.2 pixels to a unit. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
@@ -476,6 +497,10 @@ tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with th
 tools/game-papers makes game-papers.png and modern_game_papers.inc: 6.9 MB on the disk and 18.4 MB of texture memory.
 
 tools/game-hero makes game-hero.png and modern_game_hero.inc: 3.9 MB on the disk and 15.7 MB of texture memory. The carved disc is cut from character-sheet.png.
+
+tools/game-book makes game-book.png and modern_game_book.inc: 31 KB on the disk and 0.4 MB of texture memory.
+
+tools/game-signs makes game-signs.png and modern_game_signs.inc: 521 KB on the disk and 1 MB of texture memory. It follows the light through a model of each container, which takes a graphics card about ten minutes.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

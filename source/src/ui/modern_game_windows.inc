@@ -4,8 +4,9 @@
  * reasons for the numbers. drawing_game_window is set only while one of these windows
  * is drawn; without the pictures it stays unset and the window keeps its former look. */
 #include "modern_game_pieces.inc"
+#include "modern_game_signs.inc"
 
-static SDL_Texture *game_board, *game_sheet;
+static SDL_Texture *game_board, *game_sheet, *game_signs_sheet;
 
 static SDL_Texture* menu_picture_load(const char* path);
 static SDL_FRect menu_pixels(float left, float top, float right, float bottom);
@@ -24,7 +25,8 @@ static void game_windows_release(void)
 {
     SDL_DestroyTexture(game_board);
     SDL_DestroyTexture(game_sheet);
-    game_board = game_sheet = NULL;
+    SDL_DestroyTexture(game_signs_sheet);
+    game_board = game_sheet = game_signs_sheet = NULL;
     drawing_game_window = false;
 }
 
@@ -36,21 +38,28 @@ static void game_windows_load(void)
     game_sheet = menu_picture_load("modern-ui/game-pieces.png");
     if (game_sheet) SDL_GetTextureSize(game_sheet, &width, &height);
     if (!game_board || width != GAME_PIECES_WIDTH || height != GAME_PIECES_HEIGHT) game_windows_release();
+    if (!game_sheet) return;
+    /* Without these the containers have the signs of the game. */
+    game_signs_sheet = menu_picture_load("modern-ui/game-signs.png");
+    if (game_signs_sheet) SDL_GetTextureSize(game_signs_sheet, &width, &height);
+    if (width == GAME_SIGNS_WIDTH && height == GAME_SIGNS_HEIGHT) return;
+    SDL_DestroyTexture(game_signs_sheet);
+    game_signs_sheet = NULL;
 }
 
 /* One direction of a piece: where its first end, its middle and its last end are in
  * the picture, and the four lines between them on the screen. The ends keep their
- * shape. The middle may be drawn out, or pressed together by a half; when even that is
+ * shape. The middle may be drawn out, or pressed together so many times; when even that is
  * too long, only the middle part of it is used. */
 typedef struct GameSpan {
     float from[3], size[3], line[4];
 } GameSpan;
 
-static GameSpan game_span(float at, float size, float first, float last, float edge, float scale, float to, float length)
+static GameSpan game_span(float at, float size, float first, float last, float edge, float scale, float to, float length, float press)
 {
     float fit = first + last > 0 ? fminf(1, length * scale / (first + last)) : 1;
     float middle = size - first - last, room = fmaxf(0, length - (first + last) * fit / scale);
-    float used = fminf(middle, 2 * room * scale);
+    float used = fminf(middle, press * room * scale);
     GameSpan span = { 0 };
     span.from[0] = at - edge;
     span.size[0] = first + edge;
@@ -65,10 +74,10 @@ static GameSpan game_span(float at, float size, float first, float last, float e
     return span;
 }
 
-static void game_slices(SDL_Texture* texture, SDL_FRect src, const short ends[4], float edge, float scale, SDL_FRect rect)
+static void game_slices_pressed(SDL_Texture* texture, SDL_FRect src, const short ends[4], float edge, float scale, SDL_FRect rect, float press)
 {
-    GameSpan h = game_span(src.x, src.w, ends[0], ends[2], edge, scale, rect.x, rect.w);
-    GameSpan v = game_span(src.y, src.h, ends[1], ends[3], edge, scale, rect.y, rect.h);
+    GameSpan h = game_span(src.x, src.w, ends[0], ends[2], edge, scale, rect.x, rect.w, press);
+    GameSpan v = game_span(src.y, src.h, ends[1], ends[3], edge, scale, rect.y, rect.h, press);
     for (int y = 0; y < 3; y++) {
         for (int x = 0; x < 3; x++) {
             if (h.line[x + 1] - h.line[x] < .01f || v.line[y + 1] - v.line[y] < .01f) continue;
@@ -77,6 +86,11 @@ static void game_slices(SDL_Texture* texture, SDL_FRect src, const short ends[4]
             SDL_RenderTexture(renderer, texture, &part, &dst);
         }
     }
+}
+
+static void game_slices(SDL_Texture* texture, SDL_FRect src, const short ends[4], float edge, float scale, SDL_FRect rect)
+{
+    game_slices_pressed(texture, src, ends, edge, scale, rect, 2);
 }
 
 /* Lays one piece on the wood. rect is the piece itself; its shade falls outside.
@@ -185,7 +199,7 @@ static void game_button_surface(SDL_FRect rect, bool chosen, bool available, boo
 static SDL_Color game_control_color(bool chosen, bool hover, bool available)
 {
     if (!available) return (SDL_Color) { 138, 120, 90, 255 };
-    return chosen ? (SDL_Color) { 255, 210, 180, 255 } : hover ? GAME_CHOSEN : GAME_TEXT;
+    return chosen || hover ? GAME_CHOSEN : GAME_TEXT;
 }
 
 /* A fill that changes from its upper to its lower edge, or from left to right. */

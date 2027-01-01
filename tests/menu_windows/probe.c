@@ -689,7 +689,8 @@ bool mes_search(mes_file_handle_t file, MesFileEntry* entry)
 const char* modern_intgame_text(int number)
 {
     if (!number) return getenv("PROBE_FRENCH") ? "Niveau" : "Level";
-    return words(number, 14);
+    /* The name of the log book is short enough for its largest letters, which the painted one must keep. */
+    return words(number, number == 1004 ? 8 : 14);
 }
 
 const char* modern_charedit_text(int number) { return words(10000 + number, number == 5 ? 10 : 17); }

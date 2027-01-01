@@ -51,7 +51,11 @@ game.COVERED += ('map-town', 'map-town-place', 'map-town-pad', 'map-list', 'map-
 MOVES = 'pan déplacer'
 # Not in pairs: the lines beside these arrows are longer than those of a card, which the inventory's test counts.
 game.CARD_ARROWS = ('540', None, '541', None)
-HOOKS = {**game.HOOKS, 'modern_work_windows.inc': (
+HOOKS = {**game.HOOKS, 'modern_game_windows.inc': (
+    *game.HOOKS['modern_game_windows.inc'],
+    game.before('    for (int y = 0; y < 3; y++) {\n        for (int x = 0; x < 3; x++) {\n            if (h.line[',
+                '    probe_cut(texture, src.w - ends[0] - ends[2] - h.size[1], src.h - ends[1] - ends[3] - v.size[1]);\n')),
+    'modern_work_windows.inc': (
     ('static void work_piece_tinted(int fitting, SDL_FRect rect, SDL_Color tint)\n{\n',
      'static void work_piece_tinted(int fitting, SDL_FRect rect, SDL_Color tint)\n{\n    probe_fitting(fitting, rect);\n'),
     ('        text = cut;\n', '        probe_dots(rect, rows - most, text);\n        text = cut;\n')),
@@ -137,7 +141,8 @@ def misplaced(old, new):
     new.faces = [(rect, '-' if kind in (*GROUNDS, *SIGNS) else kind if len(kind) == 1 else 'G') for rect, kind in parts]
     # A note on the map is the game's own picture, and the map is none of the parts.
     new.faces += [(rect, 'G') for rect, _, action in new.controls if action in MARKS or action in LYING and any(menu.outside(rect, ground) < 3 for ground in grounds)]
-    faults = list(game.misplaced(old, new))
+    # A spell or a skill is its picture and its name, on the paper itself.
+    faults = list(game.misplaced(old, new, sign=float('inf')))
     new.faces = parts
     return faults
 

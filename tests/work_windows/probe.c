@@ -16,6 +16,7 @@ static void probe_piece(int piece, SDL_FRect rect);
 static void probe_fitting(int fitting, SDL_FRect rect);
 static void probe_paper(int paper, SDL_FRect rect);
 static void probe_leather(SDL_FRect rect, float wide);
+static void probe_cut(SDL_Texture* texture, float across, float down);
 static void probe_dots(SDL_FRect rect, int rows, const char* text);
 static void probe_lamp(SDL_FRect rect, bool lit);
 static void probe_sign(SDL_FRect rect);
@@ -617,7 +618,7 @@ static bool button_lit(SDL_FRect rect)
 static void probe_piece(int piece, SDL_FRect rect)
 {
     static const char* const names[PIECE_COUNT] = { [PIECE_TRAY] = "TRAY", [PIECE_WELL] = "WELL", [PIECE_STRIP] = "STRIP", [PIECE_SLOT] = "SLOT",
-        [PIECE_BUTTON] = "P", [PIECE_BUTTON_ON] = "P", [PIECE_UP] = "A", [PIECE_DOWN] = "A", [PIECE_SMALL_BOARD] = "BOX" };
+        [PIECE_BUTTON] = "P", [PIECE_BUTTON_ON] = "P", [PIECE_UP] = "A", [PIECE_DOWN] = "A", [PIECE_SMALL_BOARD] = "BOX", [PIECE_COUNTER] = "SEARCH" };
     probe_line('F', rect);
     printf("%s\n", names[piece] ? names[piece] : "-");
     if (piece == PIECE_BUTTON_ON && lit_button_count < (int)SDL_arraysize(lit_buttons)) lit_buttons[lit_button_count++] = rect;
@@ -642,6 +643,12 @@ static void probe_paper(int paper, SDL_FRect rect)
     probe_line('F', rect);
     printf("%s\n", names[paper] ? names[paper] : "-");
     probe_stretch("game-papers", paper, &game_papers[paper], GAME_BOARD_SCALE, rect);
+}
+
+/* Where the middle of a page was cut out, its stains break off. The slips of the map are too small for that. */
+static void probe_cut(SDL_Texture* texture, float across, float down)
+{
+    if (!probe_map() && texture && strstr(((Picture*)texture)->name, "game-papers")) assert(across < .01f && down < .01f);
 }
 
 /* The middle of the leather is laid several times. wide: the piece with one of them. */
@@ -989,7 +996,7 @@ static void lesson_check(void)
     tutorial_note_height = 0;
 }
 
-int main(int argc, char** argv)
+static void probe_start(void)
 {
     size_t size;
     enabled = in_game = hud = true;
@@ -1009,6 +1016,13 @@ int main(int argc, char** argv)
     work_windows_load();
     slip_load();
     for (int i = 0; i < KB_COUNT; i++) key_binding[i] = key_defaults[i];
+}
+
+/* tests/book_window opens the log book in the same world. */
+#ifndef PROBE_BOOK
+int main(int argc, char** argv)
+{
+    probe_start();
     for (int i = 1; i < argc; i++) {
         if (sscanf(argv[i], "%dx%d:%d:%d", &screen_w, &screen_h, &text_scale, &button_scale) != 4) return 2;
         update_geometry();
@@ -1026,3 +1040,4 @@ int main(int argc, char** argv)
     assert(!game_fittings_sheet && !game_papers_sheet && !game_sheet && !drawing_game_window);
     return 0;
 }
+#endif
