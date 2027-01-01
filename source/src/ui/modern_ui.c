@@ -1160,6 +1160,34 @@ static Uint32 equipment_cover_pixel(Uint32 rgb)
     return rgb|0xff000000;
 }
 
+/* The picture of the original art as 0xAARRGGBB, or NULL. The caller frees it. */
+static Uint32* art_pixels(tig_art_id_t id, TigArtFrameData* fd)
+{
+    if (tig_art_frame_data(id,fd)!=TIG_OK || fd->width<=0 || fd->height<=0) return NULL;
+    TigVideoBufferCreateInfo ci = {0};
+    ci.width=fd->width; ci.height=fd->height;
+    ci.background_color=tig_color_make(255,0,255);
+    TigVideoBuffer* vb;
+    if (tig_video_buffer_create(&ci,&vb)!=TIG_OK) return NULL;
+    TigRect rect={0,0,fd->width,fd->height};
+    TigArtBlitInfo bi={0};
+    bi.art_id=id; bi.src_rect=&rect; bi.dst_rect=&rect; bi.dst_video_buffer=vb;
+    if (tig_art_blit(&bi)!=TIG_OK) {tig_video_buffer_destroy(vb);return NULL;}
+    TigVideoBufferData bd;
+    tig_video_buffer_lock(vb);
+    tig_video_buffer_data(vb,&bd);
+    Uint32* pixels=malloc(fd->width*fd->height*4);
+    unsigned int ui_art=tig_art_type(id)==TIG_ART_TYPE_INTERFACE?tig_art_num_get(id):0;
+    bool cover=ui_art>=241 && ui_art<=249;
+    for(int y=0;pixels && y<fd->height;y++) for(int x=0;x<fd->width;x++) {
+        Uint32 p=((Uint32*)((unsigned char*)bd.pixels+y*bd.pitch))[x]&0xFFFFFF;
+        pixels[y*fd->width+x]=p==(ci.background_color&0xFFFFFF)?0:
+            cover?equipment_cover_pixel(p):(p|0xFF000000);
+    }
+    tig_video_buffer_unlock(vb);tig_video_buffer_destroy(vb);
+    return pixels;
+}
+
 static ArtTexture* art_get(tig_art_id_t id)
 {
     static Uint64 stamp;
@@ -1185,29 +1213,10 @@ static ArtTexture* art_get(tig_art_id_t id)
     SDL_Texture* png = art_inventory_png(id, &png_width, &png_height, &deferred);
     if(png)return art_store(id,png,png_width,png_height,true,stamp);
 
-    TigVideoBufferCreateInfo ci = {0};
-    ci.width=fd.width; ci.height=fd.height;
-    ci.background_color=tig_color_make(255,0,255);
-    TigVideoBuffer* vb;
-    if (tig_video_buffer_create(&ci,&vb)!=TIG_OK) return NULL;
-    TigRect rect={0,0,fd.width,fd.height};
-    TigArtBlitInfo bi={0};
-    bi.art_id=id; bi.src_rect=&rect; bi.dst_rect=&rect; bi.dst_video_buffer=vb;
-    if (tig_art_blit(&bi)!=TIG_OK) {tig_video_buffer_destroy(vb);return NULL;}
-    TigVideoBufferData bd;
-    tig_video_buffer_lock(vb);
-    tig_video_buffer_data(vb,&bd);
-    Uint32* pixels=malloc(fd.width*fd.height*4);
-    if (!pixels) {tig_video_buffer_unlock(vb);tig_video_buffer_destroy(vb);return NULL;}
-    unsigned int ui_art=tig_art_type(id)==TIG_ART_TYPE_INTERFACE?tig_art_num_get(id):0;
-    bool cover=ui_art>=241 && ui_art<=249;
-    for(int y=0;y<fd.height;y++) for(int x=0;x<fd.width;x++) {
-        Uint32 p=((Uint32*)((unsigned char*)bd.pixels+y*bd.pitch))[x]&0xFFFFFF;
-        pixels[y*fd.width+x]=p==(ci.background_color&0xFFFFFF)?0:
-            cover?equipment_cover_pixel(p):(p|0xFF000000);
-    }
+    Uint32* pixels=art_pixels(id,&fd);
+    if (!pixels) return NULL;
     SDL_Texture* texture=rgba_texture(fd.width,fd.height,pixels);
-    free(pixels);tig_video_buffer_unlock(vb);tig_video_buffer_destroy(vb);
+    free(pixels);
     ArtTexture* art=art_store(id,texture,fd.width,fd.height,false,stamp);
     if(art)art->png_deferred=deferred;
     return art;
@@ -1901,6 +1910,7 @@ static void draw_hud_message(void)
 }
 
 
+#include "modern_aptitude.inc"
 #include "modern_top_bar.inc"
 
 /* Keep the item visible behind the count, including on bright spell art. */
@@ -3922,6 +3932,7 @@ static void draw_gameplay_hud(void)
     /* Only the world is seen behind a painted window. */
     if(hud_hidden || game_window_over_world())return;
 
+    aptitude_update();
     if(show_bars) {
         if(tactical_active())draw_tactical_hud();else draw_hud();
     }
@@ -5092,6 +5103,7 @@ void modern_ui_exit(void)
     menu_windows_release();
     game_windows_release();
     slip_release();
+    aptitude_release();
     world_panels_release();
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;

@@ -318,6 +318,7 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals
         SDL_FRect dst=bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT);
         SDL_RenderTexture(renderer,bottom_bar_texture,NULL,&dst);
     } else hud_frame(bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT),true);
+    draw_aptitude_bar(bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT),vitals);
 
     const float slots[]={536,641,746,850,951,1048,1146,1248,1354,1458};
     const float widths[]={94,94,94,93,91,91,91,94,94,93};
@@ -357,6 +358,7 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals
         char gold[32];snprintf(gold,sizeof(gold),"%d",item_gold_get(pc));
         bottom_bar_number(gold,bottom_bar_rect(245,198,175,51));
     }
+    draw_aptitude_faces(vitals,combat);
 
     SDL_FRect content=bottom_bar_message_rect();
     if(!combat && combat_realtime_active()){

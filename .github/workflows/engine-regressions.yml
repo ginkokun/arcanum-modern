@@ -64,6 +64,10 @@ jobs:
             /game/modern-ui/game-board.png
             /game/modern-ui/game-pieces.png
             /game/modern-ui/world-panels.png
+            /game/modern-ui/aptitude-technology-still.png
+            /game/modern-ui/aptitude-technology-live.png
+            /game/modern-ui/aptitude-magick-still.png
+            /game/modern-ui/aptitude-magick-live.png
             /game/modern-ui/subtitles/
             /resources/aid/
             /resources/tutorial/
@@ -283,6 +287,9 @@ jobs:
       - name: Check that the painted panels over the world keep every control, word and figure
         if: ${{ !cancelled() }}
         run: python3 tests/world_panels/check.py build/sdl/include
+      - name: Check that the finish for magick and technology changes only the look of the panels
+        if: ${{ !cancelled() }}
+        run: python3 tests/aptitude_look/check.py build/sdl/include
       - name: Check the menu's clockwork, watch and light
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_motion.py
