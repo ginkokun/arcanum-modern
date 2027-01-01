@@ -143,6 +143,16 @@ void skill_exit(void);
 bool skill_load(GameLoadInfo* load_info);
 bool skill_save(TigFile* stream);
 void skill_set_defaults(int64_t obj);
+typedef struct SkillProgress {
+    int points;
+    int rank;
+    int modifier;
+    int stat;
+    int required;
+    int gain;
+} SkillProgress;
+
+SkillProgress skill_progress(int64_t obj, int skill);
 int basic_skill_base(int64_t obj, int bs);
 int basic_skill_level(int64_t obj, int bs);
 int basic_skill_points_get(int64_t obj, int bs);

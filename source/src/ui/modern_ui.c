@@ -3103,13 +3103,11 @@ static bool creation_menu_action(int action)
             sheet_select_detail(sheet_category,sheet_selected);sheet_degree=action-676;return true;
         }
         if(action==640 || action==641) {
-            sheet_select_detail(sheet_category,sheet_selected);message_text[0]=0;
-            modern_charedit_adjust(sheet_category,sheet_selected,action==641?1:-1);return true;
+            sheet_adjust_selected(sheet_category,sheet_selected,action==641?1:-1);return true;
         }
         if(action>=600 && action<608) {
             sheet_selected=sheet_page*4+(action-600)/2;
-            sheet_select_detail(1,sheet_selected);message_text[0]=0;
-            modern_charedit_adjust(1,sheet_selected,action%2?1:-1);return true;
+            sheet_adjust_selected(1,sheet_selected,action%2?1:-1);return true;
         }
     }
     return false;

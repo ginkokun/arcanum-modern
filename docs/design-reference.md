@@ -138,8 +138,8 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 | Well | Who the window shows: name, load, money and speed. A picture is a cell of the well and shares its rim. |
 | Steel plate and cards | What is known about an item. One tall card when there is nothing to compare. |
 | Counter | Figures that change, such as money and ammunition, with their signs on the wood beside them. |
-| Strip | The search and the filters. An even red marks the chosen filter and ends at the brass. |
-| Line | Between rows or columns, drawn by game_seam: a dark cut and the brass at its bottom, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. |
+| Strip | The filters. The search beside them is a dark counter to write in. An even red marks the chosen filter and ends at the brass. |
+| Line | Between rows or columns, drawn by game_seam: a dark cut and the brass at its bottom, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. The line under the head of a card, game_rule, stands out from it instead: its upper edge takes the light. |
 | Button | Every command with a word. Red marks what is switched on. |
 | Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
 | Plate on pins | A member of the party. The pins go down behind the case and never cross its edge. |
@@ -163,11 +163,11 @@ Translated names are longer than the English ones. On a card a name with a word 
 
 ### Tips and messages
 
-Controller tips stand in the middle of the free wood, half way from the fields to the quick slots, and every sign of a button in them has the same height. A message appears to the left of the quick slots and does not move them. When enlarged letters or a long message do not leave room, the message takes the free wood and the tips stand above the window. In a trade the tips name Y as Buy or Sell, depending on whose item has the focus.
+Controller tips stand in the middle of the free wood, half way from the fields to the quick slots, and every sign of a button in them has the same height. A message appears to the left of the quick slots and does not move them. When enlarged letters or a long message do not leave room, the message takes the free wood and the tips stand above the window. They stand there as well while a lesson lies on that wood, and a menu of an item opens above them. In a row of companions above the window the names then give way to the portraits. In a trade the tips name Y as Buy or Sell, depending on whose item has the focus.
 
 ### The world behind
 
-The world stays in view behind the window and does not answer to the pointer. The bars of the game are not drawn under a window. In tactical combat, and where the window of 2001 would show beside the case, the plain backdrop is drawn instead.
+The world stays in view behind the window and does not answer to the pointer. The bars of the game are not drawn under a window. Where the window of 2001 would show beside the case, the plain backdrop is drawn instead.
 
 ### Missing pictures
 

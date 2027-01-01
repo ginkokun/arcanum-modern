@@ -21,6 +21,7 @@ static bool inventory_party_visible(void)
 
 static float pad_inventory_tips(float right,float y,bool draw);
 static bool game_tips_fit(const ModernInventory* inv, float width, float height);
+static bool game_tips_over;
 
 /* Every member's place in the strip above the panel. Portraits alone when the
  * names do not fit beside the controller tips. */
@@ -37,12 +38,13 @@ static void inventory_party_layout(SDL_FRect panel)
         widths[i] = fmaxf(108, ceilf(portrait + button_text_bounds(BUTTON_FONT, actor_name(members[i])).w + 28));
         total += widths[i] + gap;
     }
-    /* The painted window has a line of its own for the tips, unless the letters are large. */
+    /* The painted window has a line of its own for the tips, unless the letters are large or
+     * a lesson or a long message lies there. */
     ModernInventory inv;
     InventoryPlaces places;
-    inventory_columns(&places, panel, true, 12, 10);
+    inventory_columns(&places, panel, true, 12, text_scale <= 100 ? 11 : 10);
     float tips = pad_inventory_tips(0, 0, false);
-    if (tips > 0 && game_sheet && modern_inventory_state(&inv) && game_tips_fit(&inv, game_wood_width(&places, panel), GAME_WOOD)) tips = 0;
+    if (tips > 0 && game_sheet && !game_tips_over && modern_inventory_state(&inv) && game_tips_fit(&inv, game_wood_width(&places, panel), GAME_WOOD)) tips = 0;
     inventory_party.right = panel.x + panel.w - 4;
     inventory_party.names = total <= room - (tips > 0 ? tips + 12 : 0);
     float x = panel.x + 4, y = panel.y - height - 4;

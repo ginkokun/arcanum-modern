@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 # 2.5.2 introduced support for new modern-ui paths, including subtitles.
 LAUNCHERS = {
@@ -15,9 +16,12 @@ LAUNCHERS = {
 
 def check(dist, tag, work, version, revision, previous):
     print(f"Testing launcher {version or revision}", flush=True)
+    # Cargo resolves all workspace members, even when testing only the launcher.
+    manifest = subprocess.check_output(["git", "show", f"{revision}:Cargo.toml"])
+    members = tomllib.loads(manifest.decode("utf-8"))["workspace"]["members"]
     subprocess.run(["git", "archive", "--format=tar", "-o", str(work / "launcher.tar"),
                     revision, "Cargo.toml", "Cargo.lock", "source/Cargo.toml",
-                    "source/src/ui", "shared", "tools/launcher", "tools/uap"], check=True)
+                    "source/src/ui", *(m for m in members if m != "source")], check=True)
     subprocess.run(["tar", "xf", "launcher.tar"], cwd=work, check=True)
     # Append tests only. Keep the published unpacking and installation code intact.
     with (work / "tools/launcher/src/install_tests.rs").open("ab") as tests:

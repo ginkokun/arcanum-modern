@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "revision": 13,
+  "revision": 14,
   "packs": [
     {
       "format": 1,
@@ -573,6 +573,94 @@
       "repo": "adraenor/arcanum-renaissance-japanese-pack",
       "asset": "arcanum-ja-1.0.1.zip",
       "sha256": "20c5a1a18de0b7edb673948845465f8e59b5379ffff2024e3867b4a8968b6d36"
+    },
+    {
+      "format": 1,
+      "locale": "de",
+      "name": "Deutsch",
+      "author": "Deutsche Arcanum-Lokalisierung und Mitwirkende von Arcanum Renaissance",
+      "license": "Siehe notices/credits.txt",
+      "version": "1.0.2",
+      "minimum": "2.8.1",
+      "maximum": "2.99.99",
+      "editions": [
+        "en"
+      ],
+      "uap": "2.0.2",
+      "hotfix": "1.2.0",
+      "modules": [
+        "Arcanum"
+      ],
+      "encoding": "utf-8",
+      "repo": "adraenor/arcanum-renaissance-german-pack",
+      "asset": "arcanum-de-1.0.2.zip",
+      "sha256": "1d546f7ae4f9dfbcf6269e6f76c437b887fce1e1c87481d7662f91bdc6b754ed"
+    },
+    {
+      "format": 1,
+      "locale": "ja",
+      "name": "日本語",
+      "author": "higesho (Japanese translation) and Arcanum Renaissance contributors (adaptation)",
+      "license": "Free distribution for Arcanum Renaissance with permission from higesho. See notices/credits.txt.",
+      "version": "1.0.2",
+      "minimum": "2.8.1",
+      "maximum": "2.99.99",
+      "editions": [
+        "en"
+      ],
+      "uap": "2.0.2",
+      "hotfix": "1.2.0",
+      "modules": [
+        "Arcanum"
+      ],
+      "encoding": "utf-8",
+      "repo": "adraenor/arcanum-renaissance-japanese-pack",
+      "asset": "arcanum-ja-1.0.2.zip",
+      "sha256": "380854145bb06564ba76063d3da1c43a80251bd826fa230745e339663e3e06eb"
+    },
+    {
+      "format": 1,
+      "locale": "es",
+      "name": "Español",
+      "author": "Clan DLAN, L@Zar0 and Arcanum Renaissance contributors",
+      "license": "See notices/Clan-DLAN-V3.txt, notices/Clan-DLAN-license.rtf and notices/AID.txt",
+      "version": "1.1.2",
+      "minimum": "2.8.1",
+      "maximum": "2.99.99",
+      "editions": [
+        "en"
+      ],
+      "uap": "2.0.2",
+      "hotfix": "1.2.0",
+      "modules": [
+        "Arcanum"
+      ],
+      "encoding": "utf-8",
+      "repo": "adraenor/arcanum-renaissance-spanish-pack",
+      "asset": "arcanum-es-1.1.2.zip",
+      "sha256": "d6228fb90a65949b2ef0c0399d54c44d9540e6cac37581ffa0f3af1d9c4af403"
+    },
+    {
+      "format": 1,
+      "locale": "it",
+      "name": "Italiano",
+      "author": "Tommaso (Sololuminoso), Michele (MicheleLopsDev) and Renaissance contributors",
+      "license": "GPL-3.0-or-later; AID descriptions under MIT (see notices/gpl3.txt, notices/credits.txt and notices/aid-mit.txt)",
+      "version": "1.0.6",
+      "minimum": "2.8.1",
+      "maximum": "2.99.99",
+      "editions": [
+        "en"
+      ],
+      "uap": "2.0.2",
+      "hotfix": "1.2.0",
+      "modules": [
+        "Arcanum"
+      ],
+      "encoding": "utf-8",
+      "repo": "adraenor/arcanum-renaissance-italian-pack",
+      "asset": "arcanum-it-1.0.6.zip",
+      "sha256": "763cc1d1e576eac712faf39bf710b6a9ad81e8148cdaf47c5bf0842b8df61ad5"
     }
   ]
 }

@@ -729,63 +729,27 @@ void skill_ui_inc_skill(int64_t obj, int skill)
 // 0x57AEB0
 void skill_ui_dec_skill(int64_t obj, int skill)
 {
-    bool is_pc;
-    int base;
-    int level;
-    int cost;
-    int points;
+    bool tech = IS_TECH_SKILL(skill);
+    int id = tech ? GET_TECH_SKILL(skill) : GET_BASIC_SKILL(skill);
+    int base = tech ? tech_skill_points_get(obj, id) : basic_skill_points_get(obj, id);
+    int cost = tech ? tech_skill_cost_dec(obj, id) : basic_skill_cost_dec(obj, id);
+    bool notify = player_is_local_pc_obj(obj) && charedit_is_created();
 
-    is_pc = player_is_local_pc_obj(obj);
-    if (IS_TECH_SKILL(skill)) {
-        skill = GET_TECH_SKILL(skill);
-        base = tech_skill_points_get(obj, skill);
-        level = tech_skill_level(obj, skill); // FIXME: Unused.
-        cost = tech_skill_cost_dec(obj, skill);
-        points = stat_level_get(obj, STAT_UNSPENT_POINTS);
-
-        if (tech_skill_points_set(obj, skill, base - cost) != base - cost) {
-            if (tech_skill_points_get(obj, skill) != 0) {
-                if (is_pc && charedit_is_created()) {
-                    charedit_error_skill_at_min();
-                }
-            } else {
-                if (is_pc && charedit_is_created()) {
-                    charedit_error_skill_is_zero();
-                }
-            }
-            return;
+    // A bonus can keep the effective rank capped after a refund. Only the
+    // change in invested points determines whether to credit the character.
+    int remaining = tech ? tech_skill_points_set(obj, id, base - cost)
+                         : basic_skill_points_set(obj, id, base - cost);
+    if (remaining != base - cost) {
+        if (notify) {
+            if (base != 0) charedit_error_skill_at_min();
+            else charedit_error_skill_is_zero();
         }
+        return;
+    }
 
-        stat_base_set(obj, STAT_UNSPENT_POINTS, points + cost);
-        if (is_pc && charedit_is_created()) {
-            charedit_refresh();
-            intgame_message_window_clear();
-        }
-    } else {
-        skill = GET_BASIC_SKILL(skill);
-        base = basic_skill_points_get(obj, skill);
-        level = basic_skill_level(obj, skill);
-        cost = basic_skill_cost_dec(obj, skill);
-        points = stat_level_get(obj, STAT_UNSPENT_POINTS);
-
-        // NOTE: This code is different from tech skills code path above.
-        while (level == basic_skill_level(obj, skill)) {
-            if (basic_skill_points_set(obj, skill, base - cost) != base - cost) {
-                if (basic_skill_points_get(obj, skill) != 0) {
-                    // FIXME: No check for pc/charedit.
-                    charedit_error_skill_at_min();
-                } else {
-                    // FIXME: No check for pc/charedit.
-                    charedit_error_skill_is_zero();
-                }
-                return;
-            }
-
-            points = stat_base_set(obj, STAT_UNSPENT_POINTS, points + cost);
-            if (is_pc && charedit_is_created()) {
-                charedit_refresh();
-                intgame_message_window_clear();
-            }
-        }
+    stat_base_set(obj, STAT_UNSPENT_POINTS, stat_level_get(obj, STAT_UNSPENT_POINTS) + cost);
+    if (notify) {
+        charedit_refresh();
+        intgame_message_window_clear();
     }
 }

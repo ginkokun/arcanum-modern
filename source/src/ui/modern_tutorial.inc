@@ -15,6 +15,7 @@ enum TutorialStep {
 static enum TutorialStep tutorial_step;
 static bool tutorial_checked, tutorial_invite, tutorial_starting;
 static bool tutorial_choosing, tutorial_gamepad, tutorial_pad_visible;
+static SDL_FRect tutorial_note; /* the box of the lesson over the inventory, or empty */
 static int tutorial_key_choice;
 static int tutorial_last_menu = -1;
 static int64_t tutorial_origin;
