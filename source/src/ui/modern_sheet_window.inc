@@ -532,22 +532,31 @@ static int description_step(void)
     return pad_sheet() && game_hero_sheet ? SDL_clamp(sheet_rows_seen, 1, 3) : 3;
 }
 
+/* Where the words of the field begin if a lesson or a message takes a part of it, and how many rows then fit:
+ * they go up to the brass and stand a little closer, by an eighth of a line at most. One stays in any case. */
+static float sheet_words_edge(void) { return fmaxf(0, 10 - text_line_height() * .26f); }
+static int sheet_words_rows(float room)
+{
+    const int most = SDL_max(1, (int)((SHEET_FIELD - 28) / text_line_height()));
+    return SDL_clamp((int)((room - sheet_words_edge()) / (text_line_height() * .88f)), 1, most);
+}
+
 /* room: how much of the field is left over the note of a lesson, and over a message that lies on the note.
  * beside: the lower arrow would be under the note, so that the arrows stand side by side. */
 static void sheet_words(const char* text, SDL_FRect r, bool heading, float room, bool beside)
 {
-    const float line = text_line_height(), edge = room < r.h ? fmaxf(0, 10 - line * .26f) : 14;
-    int seen = SDL_max(1, (int)((r.h - 28) / line));
-    /* Where there is less room they go up to the brass and stand a little closer, to show as many rows as they can. */
-    if (room < r.h) seen = SDL_clamp((int)((room - edge) / line + .12f), 1, seen);
-    const float pitch = room < r.h ? fminf(line, (room - edge) / seen) : line, top = room < r.h ? fminf(14, room - seen * pitch) : edge, wide = r.w - (beside ? 107 : 67);
+    const float line = text_line_height(), edge = room < r.h ? sheet_words_edge() : 14;
+    const int seen = room < r.h ? sheet_words_rows(room) : SDL_max(1, (int)((r.h - 28) / line));
+    const float foot = room - line * .86f - 3; /* where the last row begins, so that its tails stay clear of what is under it */
+    const float pitch = room < r.h && seen > 1 ? fminf(line, (foot - edge) / (seen - 1)) : line;
+    const float top = room < r.h ? SDL_clamp(foot - (seen - 1) * pitch, edge - 1.5f, 14) : edge, wide = r.w - (beside ? 107 : 67);
     const SDL_FRect up = { r.x + r.w - (beside ? 84 : 44), r.y + 12, 36, 46 }, down = { r.x + r.w - 44, beside ? up.y : r.y + r.h - 58, 36, 46 };
     const int rows = menu_paragraph(text, (SDL_FRect) { 0, 0, wide, 0 }, 0, GOLD);
     sheet_rows_seen = seen;
     description_max = SDL_max(0, rows - seen);
     description_scroll = SDL_min(description_scroll, description_max);
     /* The name of the thing stands out from what is said of it. */
-    for (int i = 0; i < seen && pitch >= line * .88f; i++)
+    for (int i = 0; i < seen; i++)
         menu_paragraph(text, (SDL_FRect) { r.x + 12, r.y + top + i * pitch, wide, line }, description_scroll + i, heading && description_scroll + i == 0 ? GAME_NAME : GOLD);
     menu_button(up, 540, "^", description_scroll > 0);
     menu_button(down, 541, "v", description_scroll < description_max);
@@ -618,10 +627,12 @@ static void draw_sheet_window(int64_t obj, bool playing)
     const float under = fmaxf(0, field.y + field.h - note);
     float room = field.h - under;
     if (inside_field) {
-        /* As high as its one line of words asks for; a long one has the height it has elsewhere. */
+        /* As high as its one line of words asks for. A long one may have the height it has elsewhere, but takes no row away. */
         const float wide = field.w - (under > 12 ? 101 : 61);
-        const float high = text_measure(1, message_text) > wide - 32 ? 44 : fminf(44, text_line_height() * .6f + 14);
-        notice = (SDL_FRect) { field.x + 8, fminf(field.y + field.h - 8, note - 3) - high, wide, high };
+        const float low = fminf(field.y + field.h - 8, note - 3), one = fminf(44, text_line_height() * .6f + 14);
+        const float spare = low - field.y - sheet_words_edge() - sheet_words_rows(low - one - field.y) * text_line_height() * .88f - .1f;
+        const float high = text_measure(1, message_text) > wide - 32 ? SDL_clamp(spare, one, 44) : one;
+        notice = (SDL_FRect) { field.x + 8, low - high, wide, high };
         room = notice.y - field.y;
     }
 

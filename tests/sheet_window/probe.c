@@ -32,6 +32,7 @@ typedef enum {
     SPENT = 16, /* no points are left */
     FAR = 32, /* level 51, all magick and all evil */
     MESSAGE = 64,
+    LONG = 1024, /* a message of more than one line */
     LESSON = 128,
 } Traits;
 
@@ -77,6 +78,8 @@ static const struct {
     { "lesson-pad", SKILLS, 0, LESSON | PAD, 695 },
     { "lesson-message", SKILLS, 0, LESSON | MESSAGE, NOWHERE },
     { "lesson-message-skill-pad", SKILLS, 0, LESSON | MESSAGE | PAD, 660 },
+    { "lesson-message-long", SKILLS, 0, LESSON | MESSAGE | LONG, NOWHERE },
+    { "lesson-message-long-pad", SKILLS, 0, LESSON | MESSAGE | LONG | PAD, 660 },
     { "lesson-message-pad", SCHEMES, 0, LESSON | MESSAGE | PAD, NOWHERE },
 };
 
@@ -398,7 +401,7 @@ static void sheet_show(void)
     pad_focus_index = -1;
     message_text[0] = '\0';
     if (has(MESSAGE)) {
-        SDL_strlcpy(message_text, words(530, 60), sizeof(message_text));
+        SDL_strlcpy(message_text, words(530, has(LONG) ? 140 : 60), sizeof(message_text));
         message_time = probe_ticks();
     }
     if (has(PAD)) {
