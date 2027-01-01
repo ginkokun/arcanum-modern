@@ -404,6 +404,7 @@ int main(int argc, char** argv)
         assert(fabsf(canvas_h - 900) < 1);
         for (scene = 0; scene < (int)SDL_arraysize(opened); scene++) {
             printf("W\t%s\t%s\t%.2f\t%.2f\n", opened[scene].name, argv[i], canvas_w, canvas_h);
+            fflush(stdout);
             sheet_show();
             assert(!clip_on && zoom_x == 1 && zoom_y == 1);
         }
