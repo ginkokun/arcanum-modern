@@ -209,6 +209,8 @@ struct View {
     /// The pack that is downloaded at this moment.
     loading: Option<packs::Loading>,
     zips: packs::Zips,
+    /// One of them is being unpacked.
+    checks_zip: bool,
     /// The helper downloads HD files at this moment.
     hd_running: bool,
     /// The player has opened the page of the improvements.
@@ -407,6 +409,7 @@ impl App {
         if self.preview {
             return Ok(());
         }
+        self.leave_zips();
         ensure!(
             !game_running(&self.root),
             "Arcanum Renaissance is already running"

@@ -414,6 +414,7 @@ impl App {
                 })
                 .collect();
             next = v.zips.files.iter().find(|file| file.check == ZipCheck::Waiting).cloned();
+            v.checks_zip = next.is_some();
         });
         let Some(file) = next else { return };
         let v = self.snapshot();
@@ -425,9 +426,17 @@ impl App {
             self.log(format!("language pack {}: {e:#}", file.name));
         }
         self.set(|v| {
+            v.checks_zip = false;
             if let Some(known) = v.zips.files.iter_mut().find(|known| **known == file) {
                 known.check = check;
             }
         });
+    }
+
+    /// The game can take the place of the launcher, and a half unpacked file would stay behind.
+    pub fn leave_zips(&self) {
+        self.set(|v| v.zips = Zips::default());
+        let view = self.state.lock().unwrap();
+        drop(self.changed.wait_timeout_while(view, Duration::from_secs(10), |v| v.checks_zip).unwrap());
     }
 }
