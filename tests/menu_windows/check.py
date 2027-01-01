@@ -55,7 +55,7 @@ def hooked(name, *changes):
 def source_files(folder, more):
     """The drawing code, with calls that report texts, plaques and what did not fit."""
     folder.mkdir()
-    for name, changes in {
+    here = {
         'modern_ui.c': (
             ('    if (!font->texture) return;\n    SDL_SetTextureColorMod(font->texture,',
              '    if (!font->texture) return;\n    probe_text(font_id, text, x, y, scale);\n    SDL_SetTextureColorMod(font->texture,'),
@@ -75,9 +75,9 @@ def source_files(folder, more):
             ('static void menu_well(SDL_FRect rect)\n{\n', "static void menu_well(SDL_FRect rect)\n{\n    probe_face(rect, 'L');\n"),
             ('static void menu_list_row(SDL_FRect rect, int action, const char* label, bool selected)\n{\n',
              'static void menu_list_row(SDL_FRect rect, int action, const char* label, bool selected)\n{\n'
-             "    probe_face(rect, 'R');\n")),
-        **more}.items():
-        (folder / name).write_text(hooked(name, *changes), encoding='utf-8', newline='\n')
+             "    probe_face(rect, 'R');\n"))}
+    for name in {**here, **more}:
+        (folder / name).write_text(hooked(name, *here.get(name, ()), *more.get(name, ())), encoding='utf-8', newline='\n')
     (folder / 'zlib.h').touch()  # tig.h includes it for the archives of the game
 
 

@@ -1306,6 +1306,7 @@ static void draw_written_book(void)
     menu_button((SDL_FRect){x+w/2-115,y+h+12,230,42},990,menu_text(4003),true);
 }
 #include "modern_written_windows.inc"
+#include "modern_book_window.inc"
 static void draw_written(void)
 {
     if(game_papers_sheet){draw_written_window();return;}

@@ -152,6 +152,16 @@ static void work_ink(const char* text, SDL_FRect r, SDL_Color color, float scale
 /* Where the letters of the window's name stand. */
 static float work_title_line;
 
+/* A name on a brass plate with two screws. */
+static void work_plate_title(SDL_FRect plate, const char* text, float scale)
+{
+    const SDL_FRect ink = button_text_bounds(3, text);
+    work_piece(FITTING_TITLE, plate);
+    for (int i = 0; i < 2; i++) work_piece(FITTING_SCREW, (SDL_FRect) { plate.x + (i ? plate.w - 8.8f : 8.8f) - 10 / 3.f, plate.y + plate.h / 2 - 10 / 3.f, 20 / 3.f, 20 / 3.f });
+    work_ink(text, plate, GAME_GOLD, scale);
+    work_title_line = plate.y + (plate.h - ink.h * scale) / 2 + (fonts[3].size - ink.y) * scale;
+}
+
 /* The name of the window on its brass plate, at the upper left corner of the wood. The
  * plate is higher for large letters, which stay clear of its brass and of the two screws,
  * and keeps clear of the steel corner, also where a small screen rounds both to its pixels.
@@ -166,10 +176,7 @@ static SDL_FRect work_title(SDL_FRect box, const char* text)
     plate.h = SDL_clamp(ceilf(ink.h * scale) + 2 * clear, 40, highest);
     plate.x = floorf(box.x + 30);
     plate.y = fmaxf(box.y + 18.2f, floorf(box.y + 42 - plate.h / 2));
-    work_piece(FITTING_TITLE, plate);
-    for (int i = 0; i < 2; i++) work_piece(FITTING_SCREW, (SDL_FRect) { plate.x + (i ? plate.w - 8.8f : 8.8f) - 10 / 3.f, plate.y + plate.h / 2 - 10 / 3.f, 20 / 3.f, 20 / 3.f });
-    work_ink(text, plate, GAME_GOLD, scale);
-    work_title_line = plate.y + (plate.h - ink.h * scale) / 2 + (fonts[3].size - ink.y) * scale;
+    work_plate_title(plate, text, scale);
     return plate;
 }
 

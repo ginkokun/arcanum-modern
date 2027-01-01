@@ -508,6 +508,10 @@ static void probe_piece(int piece, SDL_FRect rect)
     case PIECE_STRIP: kind = 'R'; break;
     case PIECE_LENS: kind = 'O'; break;
     case PIECE_MARK_GOLD: kind = 'V'; break;
+    /* A case and its shadow, a board and the plate of a name hold controls, and draw none of them. */
+    case PIECE_HALO: case PIECE_SMALL_BOARD: case PIECE_STEEL: case PIECE_NAME: kind = '-'; break;
+    /* The corners for attack and defence are painted on the doll. */
+    case PIECE_DOLL: kind = 'C'; break;
     }
     probe_face(rect, kind);
 }
