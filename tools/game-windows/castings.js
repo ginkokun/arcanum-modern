@@ -10,16 +10,25 @@ function links() {
   for (let i = 0; i < n; i++) { const s = (i + .5) / n * len; let k = 1; while (way[k] < s) k++; o.push(...l[k], Math.atan2(l[k][1] - l[k - 1][1], l[k][0] - l[k - 1][0]), i & 1 ? 1.15 : .18); }
   return o;
 }
-function casting(name) {
-  const [which, w, h, deep, flat, top] = CASTINGS[name], FINE = 3, scale = UP * FINE, W = Math.round(2 * w * UP) * FINE, H = Math.round(2 * h * UP) * FINE, c = document.createElement('canvas'); c.width = W; c.height = H;
+/* What a fragment shader draws, W by H pixels, each the mean of FINE by FINE. set gives it its numbers */
+function shaded(name, code, W, H, FINE, set) {
+  W *= FINE; H *= FINE; const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('webgl2', { preserveDrawingBuffer: true, premultipliedAlpha: false, antialias: false }); if (!g) throw Error('This browser has no WebGL 2');
-  const code = SHAPES.replace('ANG', Math.atan2(125, 234).toFixed(5)).replace('GAIN', '0.50').replace('precision highp float;', `precision highp float;\n#define WHAT ${which}\n#define GZ ${deep.toFixed(1)}\n#define CZ 29.\n#define SQ ${flat.toFixed(2)}\n#define TOP ${top}.\n#define PEN ${name === 'boots' ? 15 : 11}.\n`);
   const shader = (type, text) => { const s = g.createShader(type); g.shaderSource(s, text); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw Error(name + ': ' + g.getShaderInfoLog(s)); return s; }, program = g.createProgram();
   g.attachShader(program, shader(g.VERTEX_SHADER, '#version 300 es\nvoid main(){vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(q,0,1);}')); g.attachShader(program, shader(g.FRAGMENT_SHADER, code)); g.linkProgram(program);
   if (!g.getProgramParameter(program, g.LINK_STATUS)) throw Error(name + ': ' + g.getProgramInfoLog(program));
-  g.useProgram(program); g.viewport(0, 0, W, H); const u = n => g.getUniformLocation(program, n); g.uniform2f(u('R'), W, H); g.uniform2f(u('C0'), w, h); g.uniform1f(u('S'), scale);
-  if (u('LK')) { const l = links(); g.uniform1i(u('NL'), l.length / 4); g.uniform4fv(u('LK'), new Float32Array(l)); }
+  g.useProgram(program); g.viewport(0, 0, W, H); const u = n => g.getUniformLocation(program, n); g.uniform2f(u('R'), W, H); set?.(g, u);
   g.enable(g.SCISSOR_TEST); for (let y = 0; y < H; y += 128) for (let x = 0; x < W; x += 128) { g.scissor(x, y, 128, 128); g.drawArrays(g.TRIANGLES, 0, 3); g.finish(); }
   const o = document.createElement('canvas'); o.width = W / FINE; o.height = H / FINE; const r = o.getContext('2d'); r.imageSmoothingQuality = 'high'; r.drawImage(c, 0, 0, o.width, o.height); g.getExtension('WEBGL_lose_context')?.loseContext();
   return { name, picture: o, edge: 0, w: o.width, h: o.height, ends: [0, 0, 0, 0] };
 }
+function casting(name) {
+  const [which, w, h, deep, flat, top] = CASTINGS[name], FINE = 3;
+  const code = SHAPES.replace('ANG', Math.atan2(125, 234).toFixed(5)).replace('GAIN', '0.50').replace('precision highp float;', `precision highp float;\n#define WHAT ${which}\n#define GZ ${deep.toFixed(1)}\n#define CZ 29.\n#define SQ ${flat.toFixed(2)}\n#define TOP ${top}.\n#define PEN ${name === 'boots' ? 15 : 11}.\n`);
+  return shaded(name, code, Math.round(2 * w * UP), Math.round(2 * h * UP), FINE, (g, u) => {
+    g.uniform2f(u('C0'), w, h); g.uniform1f(u('S'), UP * FINE);
+    if (u('LK')) { const l = links(); g.uniform1i(u('NL'), l.length / 4); g.uniform4fv(u('LK'), new Float32Array(l)); }
+  });
+}
+/* the sign of a container: a whole picture, twice as large as its place at 1920x1080 */
+const chest = () => shaded('chest', CHEST, 168, 168, 2);
