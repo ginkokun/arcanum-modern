@@ -1431,9 +1431,19 @@ static const char* pad_sheet_hint(void)
         : tr("LT + gauche (-) / droite (+) · LB/RB (zone)", "LT + left (-) / right (+) · LB/RB (section)");
 }
 
-/* The tips of the character sheet, in the letters that sheet_tips_place() left them. */
+/* The tips of the character sheet. If they are longer than the screen, they are told as over the
+ * world, without brackets and strokes: the letters keep their size. */
+static bool sheet_tips_short;
+
 static float pad_sheet_tips(SDL_FRect r, bool draw)
 {
+    if (sheet_tips_short) {
+        pad_tip_count = 0;
+        pad_tip_add(pad_button_mark(modern_pad_confirm(&gamepad)), tr("Valider", "Confirm"));
+        pad_tip_add(pad_button_mark(modern_pad_back(&gamepad)), tr("Retour", "Back"));
+        pad_tips_read(pad_sheet_hint(), -1);
+        return pad_tips_lay((PadTipsPlace) { r.y, 12, canvas_w - 12, r.h }, draw).w;
+    }
     const SDL_GamepadButton none = SDL_GAMEPAD_BUTTON_INVALID, glyphs[] = { modern_pad_confirm(&gamepad), modern_pad_back(&gamepad), none, none, none };
     const char *labels[] = { tr("Valider", "Confirm"), tr("Retour", "Back"), NULL, NULL, NULL }, *parts[3];
     const bool hints[] = { false, false, true, true, true };
@@ -1444,20 +1454,18 @@ static float pad_sheet_tips(SDL_FRect r, bool draw)
     return pad_tips_line(glyphs, labels, hints, 2 + count, r, draw);
 }
 
-/* Over the window, or under it. Enlarged letters give way, but not below 100 %, and the hints first. */
+/* Over the window, or under it. */
 static void sheet_tips_place(SDL_FRect box, bool above)
 {
     work_tips = work_tips_back = (SDL_FRect) { 0 };
     if (!gamepad.active || !gamepad.enabled || !gamepad.device) return;
     const float height = game_tips_height(), low = box.y + box.h;
     game_tips_letters[0] = game_tips_letters[1] = 1;
+    sheet_tips_short = false;
+    work_tips.h = height;
     float width = pad_sheet_tips(work_tips, false);
-    for (int i = 1; i >= 0 && width > canvas_w - 24 && text_scale > 100; i--) {
-        game_tips_letters[i] = 0;
-        const float others = pad_sheet_tips(work_tips, false);
-        game_tips_letters[i] = width > others ? SDL_clamp((canvas_w - 24 - others) / (width - others), 100.f / text_scale, 1) : 1;
-        width = pad_sheet_tips(work_tips, false);
-    }
+    sheet_tips_short = width > canvas_w - 24;
+    if (sheet_tips_short) width = fminf(canvas_w - 24, pad_sheet_tips(work_tips, false));
     work_tips = (SDL_FRect) { floorf(fmaxf(12, (canvas_w - width) / 2)), floorf(above ? (box.y - height) / 2 : low + (canvas_h - low - height) / 2), width, height };
 }
 
@@ -1594,7 +1602,7 @@ static void pad_draw(void)
     } else if(!modal)pad_draw_interaction(tips);
     if(hud_hidden && !modal)return;
     if (pad_sheet() && game_hero_sheet && drawing_game_window) {
-        fill((SDL_FRect) { work_tips.x - 8, work_tips.y - 2, work_tips.w + 16, work_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
+        if (!sheet_tips_short) fill((SDL_FRect) { work_tips.x - 8, work_tips.y - 2, work_tips.w + 16, work_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
         pad_sheet_tips(work_tips, true);
         return;
     }
