@@ -25,8 +25,8 @@ from menu_windows import check as menu  # noqa: E402
 BOARD, SHEET, SLIP = 'game-board.png', 'game-pieces.png', 'game-slip.png'
 # The signs of containers, and the windows that have one: the last container is of an unknown kind.
 CONTAINERS, SIGNED = 'game-signs.png', {'chest': True, 'chest-pad': True, 'chest-lesson-pad': False}
-# The Steam Deck with large letters as well, and a screen of 5:4.
-SCREENS = (*menu.SCREENS, '1280x800:150:150', '1280x1024:125:125', '1280x1024:100:100')
+# The Steam Deck and a large screen with large letters as well, and a screen of 5:4.
+SCREENS = (*menu.SCREENS, '1280x800:150:150', '1920x1080:150:150', '1280x1024:125:125', '1280x1024:100:100')
 # The arrows of a card. A card that shows more needs none.
 CARD_ARROWS = ('770', '771', '776', '777')
 # The field for a part of a name.

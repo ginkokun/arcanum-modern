@@ -149,7 +149,7 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 
 Places for things that are not worn show a cast shape of what belongs there.
 
-A magical thing lies in a quiet blue light and a cursed one in a dark red light, in every field of cells and on the figure. The light is the outline of the thing itself, five units wider and soft, and fades out just outside its cells. It lies under all things, so it covers no neighbour, no number and no mark, and the light under the pointer is drawn over it. It stands still. It tells what the sign on the card of the thing tells and no more: a curse that is not known yet looks like magic. Technical and ordinary things have none, and neither have the things in the list of a merchant. item_aura in modern_item_aura.inc makes it from the picture that is shown, HD or not, once for each picture and size, and needs no file.
+A magical thing lies in a quiet blue light and a cursed one in a dark red light, in every field of cells and on the figure. The light is the outline of the thing itself, five units wider and soft, and fades out just outside its cells. It lies under all things, so it covers no neighbour, no number and no mark, and the light under the pointer is drawn over it. It stands still. It tells what the colour of the name on the card of the thing has always told and no more: a curse that is not known yet looks like magic. Technical and ordinary things have none, and neither have the things in the list of a merchant. item_aura in modern_item_aura.inc makes it from the picture that is shown, HD or not, once for each picture and size, and needs no file.
 
 ### Letters
 

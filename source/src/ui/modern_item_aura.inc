@@ -1,6 +1,6 @@
 /* The light around a magical or a cursed thing: the outline of its picture, a little wider and soft.
  * Included by modern_ui.c. It lies under all things of a field and fades out just outside the cells of its
- * own, so a neighbour is never covered and two lights do not run together. Lengths are units of the canvas. */
+ * own, so a neighbour is never covered and every light stays with its thing. Lengths are units of the canvas. */
 enum { AURA_STEP = 3, /* one texel: the light has no detail that needs more */
     AURA_MARGIN = 15 }; /* how far its picture goes beyond the cells */
 
@@ -15,8 +15,8 @@ typedef struct {
 static ItemAura auras[192];
 static int aura_count;
 
-/* The colour follows the sign on the card of the thing, see intgame_item_icon_get(): red for a curse that is
- * known, blue for magic. A curse that is not known yet looks like magic. */
+/* The rule is that of the name on the card of the thing, see intgame_examine_item(): one colour for a curse that
+ * is known, another for magic of any kind, scrolls as well. A curse that is not known yet looks like magic. */
 static bool item_aura_color(int64_t item, SDL_Color* color)
 {
     if ((obj_field_int32_get(item, OBJ_F_ITEM_FLAGS) & OIF_HEXED) != 0 && item_is_identified(item)) *color = (SDL_Color) { 112, 20, 14, 153 };

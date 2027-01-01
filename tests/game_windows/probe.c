@@ -78,6 +78,7 @@ static const struct {
 
 static int scene;
 static Thing things[60];
+static int chest_scroll; /* rows above the field of a chest */
 
 static bool has(Traits trait) { return opened[scene].traits & trait; }
 static int64_t target_get(void)
@@ -229,6 +230,7 @@ bool modern_inventory_state(ModernInventory* inv)
     inv->sellable = has(POOR);
     inv->rows = has(MERCHANT) ? 12 : mode == INVEN_UI_MODE_LOOT ? 8 : 7;
     inv->scroll_limit = has(MERCHANT) ? 0 : 4;
+    inv->scroll = chest_scroll;
     inv->drop_x = 700;
     inv->use_x = 720;
     inv->gamble_x = 740;
@@ -270,7 +272,7 @@ int64_t modern_inventory_at(int x, int y)
     }
     if (x >= 368 && x < 688 && y >= 49) return thing_in(HERO, (x - 368) / 32, (y - 49) / 32);
     int top = inv.mode == INVEN_UI_MODE_BARTER || inv.rows == 12 ? 209 : 177;
-    return !single && x >= 8 && x < 328 && y >= top ? thing_in(inv.target, (x - 8) / 32, (y - top) / 32) : 0;
+    return !single && x >= 8 && x < 328 && y >= top ? thing_in(inv.target, (x - 8) / 32, (y - top) / 32 + inv.scroll) : 0;
 }
 
 int64_t inven_ui_drag_item_obj_get(void) { return has(DRAG) ? THINGS + opened[scene].thing : 0; }
@@ -558,6 +560,8 @@ static struct {
     int64_t item;
     SDL_FRect rect;
     SDL_Color color;
+    bool cut;
+    SDL_Rect clip;
 } laid[400];
 static int laid_count;
 
@@ -567,6 +571,8 @@ static void probe_lay(int kind, long long item, SDL_FRect rect, SDL_Color color)
     laid[laid_count].kind = kind;
     laid[laid_count].item = item;
     laid[laid_count].rect = rect;
+    laid[laid_count].cut = clip_on;
+    laid[laid_count].clip = clip_rect;
     laid[laid_count++].color = color;
 }
 
@@ -680,20 +686,24 @@ static void window_show(void)
     item_menu_close();
 }
 
-/* B blue, R red, '-' none. */
+static bool aura_is(SDL_Color color, int r, int g, int b, int a) { return color.r == r && color.g == g && color.b == b && color.a == a; }
+
+/* B blue, R red, '-' none. There is one blue: another shade would give a curse away. */
 static char aura_of(int64_t object)
 {
     char found = '-';
     for (int i = 0; i < laid_count; i++) {
         if (laid[i].kind != LAID_AURA || laid[i].item != object) continue;
-        assert(found == '-' && laid[i].color.a > 0);
-        found = laid[i].color.b > laid[i].color.r ? 'B' : 'R';
+        found = found != '-' ? '?' : aura_is(laid[i].color, 38, 66, 112, 148) ? 'B' : aura_is(laid[i].color, 112, 20, 14, 153) ? 'R' : '?';
     }
     return found;
 }
 
-static bool aura_meets(SDL_FRect light, SDL_FRect rect)
+static bool aura_meets(int number, SDL_FRect rect)
 {
+    const SDL_FRect light = laid[number].rect;
+    const SDL_Rect clip = laid[number].cut ? laid[number].clip : (SDL_Rect) { 0, 0, 0, 0 };
+    if (clip.w && (rect.x >= clip.x + clip.w || rect.x + rect.w <= clip.x || rect.y >= clip.y + clip.h || rect.y + rect.h <= clip.y)) return false;
     return light.x - AURA_MARGIN < rect.x + rect.w && rect.x < light.x + light.w + AURA_MARGIN
         && light.y - AURA_MARGIN < rect.y + rect.h && rect.y < light.y + light.h + AURA_MARGIN;
 }
@@ -705,12 +715,12 @@ static void auras_check(void)
     ModernInventory inv;
     modern_inventory_state(&inv);
     for (int i = 0; i < laid_count; i++)
-        for (int k = 0; laid[i].kind == LAID_AURA && k < i; k++) assert(laid[k].kind == LAID_AURA || !aura_meets(laid[i].rect, laid[k].rect));
+        for (int k = 0; laid[i].kind == LAID_AURA && k < i; k++) assert(laid[k].kind == LAID_AURA || !aura_meets(i, laid[k].rect));
     for (int i = 0; i < SDL_arraysize(things); i++) {
         const Thing* it = &things[i];
         if (!it->w) continue;
         bool figure = it->owner == HERO ? !inv.target || inv.paperdoll : inv.target_paperdoll && !inv.merchant;
-        bool field = it->owner == HERO ? !inv.target || !inv.paperdoll : !inv.merchant && !inv.target_paperdoll && it->row < inv.rows;
+        bool field = it->owner == HERO ? !inv.target || !inv.paperdoll : !inv.merchant && !inv.target_paperdoll && it->row < inv.scroll + inv.rows && it->row + it->h > inv.scroll;
         bool seen = (it->worn >= 0 ? figure : field) && THINGS + i != inven_ui_drag_item_obj_get();
         char should = !seen || it->complexity <= 0 ? '-' : it->flags == (OIF_HEXED | OIF_IDENTIFIED) ? 'R' : 'B';
         if (aura_of(THINGS + i) != should) {
@@ -753,6 +763,69 @@ static void auras_live_check(void)
     window_draw();
     auras_check();
     assert(aura_count == made + 1);
+}
+
+/* A thing that is scrolled half out of sight has no light on the frame or on the words above, and all others have. */
+static void auras_scrolled_check(void)
+{
+    for (scene = 0; strcmp(opened[scene].name, "chest-pad"); scene++) assert(scene + 1 < SDL_arraysize(opened));
+    window_show();
+    chest_scroll = 2;
+    put(44, CHEST, OBJ_TYPE_GENERIC, 2, 2, 8, 3);
+    put(45, CHEST, OBJ_TYPE_WEAPON, 1, 4, 3, 8);
+    enchant(44, 40, 0);
+    enchant(45, 40, 0);
+    window_draw();
+    auras_check();
+    const PanelRegion* field = NULL;
+    for (int i = 0; i < panel_region_count; i++)
+        if (panel_regions[i].x == 8 && panel_regions[i].w == 320) field = &panel_regions[i];
+    assert(field);
+    int whole = 0, cut = 0;
+    for (int i = 0; i < laid_count; i++) {
+        if (laid[i].kind != LAID_AURA || laid[i].item < THINGS + 40) continue;
+        const Thing* it = thing(laid[i].item);
+        bool out = it->row < chest_scroll || it->row + it->h > chest_scroll + 8;
+        assert(laid[i].cut == out);
+        const SDL_Rect clip = laid[i].clip;
+        assert(!out || (clip.x == (int)field->rect.x && clip.y == (int)field->rect.y && clip.w == (int)field->rect.w && clip.h == (int)field->rect.h));
+        if (out) cut++;
+        else whole++;
+    }
+    assert(whole == 1 && cut == 3 && !clip_on);
+    chest_scroll = 0;
+}
+
+static bool aura_kept(int w)
+{
+    for (int i = 0; i < aura_count; i++)
+        if (auras[i].w == w) return true;
+    return false;
+}
+
+/* HD pictures switched on or off bring another outline, and the store drops what was not seen for longest. */
+static void auras_store_check(void)
+{
+    scene = 0;
+    item_auras_release();
+    window_show();
+    const tig_art_id_t id = obj_field_int32_get(THINGS + 3, OBJ_F_ITEM_INV_AID);
+    int made = aura_count;
+    bool former = art_get(id)->replacement;
+    art_get(id)->replacement = !former;
+    window_draw();
+    assert(aura_count == made + 1);
+    art_get(id)->replacement = former;
+    window_draw();
+    assert(aura_count == made + 1);
+    item_auras_release();
+    const int room = SDL_arraysize(auras);
+    laid_count = 0;
+    for (int i = 0; i < room; i++) item_aura(THINGS + 3, id, (SDL_FRect) { 0, 0, 40 + i, 90 }, 0);
+    item_aura(THINGS + 3, id, (SDL_FRect) { 0, 0, 40, 90 }, 0);
+    assert(aura_count == room && aura_kept(40) && aura_kept(41));
+    item_aura(THINGS + 3, id, (SDL_FRect) { 0, 0, 40 + room, 90 }, 0);
+    assert(aura_count == room && aura_kept(40) && !aura_kept(41) && aura_kept(40 + room));
 }
 
 static int aura_at(const Uint32* pixels, int w, float x, float y)
@@ -885,6 +958,8 @@ int main(int argc, char** argv)
     }
     /* These frames are nobody else's business. */
     if (!freopen("/dev/null", "w", stdout)) return 3;
+    auras_scrolled_check();
+    auras_store_check();
     auras_live_check();
     item_auras_release();
     game_windows_release();
