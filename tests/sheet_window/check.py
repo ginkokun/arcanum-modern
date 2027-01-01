@@ -9,7 +9,8 @@ or gone, and the direction pad leads from each control to the same one as before
 stays on the screen, its words stay on their plates and off one another, a hint does not
 cover what stands beside the part it explains, and the note of a lesson covers no more than
 it did. No piece is drawn out of its shape, the screws of the steel stand clear of everything,
-and the parts of a schematic are written no darker. The probe looks itself whether all stands still at rest.
+and the parts of a schematic are written no darker. What describes a word or a number of the
+table lies under all of it. The probe looks itself whether all stands still at rest.
 """
 from concurrent.futures import ProcessPoolExecutor
 from copy import copy
@@ -28,7 +29,9 @@ from menu_windows import check as menu  # noqa: E402
 HERO, FITTINGS, SLIP = 'game-hero.png', 'game-fittings.png', 'game-slip.png'
 SCREENS = (*menu.SCREENS, '1280x800:125:125', '1280x800:150:150', '1920x1080:150:150', '1280x1024:100:100')
 # The modern_panels.inc that includes the window has to lie beside it, or the one without the hook is read.
-HOOKS = {'modern_panels.inc': (('#include "modern_sheet_window.inc"\n',
+HOOKS = {'modern_sheet.inc': (
+    game.within('static void sheet_hover_detail(SDL_FRect row,int category,int index,int degree)\n{\n', '    probe_help(row, category, index);\n'),),
+    'modern_panels.inc': (('#include "modern_sheet_window.inc"\n',
     '#define game_piece(piece, ...) (probe_fitting(piece, __VA_ARGS__), game_piece(piece, __VA_ARGS__))\n'
     '#define button_label(font, label, ...) (probe_ink(label, __VA_ARGS__), button_label(font, label, __VA_ARGS__))\n'
     '#define SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip) (probe_hand(angle, *(hand), *(pivot)), SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip))\n'
@@ -174,6 +177,27 @@ def lost(old, new):
                 yield f'has {covered[1]:.0%} of control {action} under the lesson, not {covered[0]:.0%}'
 
 
+def explained(new):
+    """The field has the text of what is under the pointer, and a word or a number of the table has its text from end to end."""
+    hint = slip(new)
+    for under, kind in new.places:
+        name, _, number = kind.partition(' ')
+        if name == 'described' and not any(text.startswith(f'{number} ') for _, text in described(new)):
+            yield f'does not show the description {number}'
+        if name == 'read' and not any(text.split()[-1:] == [number] for _, text in described(new)):
+            yield f'does not show the last row of the description {number}'
+        if name != 'help':
+            continue
+        found = [(rect, text) for rect, text in new.texts if menu.overlap(rect, under) > min(rect[2], rect[3]) / 2]
+        if not found:
+            yield f'describes nothing in {kind}'
+        for rect, text in found:
+            if hint and menu.outside(rect, hint) <= 0:
+                continue
+            if rect[0] < under[0] - .6 or rect[0] + rect[2] > under[0] + under[2] + .6:
+                yield f'describes only a part of "{text}" in {kind}: {rect}, {under}'
+
+
 def strayed(old, new):
     """Presses of the direction pad that lead somewhere else than on the former sheet."""
     narrow = new.canvas[2] < 1400 or shared(new)
@@ -301,7 +325,7 @@ def run(probe, language, screens):
     assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
     for old, new in zip(before, after):
         faults = ['has pieces of the new look without them'] if any(kind != 'P' for _, kind in old.faces) else []
-        faults += [*lost(old, new), *strayed(old, new), *misplaced(new)]
+        faults += [*lost(old, new), *explained(new), *strayed(old, new), *misplaced(new)]
         said += [f'{language}, {new.screen}: {new.name} {text}' for text in dict.fromkeys(faults)]
     return len(after), said
 
