@@ -619,6 +619,10 @@ static void card_sort(const ModernDetails* details, int first, const ModernRequi
         why->label[0] = card_copy(reason);
         why->number = mark;
     }
+    if (!first) { /* the name that is cut over the text */
+        const char* name = card_copy(game_text(details->lines[first++]));
+        card_row(CARD_TEXT, card_wrap(name, width))->label[0] = name;
+    }
     for (int i = first; i < details->count && i < SDL_arraysize(details->lines); i++) {
         const char* line = card_copy(game_text(details->lines[i]));
         if (!*line) continue;
@@ -1050,8 +1054,8 @@ static void game_inventory_cards(InventoryPlaces* p, bool two)
     p->caption = (SDL_FRect) { p->first.x, p->compare.y + 42, p->first.w, large ? 46.2f : 44 };
     float second = p->first.h + (large ? 0 : 1.6f + 2 * more);
     if (two && tutorial_note.h > 0) {
-        /* Lower cards: the one with the differences keeps the height that the former one had. */
-        float keep = SDL_clamp(269 - p->first.h, 0, 14);
+        /* Lower cards: the one with the differences keeps the lines that the former one had. */
+        float keep = SDL_clamp(273.6f - p->first.h, 0, 18);
         p->first.h += keep;
         p->compare.y += keep;
         p->caption.y += keep;
