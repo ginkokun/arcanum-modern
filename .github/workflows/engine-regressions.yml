@@ -441,7 +441,13 @@ jobs:
             check: sheet_window
           - name: the log book keeps every entry, control and mark of the former one
             check: book_window
-    name: painted (${{ matrix.check }})
+          - name: the finish for magick and technology changes only the look of the panels
+            check: aptitude_look
+            languages: English
+          - name: the finish for magick and technology changes only the look of the panels
+            check: aptitude_look
+            languages: French long
+    name: painted (${{ matrix.check }}${{ matrix.languages && format(', {0}', matrix.languages) }})
     env:
       CC: gcc -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all
     steps:
@@ -458,7 +464,8 @@ jobs:
             /game/modern-ui/Heading.ttf
             /game/modern-ui/menu-*.png
             /game/modern-ui/game-*.png
-            /game/modern-ui/world-panels.png
+            /game/modern-ui/world-*.png
+            /game/modern-ui/aptitude-*.png
             /tests/
       # The headers alone: the same version that source/first_party/tig builds the game with.
       - uses: actions/checkout@v7.0.1
@@ -470,4 +477,4 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: /include/SDL3/
       - name: Check that ${{ matrix.name }}
-        run: python3 tests/${{ matrix.check }}/check.py build/sdl/include
+        run: python3 tests/${{ matrix.check }}/check.py build/sdl/include ${{ matrix.languages }}

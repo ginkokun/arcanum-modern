@@ -501,6 +501,7 @@ static void panels_draw(void)
     printf("R\n");
     button_count = laid_count = 0;
     button_overflow_hint[0] = '\0';
+    if (!game_window_over_world()) aptitude_update(); /* as render_overlay does */
     drawing_hud = true;
     draw_gameplay_hud();
     drawing_hud = false;

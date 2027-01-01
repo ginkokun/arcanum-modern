@@ -1183,6 +1183,34 @@ static Uint32 equipment_cover_pixel(Uint32 rgb)
     return rgb|0xff000000;
 }
 
+/* The picture of the original art as 0xAARRGGBB, or NULL. The caller frees it. */
+static Uint32* art_pixels(tig_art_id_t id, TigArtFrameData* fd)
+{
+    if (tig_art_frame_data(id,fd)!=TIG_OK || fd->width<=0 || fd->height<=0) return NULL;
+    TigVideoBufferCreateInfo ci = {0};
+    ci.width=fd->width; ci.height=fd->height;
+    ci.background_color=tig_color_make(255,0,255);
+    TigVideoBuffer* vb;
+    if (tig_video_buffer_create(&ci,&vb)!=TIG_OK) return NULL;
+    TigRect rect={0,0,fd->width,fd->height};
+    TigArtBlitInfo bi={0};
+    bi.art_id=id; bi.src_rect=&rect; bi.dst_rect=&rect; bi.dst_video_buffer=vb;
+    if (tig_art_blit(&bi)!=TIG_OK) {tig_video_buffer_destroy(vb);return NULL;}
+    TigVideoBufferData bd;
+    tig_video_buffer_lock(vb);
+    tig_video_buffer_data(vb,&bd);
+    Uint32* pixels=malloc(fd->width*fd->height*4);
+    unsigned int ui_art=tig_art_type(id)==TIG_ART_TYPE_INTERFACE?tig_art_num_get(id):0;
+    bool cover=ui_art>=241 && ui_art<=249;
+    for(int y=0;pixels && y<fd->height;y++) for(int x=0;x<fd->width;x++) {
+        Uint32 p=((Uint32*)((unsigned char*)bd.pixels+y*bd.pitch))[x]&0xFFFFFF;
+        pixels[y*fd->width+x]=p==(ci.background_color&0xFFFFFF)?0:
+            cover?equipment_cover_pixel(p):(p|0xFF000000);
+    }
+    tig_video_buffer_unlock(vb);tig_video_buffer_destroy(vb);
+    return pixels;
+}
+
 static ArtTexture* art_get(tig_art_id_t id)
 {
     static Uint64 stamp;
@@ -1208,29 +1236,10 @@ static ArtTexture* art_get(tig_art_id_t id)
     SDL_Texture* png = art_inventory_png(id, &png_width, &png_height, &deferred);
     if(png)return art_store(id,png,png_width,png_height,true,stamp);
 
-    TigVideoBufferCreateInfo ci = {0};
-    ci.width=fd.width; ci.height=fd.height;
-    ci.background_color=tig_color_make(255,0,255);
-    TigVideoBuffer* vb;
-    if (tig_video_buffer_create(&ci,&vb)!=TIG_OK) return NULL;
-    TigRect rect={0,0,fd.width,fd.height};
-    TigArtBlitInfo bi={0};
-    bi.art_id=id; bi.src_rect=&rect; bi.dst_rect=&rect; bi.dst_video_buffer=vb;
-    if (tig_art_blit(&bi)!=TIG_OK) {tig_video_buffer_destroy(vb);return NULL;}
-    TigVideoBufferData bd;
-    tig_video_buffer_lock(vb);
-    tig_video_buffer_data(vb,&bd);
-    Uint32* pixels=malloc(fd.width*fd.height*4);
-    if (!pixels) {tig_video_buffer_unlock(vb);tig_video_buffer_destroy(vb);return NULL;}
-    unsigned int ui_art=tig_art_type(id)==TIG_ART_TYPE_INTERFACE?tig_art_num_get(id):0;
-    bool cover=ui_art>=241 && ui_art<=249;
-    for(int y=0;y<fd.height;y++) for(int x=0;x<fd.width;x++) {
-        Uint32 p=((Uint32*)((unsigned char*)bd.pixels+y*bd.pitch))[x]&0xFFFFFF;
-        pixels[y*fd.width+x]=p==(ci.background_color&0xFFFFFF)?0:
-            cover?equipment_cover_pixel(p):(p|0xFF000000);
-    }
+    Uint32* pixels=art_pixels(id,&fd);
+    if (!pixels) return NULL;
     SDL_Texture* texture=rgba_texture(fd.width,fd.height,pixels);
-    free(pixels);tig_video_buffer_unlock(vb);tig_video_buffer_destroy(vb);
+    free(pixels);
     ArtTexture* art=art_store(id,texture,fd.width,fd.height,false,stamp);
     if(art)art->png_deferred=deferred;
     return art;
@@ -1952,6 +1961,8 @@ static void world_length(int piece,SDL_FRect rect,SDL_Color tint);
 static bool hud_region(float x,float y);
 static SDL_FRect bottom_bar_rect(float x,float y,float w,float h);
 static SDL_FRect bottom_bar_message_rect(void);
+
+#include "modern_aptitude.inc"
 
 static bool hud_message_visible(void)
 {
@@ -3837,6 +3848,7 @@ static void draw_maintained_spells(void)
         char count[40];snprintf(count,sizeof(count),"%d / %d",maintained_count,capacity);
         if(slip) {
             hud_slip(maintained_rect);
+            draw_aptitude_slip(maintained_rect);
             /* Both lines keep their distance from the edges as the letters grow. */
             float line=y+23.3f+fonts[0].size*.25f-fonts[0].size;
             text_compact(tactical_text(TC_MAINTAINED),x+15.8f,line,150,false,GAME_TEXT);
@@ -4135,6 +4147,8 @@ static void render_overlay(SDL_Renderer* target)
         if(game_window_over_world() || work_window_shown() || (journal && journal_painted()) || asking_world)mouse_x=mouse_y=-1000;
         if(!hud_hidden)draw_floating_health();
         work_backdrop_early();
+        /* A conversation and what people say stay while the panels are hidden. */
+        if(!game_window_over_world())aptitude_update();
         draw_world_bubbles();
         world_hover_rect=(SDL_FRect){0};
         if(!hud_region(mouse_x,mouse_y) && !hud)draw_world_hover();
@@ -5241,6 +5255,7 @@ void modern_ui_exit(void)
     menu_windows_release();
     game_windows_release();
     slip_release();
+    aptitude_release();
     world_panels_release();
     journal_window_release();
     work_windows_release();

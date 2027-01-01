@@ -139,9 +139,11 @@ static void draw_top_bar_pieces(bool available, DateTime now)
     const int slots[] = { 0, 2, 3, 1 }, actions[] = { 1, 0, 3, 2 };
     const float zones[] = { 134, 206, 277, 349 };
     world_piece(PANEL_TOP, top_bar_rect(0, 0, TOP_BAR_SOURCE_WIDTH, TOP_BAR_SOURCE_HEIGHT));
+    draw_aptitude_top(top_bar_rect(0, 0, TOP_BAR_SOURCE_WIDTH, TOP_BAR_SOURCE_HEIGHT));
     for (int i = 0; i < 4; i++)
         top_bar_key(slots[i], top_bar_rect(137.2f + i * 70.7f, 14.2f, 62.6f, 62.6f), top_bar_rect(zones[i], 6, 71, 76), actions[i], available);
     world_button(PANEL_FACE_BLANK, top_bar_rect(15.1f, 21.1f, 47.9f, 47.9f), top_bar_rect(10, 16, 58, 58), 4, available, 255);
+    draw_aptitude_top_face();
     char value[24];
     snprintf(value, sizeof(value), "%02d", stat_level_get(player_get_local_pc_obj(), STAT_FATE_POINTS));
     world_number(1, value, top_bar_rect(77, 39.5f, 43, 26), GAME_GOLD);

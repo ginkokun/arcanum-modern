@@ -196,7 +196,7 @@ static SDL_FRect bottom_hover_overflow(SDL_FRect content,const ModernDetails* de
 static void bottom_hover_portrait(int number,SDL_FRect content)
 {
     if(!world_sheet){draw_portrait(number,(SDL_FRect){content.x,content.y+2,48,fminf(57,content.h-2)});return;}
-    world_piece(PANEL_EYE,(SDL_FRect){content.x+.1f,content.y+2.2f,45,54.4f});
+    aptitude_frame((SDL_FRect){content.x+.1f,content.y+2.2f,45,54.4f});
     portrait_laid(number,(SDL_FRect){content.x+2.3f,content.y+4.4f,40.6f,50},true);
 }
 
@@ -229,6 +229,7 @@ static bool draw_bottom_hover(SDL_FRect content)
         content=(SDL_FRect){overflow.x+12,overflow.y+10,overflow.w-24,overflow.h-20};
     }
     bool picture=detail->portrait>=0 || detail->icon>=0;
+    aptitude_hint=overflow.h>0;
     if(detail->portrait>=0)bottom_hover_portrait(detail->portrait,content);
     else if(detail->icon>=0)draw_art(detail->icon,(SDL_FRect){content.x,content.y+2,48,48},true);
     if(picture){content.x+=58;content.w-=58;}
@@ -339,6 +340,7 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals
         SDL_FRect dst=bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT);
         SDL_RenderTexture(renderer,bottom_bar_texture,NULL,&dst);
     } else hud_frame(bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT),true);
+    draw_aptitude_bar(bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT),vitals);
 
     const float slots[]={536,641,746,850,951,1048,1146,1248,1354,1458};
     const float widths[]={94,94,94,93,91,91,91,94,94,93};
@@ -378,6 +380,7 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals
         char gold[32];snprintf(gold,sizeof(gold),"%d",item_gold_get(pc));
         bottom_bar_number(gold,bottom_bar_rect(245,198,175,51));
     }
+    draw_aptitude_faces(vitals,combat);
 
     SDL_FRect content=bottom_bar_message_rect();
     if(!combat && combat_realtime_active()){
