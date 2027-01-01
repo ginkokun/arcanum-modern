@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The finish for magick and technology changes the look of the panels over the world and nothing else.
 
-check.py SDL_INCLUDE_FOLDER. probe.c draws the screens of tests/world_panels for heroes from all
+check.py SDL_INCLUDE_FOLDER [LANGUAGE...]. probe.c draws the screens of tests/world_panels for heroes from all
 technology to all magick. Every control, word, figure, face and hint must stand where it stands for
 a hero between the two; near the middle, and without a picture of the finish, every line of what is
 drawn is the same. The probe itself looks after the points, the gauges, the signs and the sheets.
@@ -130,7 +130,7 @@ def main():
                     found.append(f'{language}, {points} without {name}: not the panels themselves')
             return middle.count('\nW\t') + 1, found
 
-        jobs = [(language, world.SCREENS[i::4]) for language in ('English', 'French', 'long') for i in range(4)]
+        jobs = [(language, world.SCREENS[i::4]) for language in sys.argv[2:] or ('English', 'French', 'long') for i in range(4)]
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             changes = pool.submit(draw, 'English', world.SCREENS[:1], 0, changes='1')
             results = list(pool.map(lambda job: run(*job), jobs))

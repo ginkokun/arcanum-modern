@@ -418,6 +418,10 @@ jobs:
   finish:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        languages: [English, French long]
     env:
       CC: gcc -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all
     steps:
@@ -446,4 +450,4 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: /include/SDL3/
       - name: Check that the finish for magick and technology changes only the look of the panels
-        run: python3 tests/aptitude_look/check.py build/sdl/include
+        run: python3 tests/aptitude_look/check.py build/sdl/include ${{ matrix.languages }}
