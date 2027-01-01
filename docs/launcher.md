@@ -30,7 +30,9 @@ The launcher follows each display's scale setting and shrinks to fit the
 available desktop when you move it to a smaller screen.
 Scroll with the wheel, arrow keys, Page Up, Page Down or the scrollbar.
 The launcher formats Markdown headings, lists, emphasis, strikethrough and code.
-Links show their destination as text. No external images or HTML are loaded.
+Links show their destination as text. A click or a tap on one that begins with `https://` opens
+it in the browser, unless the press was pulled away or the text has moved. Other addresses stay
+text. The keyboard and the controller do not reach these links. No external images or HTML are loaded.
 The notes remain available offline after loading once. Use the link above the notes to open the release history.
 
 ## The controller

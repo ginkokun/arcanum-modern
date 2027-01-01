@@ -253,6 +253,9 @@ impl Controls {
             );
             out.add("news", &[&v.notes.styles, if none { &empty } else { &v.notes.text }]);
         }
+        for link in &v.notes.links {
+            out.add("link", &[&link.start.to_string(), &link.end.to_string(), &link.url]);
+        }
         out.0
     }
 
@@ -367,7 +370,11 @@ impl Controls {
             "discord" => Some(DISCORD_URL),
             "github" => Some(source.map_or(WEBSITE_URL, |s| s.repository.as_str())),
             "releases" => Some(source.map_or(WEBSITE_URL, |s| s.releases.as_str())),
-            _ => None,
+            // Only an address that stands in the news.
+            _ => {
+                let url = decode_text(action.strip_prefix("link:")?)?;
+                self.view.notes.links.iter().find(|link| link.url == url).map(|link| link.url.as_str())
+            }
         }
     }
 }
@@ -842,6 +849,28 @@ mod tests {
         let window = ui.window_state("");
         assert!(window.contains("\nplay\tPlay\t0\n"));
         assert!(window.contains("\nstatus\t0\tUpdating Français 1.1.0.\tYou can play, it will wait.\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_window_opens_only_the_links_of_the_news() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let app = App::new(tmp.path().to_owned(), vec![], false);
+        let mut ui = Controls::new(&app, Preferences::default());
+        assert!(!ui.window_state("").contains("\nlink\t"));
+        app.set(|v| v.notes = crate::release_text("Élan [a](https://example.org/a) [b](http://example.org/b)").into());
+        assert!(ui.tick() == Next::Wait);
+        // Also when `state.txt` has the news.
+        assert!(!ui.window_state("").contains("\nnews\t"));
+        assert_eq!(ui.window_state("").matches("\nlink\t").count(), 1);
+        assert!(ui.window_state("").contains("\nlink\t6\t31\thttps://example.org/a\n"), "{}", ui.window_state(""));
+        let action = |url: &str| format!("link:{}", hex::encode(url));
+        assert_eq!(ui.link_url(&action("https://example.org/a")), Some("https://example.org/a"));
+        for other in ["https://example.org/", "http://example.org/b", "https://example.com/a", "calc.exe", ""] {
+            assert_eq!(ui.link_url(&action(other)), None, "{other}");
+        }
+        assert_eq!(ui.link_url("link:zz"), None);
+        assert_eq!(ui.link_url("link"), None);
         Ok(())
     }
 

@@ -235,6 +235,51 @@ def test_links_and_the_order_of_tab(ui):
     assert ui.run(ui.state(), 'click=releases', 'click=feedbacks', 'click=news') == ['releases', 'feedback', 'news']
 
 
+def test_links_of_the_news(ui):
+    url = 'https://example.org/a?b=1&c=2'
+    far = 'https://example.org/' + 'long/' * 30
+    texts = ['é ', f'WorldED ({url})', ' is new.\n' + 'More.\n' * 5, f'here ({far})', ' http://example.org\n', 'One more line.\n' * 60]
+    places = [len(''.join(texts[:i]).encode()) for i in range(5)]
+    links = tuple(f'link\t{places[i]}\t{places[i + 1]}\t{to}' for i, to in ((1, url), (3, far)))
+    answers = [f'link:{to.encode().hex()}' for to in (url, far)]
+    text = ''.join(texts)
+
+    def state(*more, **other):
+        return ui.state(text, new=links + more, **other)
+
+    def press(name, *between, end=None):
+        return [f'press={name}', *between, f'click={end or name}']
+    # Each letter of a link opens it, also on its next lines.
+    for i in (1, 2):
+        both = [f'link-{i}', f'link-end-{i}']
+        assert ui.run(state(), *press(both[0]), *press(both[1])) == [answers[i - 1]] * 2
+        steps = [step for name in both for step in (f'point={name}', 'mouse')]
+        assert ui.run(state(), 'mouse', *steps, 'point=play', 'mouse') == ['arrow', 'hand', 'hand', 'arrow']
+    # The whole link is lit, and nothing else.
+    plain, first, end, other = ui.run(state(), 'frame', 'point=link-2', 'frame', 'point=link-end-2', 'frame', 'point=link-1', 'frame')
+    assert first == end and len({plain, first, other}) == 3
+    # A press that began elsewhere, scrolling and pulling open nothing, and press nothing else.
+    for steps in (['click=link-1'], press('play', end='link-1'), press('link-1', end='link-2'), press('link-1', end='releases'),
+                  press('link-2', 'wheel=-1', end='link-2'), press('link-2', 'wheel=-1', 'wheel=1'), press('link-2', end='link-end-2'),
+                  press('link-1', 'point=link-2', 'point=link-1'), press('link-1', 'point=sky', 'point=link-1')):
+        assert ui.run(state(), *steps) == [], steps
+    # The same place may show something else by now.
+    moved = ui.state(text, new=(links[1].replace(str(places[3]), '0', 1),))
+    assert ui.run(state(), 'press=link-1', moved, 'click=link-1') == []
+    # The list of languages covers the news, and the other pages have none.
+    news = 'news\t\t' + text.replace('\n', '\\n')
+    for other in (ui.state(LANGUAGES, tab=3, new=(news,) + links), ui.state(tab=1, new=(news,) + links),
+                  state('page\timprovements', ASKED[1])):
+        assert ui.run(state(), 'point=link-1', 'mouse', other, 'mouse') == ['hand', 'arrow']
+    # An address in the news of an older launcher stays text. So does a range that is not there.
+    for new in (None, ('link\t2',), ('link\t900000\t900001\thttps://example.org',), ('link\tx\ty\tz',)):
+        old = ui.state(text, new=new)
+        assert ui.run(old, 'point=news', 'mouse', 'frame')[0] == 'arrow'
+    # A message above the news moves them.
+    long = '1 0\nGame language\n' + 'The address could not be reached. ' * 8 + '\nCancel'
+    assert ui.run(state(picker=long), *press('link-1'), *press('link-end-1')) == answers[:1] * 2
+
+
 def test_try_again(ui):
     def failed(command='again:start', label='Try again', **more):
         return ui.state(new=(f'again\t{label}\t{command}',), **more)

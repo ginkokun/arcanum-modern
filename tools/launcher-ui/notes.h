@@ -18,6 +18,7 @@ typedef struct Flow {
     size_t anchor;      // What the player put on top. It stays through changes of width.
     float drag;         // Where the rod is held.
     bool tight; // Something stands right below the box.
+    size_t lit, lit_end; // The link below the mouse.
 } Flow;
 
 /* Takes over the text and its styles. A new text starts from its beginning. */
@@ -189,6 +190,26 @@ static void flow_fit(Flow* f, SDL_FRect box, float size, float pitch)
     f->top = SDL_clamp(f->top, 0, f->last_top);
 }
 
+/* The byte of the text whose letter is at this point. */
+#define NO_LETTER ((size_t)-1)
+static size_t flow_at(const Flow* f, float x, float y)
+{
+    if (f->count <= 0 || !inside(f->box, x, y)) return NO_LETTER;
+    float from = f->box.y - f->lines[f->top].y;
+    for (int i = f->top; i < f->count; ++i) {
+        const Line* line = &f->lines[i];
+        if (y < line->y + from || y >= line->y + from + line->height) continue;
+        Pen pen = {.face = BOOK, .size = f->size * (line->height > f->pitch ? HEADING_SIZE : 1)};
+        float left = f->box.x + line->x;
+        for (const char *p = f->text + line->start, *end = f->text + line->end; p < end;) {
+            const char* letter = p;
+            left += put_letter(&pen, codepoint(&p), left, NULL);
+            if (x < left) return x < f->box.x + line->x ? NO_LETTER : (size_t)(letter - f->text);
+        }
+    }
+    return NO_LETTER;
+}
+
 static void draw_flow(const Flow* f, SDL_Color plain)
 {
     if (f->count <= 0) return;
@@ -213,10 +234,12 @@ static void draw_flow(const Flow* f, SDL_Color plain)
         Pen pen = {.face = BOOK, .size = size};
         const char *p = f->text + line->start, *end = f->text + line->end;
         while (p < end) {
-            int style = flow_style(f, (size_t)(p - f->text));
+            size_t at = (size_t)(p - f->text);
+            int style = flow_style(f, at);
             unsigned c = codepoint(&p);
             SDL_Color ink = plain;
-            if (style & NOTE_CODE) ink = color(0xffdea0);
+            if (at >= f->lit && at < f->lit_end) ink = color(0xf03728);
+            else if (style & NOTE_CODE) ink = color(0xffdea0);
             else if (style & NOTE_LINK) ink = color(0x94cccd);
             else if (style & NOTE_VERSION) ink = color(0xe0a356);
             else if (style & (NOTE_STRONG | NOTE_HEADING)) ink = color(0xffd99a);

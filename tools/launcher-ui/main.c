@@ -47,7 +47,7 @@ static const char* const default_labels[LABEL_COUNT][3] = {
 };
 
 /* state.txt.window: what the older window did not know. An older launcher does not write it. */
-enum { HD_CARD, PATCH_CARD, CARD_COUNT, MOVIE_LIMIT = 6, PACK_LIMIT = 64 };
+enum { HD_CARD, PATCH_CARD, CARD_COUNT, MOVIE_LIMIT = 6, PACK_LIMIT = 64, LINK_LIMIT = 256 };
 typedef struct Card { const char *kind, *title, *size, *text, *note, *button; } Card;
 static struct {
     char* data; // All strings below are parts of it.
@@ -69,6 +69,8 @@ static struct {
     struct { const char *command, *id, *version, *update, *remove; } pack[PACK_LIMIT];
     struct { const char *command, *name, *state; bool fits; } zip[PACK_LIMIT];
     int pack_count, zip_count;
+    struct { size_t start, end; const char* url; } link[LINK_LIMIT]; // In the published text.
+    int link_count;
 } extra;
 
 static void action(const char* name) { puts(name); fflush(stdout); }
@@ -206,6 +208,11 @@ static void read_extra(char* data)
         else if (!strcmp(name, "news") && count == 3) {
             extra.news_styles = field[1];
             extra.news = field[2];
+        } else if (!strcmp(name, "link") && count == 4 && extra.link_count < LINK_LIMIT) {
+            int i = extra.link_count++;
+            extra.link[i].start = strtoul(field[1], NULL, 10);
+            extra.link[i].end = strtoul(field[2], NULL, 10);
+            extra.link[i].url = field[3];
         } else if (!strcmp(name, "card") && count == 8) {
             int place = !strcmp(field[1], "hd") ? HD_CARD : !strcmp(field[1], "patch") ? PATCH_CARD : CARD_COUNT;
             if (place < CARD_COUNT)
@@ -292,6 +299,7 @@ static Flow news, card_text[CARD_COUNT], list_note, privacy;
 enum { NEWS_FLOW, PRIVACY_FLOW = 1 + CARD_COUNT, FLOW_COUNT };
 static Flow* flows[FLOW_COUNT] = {&news, &card_text[HD_CARD], &card_text[PATCH_CARD], &privacy};
 static SDL_FRect flow_wells[FLOW_COUNT];
+static size_t news_body; // Where the published text begins in `news`.
 
 static const float TEXT = 15.2f, CARD_TEXT = 14.6f;
 enum { INK = 0xecd8b1, NEWS_INK = 0xdfcdb5, GOLD = 0xc9ac78, BRIGHT = 0xfff0ce, KEY_INK = 0xffe6b4, MUTED = 0xa3916f,
@@ -371,6 +379,7 @@ static void compose_news(void)
         append(&text, &styles, &size, extra.release_notes ? extra.release_notes : default_label(words), NULL, NOTE_VERSION);
         append(&text, &styles, &size, " · ", NULL, NOTE_VERSION);
     }
+    news_body = size;
     append(&text, &styles, &size, body, body_styles, 0);
     SDL_free(body_styles);
     flow_set(&news, text, styles);
@@ -1132,9 +1141,22 @@ static void draw_small_key(enum Item item, const char* label, bool on)
     draw_key(r, label, !enabled ? MUTED : on || pointed_at(item) ? BRIGHT : GOLD, on, pointed_at(item));
 }
 
+/* The link of the news at this point, or NOTHING. */
+static int link_at(float x, float y)
+{
+    if (view() != NEWS_VIEW || picker_tab) return NOTHING;
+    size_t at = flow_at(&news, x, y);
+    for (int i = 0; i < extra.link_count && at != NO_LETTER && at >= news_body; ++i)
+        if (at - news_body >= extra.link[i].start && at - news_body < extra.link[i].end) return i;
+    return NOTHING;
+}
+
 static void draw_news(void)
 {
     SDL_FRect well = flow_wells[NEWS_FLOW];
+    int lit = link_at(mouse_x, mouse_y);
+    news.lit = lit == NOTHING ? 0 : news_body + extra.link[lit].start;
+    news.lit_end = lit == NOTHING ? 0 : news_body + extra.link[lit].end;
     draw_well(well, false);
     draw_flow(&news, color(NEWS_INK));
     draw_rod(&news, well);
@@ -1620,6 +1642,47 @@ static bool scroll_event(const SDL_Event* event)
     }
 }
 
+/* A link opens when it is pressed and let go at one place, so neither scrolling nor pulling
+ * across it opens anything. */
+static struct { Uint32 url; float x, y; int top; } held_link;
+static bool link_event(const SDL_Event* event)
+{
+    enum { STILL = 8 };
+    bool down = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN, up = event->type == SDL_EVENT_MOUSE_BUTTON_UP;
+    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST) held_link.url = 0;
+    if (held_link.url && held_link.top != news.top) held_link.top = -1;
+    if (held_link.url && (SDL_fabsf(mouse_x - held_link.x) > STILL || SDL_fabsf(mouse_y - held_link.y) > STILL)) held_link.top = -1;
+    if ((!down && !up) || event->button.button != SDL_BUTTON_LEFT) return false;
+    int link = link_at(event->button.x, event->button.y);
+    Uint32 url = link == NOTHING ? 0 : checksum(extra.link[link].url), held = held_link.url;
+    bool still = held_link.top == news.top;
+    held_link.url = 0;
+    if (down) {
+        held_link.url = url;
+        held_link.x = event->button.x;
+        held_link.y = event->button.y;
+        held_link.top = news.top;
+        return false;
+    }
+    if (!held) return false;
+    if (held == url && still) {
+        printf("link:");
+        for (const char* p = extra.link[link].url; *p; ++p) printf("%02x", (unsigned char)*p);
+        action("");
+    }
+    return true;
+}
+
+static bool hand; // The mouse is a hand.
+static void watch_mouse(void)
+{
+    static SDL_Cursor* pointer;
+    if (hand == (link_at(mouse_x, mouse_y) != NOTHING)) return;
+    hand = !hand;
+    if (!pointer) pointer = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+    if (pointer) SDL_SetCursor(hand ? pointer : SDL_GetDefaultCursor());
+}
+
 // False when the window closes.
 static bool window_event(const SDL_Event* event, const char* path)
 {
@@ -1639,7 +1702,7 @@ static bool window_event(const SDL_Event* event, const char* path)
         break;
     default: break;
     }
-    if (scroll_event(event) || language_event(event) || feedback_event(event)) return true;
+    if (link_event(event) || scroll_event(event) || language_event(event) || feedback_event(event)) return true;
     if (privacy.text && event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_ESCAPE) {
         show_privacy(path);
         return true;
@@ -1902,6 +1965,7 @@ int main(int argc, char** argv)
             draw();
             SDL_RenderPresent(renderer);
             watch_cards(window);
+            watch_mouse();
             // The first picture does not wait for it, and without it the launcher works as well.
             static bool asked;
             if (!asked) {

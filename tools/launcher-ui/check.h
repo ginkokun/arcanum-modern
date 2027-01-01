@@ -36,6 +36,18 @@ static bool place_of(const char* name, SDL_FRect* r)
         *r = picker_state_area(picker_row(0));
         return true;
     }
+    bool end = !strncmp(name, "link-end-", 9);
+    if (end || !strncmp(name, "link-", 5)) { // Its first or its last letter in view.
+        bool found = false;
+        int link = atoi(name + (end ? 9 : 5)) - 1;
+        for (float y = news.box.y + 2; y < news.box.y + news.box.h; y += 4)
+            for (float x = news.box.x + 1; x < news.box.x + news.box.w && (end || !found); x += 2)
+                if (link_at(x, y) == link) {
+                    *r = (SDL_FRect){x, y, 0, 0};
+                    found = true;
+                }
+        return found;
+    }
     for (int i = 0; i < ITEM_COUNT; ++i)
         if (!strcmp(name, item_names[i]) && items[i].is) {
             *r = items[i].r;
@@ -200,7 +212,8 @@ static bool check_step(const char* step, const char** path, SDL_Window* window)
     } else if (!strcmp(name, "unplug")) {
         SDL_Event e = {.gdevice = {.type = SDL_EVENT_GAMEPAD_REMOVED}};
         return SDL_PushEvent(&e);
-    } else if (!strcmp(name, "message")) printf("message %s\n", feedback_text);
+    } else if (!strcmp(name, "mouse")) puts(hand ? "hand" : "arrow");
+    else if (!strcmp(name, "message")) printf("message %s\n", feedback_text);
     else if (!strcmp(name, "ring")) printf("ring %s\n", !ring_shown ? "hidden" : focus_item == NOTHING ? "nothing" : item_names[focus_item]);
     else if (!strcmp(name, "focus")) puts(focus_item == NOTHING ? "focus nothing" : item_names[focus_item]);
     else if (!strcmp(name, "text"))
@@ -223,6 +236,8 @@ static bool check_step(const char* step, const char** path, SDL_Window* window)
         return SDL_PushEvent(&e);
     } else if (!strcmp(name, "point") && value) {
         return place_of(value, &r) && push_mouse(window, SDL_EVENT_MOUSE_MOTION, r.x + r.w / 2, r.y + r.h / 2);
+    } else if (!strcmp(name, "press") && value) {
+        return place_of(value, &r) && push_mouse(window, SDL_EVENT_MOUSE_BUTTON_DOWN, r.x + r.w / 2, r.y + r.h / 2);
     } else if (!strcmp(name, "click") && value) {
         if (!strcmp(value, "outside")) return push_mouse(window, SDL_EVENT_MOUSE_BUTTON_UP, 2, 2);
         return place_of(value, &r) && push_mouse(window, SDL_EVENT_MOUSE_BUTTON_UP, r.x + r.w / 2, r.y + r.h / 2);
@@ -250,6 +265,7 @@ static int run_check(int argc, char** argv, SDL_Window* window)
         keep_draft(false);
         pad_tick();
         if (!handle_events(path, window)) break;
+        watch_mouse();
     }
     fflush(stdout);
     return 0;
