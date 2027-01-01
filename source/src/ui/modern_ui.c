@@ -784,6 +784,7 @@ static void material(SDL_Texture* texture, SDL_FRect rect)
 
 static bool native_menu(void);
 static bool pad_focus_shown(void);
+static bool pad_focus_on(int action);
 static void main_menu_label(SDL_FRect rect,const char* label,SDL_Color color,bool pressed,bool title);
 static void menu_window_plaque(SDL_FRect rect, bool lit);
 

@@ -1216,6 +1216,11 @@ static bool pad_focus_shown(void)
     return gamepad.active && gamepad.enabled && gamepad.device && !pad_cursor_mode;
 }
 
+static bool pad_focus_on(int action)
+{
+    return pad_focus_shown() && pad_focus_index >= 0 && pad_focus_index < pad_focus_count && pad_focus_nodes[pad_focus_index].action == action;
+}
+
 static void pad_draw_focus(SDL_FRect rect)
 {
     Brass brass = BRASS_NONE;

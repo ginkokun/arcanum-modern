@@ -91,7 +91,8 @@ static void sheet_hint_over(SDL_FRect r, float above, const char* text)
     sheet_hint_part.y -= above - 4; /* close to the signs: the tabs are right over them */
 }
 
-/* One line of letters. Words of one row stand on one line, whether they have tails or not. Too
+/* One line of letters. Words of one row stand on one line, whether they have tails or not; only the
+ * short names of the attributes (font 3) have a plate each, and stand in its middle. Too
  * long a word gets smaller and is told whole under the pointer, as in sheet_readout(). */
 static void sheet_word(int font, const char* text, SDL_FRect r, float align, SDL_Color color)
 {
@@ -344,14 +345,14 @@ static void sheet_skills_works(int64_t obj, SDL_FRect board)
     const SheetDetail shown = sheet_footer_detail();
     const bool editable = modern_charedit_editable();
     SkillProgress progress[4];
-    int ranks[4], lit = shown.category == 1 && shown.index / 4 == sheet_page ? shown.index % 4 : -1, turning = gamepad.active ? lit : -1;
+    int ranks[4], lit = shown.category == 1 && shown.index / 4 == sheet_page ? shown.index % 4 : -1, turning = -1;
     for (int i = 0; i < 4; i++) {
         const SDL_FRect face = sheet_at(board, groups[i] - 15.6f, 80, 31.2f, 31.2f), area = sheet_at(board, groups[i] - 17, 79.6f, 34, 32);
         sheet_key(HERO_COMBAT + i, face, area, 684 + i, sheet_page == i, true);
         sheet_hint_at(area, character_text(135 + i), HINT_OVER);
         progress[i] = sheet_progress(obj, sheet_page * 4 + i);
         ranks[i] = SDL_clamp(progress[i].rank, 0, 20);
-        if (!gamepad.active && inside(sheet_at(board, 515, 126 + 66.1f * i, 214, 57.5f), mouse_x, mouse_y)) turning = i;
+        if (pad_focus_shown() ? pad_focus_on(660 + i) : inside(sheet_at(board, 515, 126 + 66.1f * i, 214, 57.5f), mouse_x, mouse_y)) turning = i;
     }
     sheet_works_step(obj, ranks, turning);
     const float raised = text_scale > 100 ? .6f : 0; /* enlarged letters stand off the tube */
@@ -531,23 +532,22 @@ static int description_step(void)
     return pad_sheet() && game_hero_sheet ? SDL_clamp(sheet_rows_seen, 1, 3) : 3;
 }
 
-/* under: how much of the foot of the field the note of a lesson covers. The words end over it, and the
- * arrows stand side by side if the lower one would be under it. taken: the same with a message. */
-static void sheet_words(const char* text, SDL_FRect r, bool heading, float under, float taken)
+/* room: how much of the field is left over the note of a lesson, and over a message that lies on the note.
+ * beside: the lower arrow would be under the note, so that the arrows stand side by side. */
+static void sheet_words(const char* text, SDL_FRect r, bool heading, float room, bool beside)
 {
-    const bool beside = under > 12;
-    const float line = text_line_height(), low = r.h - fmaxf(14, fmaxf(under, taken + 14));
-    int seen = SDL_max(1, (int)((low - 14) / line));
-    /* Over the note they go up to the brass and stand a little closer if that makes room for one more row. */
-    if (beside) seen = SDL_max(seen, (int)((low - 3) / line + .1f));
-    const float pitch = fminf(line, (low - 3) / seen), top = fminf(14, low - seen * pitch), wide = r.w - (beside ? 107 : 67);
+    const float line = text_line_height(), edge = room < r.h ? fmaxf(0, 10 - line * .26f) : 14;
+    int seen = SDL_max(1, (int)((r.h - 28) / line));
+    /* Where there is less room they go up to the brass and stand a little closer, to show as many rows as they can. */
+    if (room < r.h) seen = SDL_clamp((int)((room - edge) / line + .12f), 1, seen);
+    const float pitch = room < r.h ? fminf(line, (room - edge) / seen) : line, top = room < r.h ? fminf(14, room - seen * pitch) : edge, wide = r.w - (beside ? 107 : 67);
     const SDL_FRect up = { r.x + r.w - (beside ? 84 : 44), r.y + 12, 36, 46 }, down = { r.x + r.w - 44, beside ? up.y : r.y + r.h - 58, 36, 46 };
     const int rows = menu_paragraph(text, (SDL_FRect) { 0, 0, wide, 0 }, 0, GOLD);
     sheet_rows_seen = seen;
     description_max = SDL_max(0, rows - seen);
     description_scroll = SDL_min(description_scroll, description_max);
-    /* A message over the note of a lesson may take all the room. The name of the thing stands out from what is said of it. */
-    for (int i = 0; i < seen && low - 3 >= line * .9f; i++)
+    /* The name of the thing stands out from what is said of it. */
+    for (int i = 0; i < seen && pitch >= line * .88f; i++)
         menu_paragraph(text, (SDL_FRect) { r.x + 12, r.y + top + i * pitch, wide, line }, description_scroll + i, heading && description_scroll + i == 0 ? GAME_NAME : GOLD);
     menu_button(up, 540, "^", description_scroll > 0);
     menu_button(down, 541, "v", description_scroll < description_max);
@@ -616,24 +616,27 @@ static void draw_sheet_window(int64_t obj, bool playing)
     SDL_FRect notice = { box.x + 9 * s, below ? box.y + box.h + 4 : box.y - 46, 800 * s, 44 };
     const float note = playing && tutorial_note_height > 0 ? canvas_h - work_lesson_footer(tutorial_note_height) - tutorial_note_height : canvas_h;
     const float under = fmaxf(0, field.y + field.h - note);
-    float taken = 0;
+    float room = field.h - under;
     if (inside_field) {
-        notice = (SDL_FRect) { field.x + 8, fminf(field.y + field.h - 52, note - 48), field.w - (under > 12 ? 101 : 61), 44 };
-        taken = field.y + field.h - notice.y - 10;
+        const float high = fminf(44, text_line_height() * .6f + 14);
+        notice = (SDL_FRect) { field.x + 8, fminf(field.y + field.h - 8, note - 3) - high, field.w - (under > 12 ? 101 : 61), high };
+        room = notice.y - field.y;
     }
 
     sheet_piece(HERO_WORDS, field);
     if (sheet_category == 4 && shown.category != 0) {
         const char* scheme = auto_level_scheme_name(auto_level_scheme_get(obj));
         description_scroll = description_max = 0;
-        const bool low = under > field.h - 112; /* the note leaves less room than the two names take */
-        const SDL_FRect name = { field.x + 12, field.y + (low ? 45 : 60), field.w - 24, low ? 32 : inside_field ? 36 : 52 };
-        if (!inside_field || notice.y >= name.y) button_label(2, character_text(140), (SDL_FRect) { name.x, field.y + (low ? 10 : 17), name.w, low ? 33 : 40 }, false, GAME_NAME);
-        if (!inside_field || notice.y >= name.y + name.h) button_label(1, scheme ? game_text(scheme) : "", name, false, GAME_TEXT);
+        /* The two names stand closer where there is less room, and side by side where there is the least. */
+        const bool close = room < 112, one = room < 76;
+        const char* title = character_text(140);
+        const float aside = one ? text_measure(2, title) + 20 : 0;
+        button_label(2, title, (SDL_FRect) { field.x + 12, field.y + (one ? 8 : close ? 10 : 17), field.w - 24, one ? room - 9 : close ? 33 : 40 }, false, GAME_NAME);
+        button_label(1, scheme ? game_text(scheme) : "", (SDL_FRect) { field.x + 12 + aside, field.y + (one ? 8 : close ? 45 : 60), field.w - 24 - aside, one ? room - 9 : close ? 32 : 52 }, false, GAME_TEXT);
     } else {
         char detail[8192];
         sheet_detail_text(obj, shown, detail, sizeof(detail));
-        sheet_words(detail, field, shown.category != 0, under, taken);
+        sheet_words(detail, field, shown.category != 0, room, under > 12);
     }
     SDL_FRect leave = { box.x + box.w - 30 - SHEET_BUTTON, field.y + field.h - 54, SHEET_BUTTON, 54 };
     /* The note of a lesson would lie on the button: it stands higher then. */

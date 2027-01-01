@@ -9,7 +9,7 @@ or gone, and the direction pad leads from each control to the same one as before
 stays on the screen, its words stay on their plates and off one another, a hint does not
 cover what stands beside the part it explains, and the note of a lesson covers no more than
 it did. No piece is drawn out of its shape, the screws of the steel stand clear of everything,
-and no words became darker.
+and the parts of a schematic are written no darker. The probe looks itself whether all stands still at rest.
 """
 from concurrent.futures import ProcessPoolExecutor
 from copy import copy
@@ -31,7 +31,9 @@ SCREENS = (*menu.SCREENS, '1280x800:125:125', '1280x800:150:150', '1920x1080:150
 HOOKS = {'modern_panels.inc': (('#include "modern_sheet_window.inc"\n',
     '#define game_piece(piece, ...) (probe_fitting(piece, __VA_ARGS__), game_piece(piece, __VA_ARGS__))\n'
     '#define button_label(font, label, ...) (probe_ink(label, __VA_ARGS__), button_label(font, label, __VA_ARGS__))\n'
-    '#include "modern_sheet_window.inc"\n#undef game_piece\n#undef button_label\n'),), 'modern_sheet_window.inc': (
+    '#define SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip) (probe_hand(angle, *(hand), *(pivot)), SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip))\n'
+    '#define SDL_GetTicks probe_ticks\n'
+    '#include "modern_sheet_window.inc"\n#undef game_piece\n#undef button_label\n#undef SDL_RenderTextureRotated\n#undef SDL_GetTicks\n'),), 'modern_sheet_window.inc': (
     game.within('static void sheet_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n', '    probe_hero(piece, rect);\n'),)}
 # A hint stands clear of all controls of the row it belongs to.
 FAMILIES = [{str(action) for action in kind} for kind in (range(651, 655), range(684, 688), range(660, 676))]
@@ -116,8 +118,10 @@ def lost(old, new):
     for action, (rect, _) in before.items():
         if game.smaller(rect, after[action][0]):
             yield f'has a smaller control {action}: {rect[2:]} became {after[action][0][2:]}'
-    if 'lesson' in new.name and not shared(new):
-        rows = rows_read(old), rows_read(new)
+    if 'lesson' in new.name:
+        rows = [rows_read(old), rows_read(new)]
+        if shared(new) and '-pad' in new.name and ':150' in new.screen:
+            rows[0] = min(rows[0], 1) # the largest letters leave room for one row and the message, but both are whole
         if rows[1] < rows[0]:
             yield f'shows {rows[1]} rows of the description over the lesson, not {rows[0]}'
         # The words that have no room now come with the arrows, all of them.

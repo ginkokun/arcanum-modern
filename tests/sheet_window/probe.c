@@ -11,6 +11,8 @@
 static void probe_hero(int piece, SDL_FRect rect);
 static void probe_fitting(int piece, SDL_FRect rect);
 static void probe_ink(const char* label, SDL_FRect rect, bool center, SDL_Color color);
+static void probe_hand(double angle, SDL_FRect hand, SDL_FPoint pivot);
+static Uint64 probe_ticks(void);
 #define PROBE_WORLD
 #define main menu_main
 #include "../menu_windows/probe.c"
@@ -74,6 +76,7 @@ static const struct {
     { "lesson", SKILLS, 0, LESSON, NOWHERE },
     { "lesson-pad", SKILLS, 0, LESSON | PAD, 695 },
     { "lesson-message", SKILLS, 0, LESSON | MESSAGE, NOWHERE },
+    { "lesson-message-skill-pad", SKILLS, 0, LESSON | MESSAGE | PAD, 660 },
     { "lesson-message-pad", SCHEMES, 0, LESSON | MESSAGE | PAD, NOWHERE },
 };
 
@@ -312,11 +315,26 @@ static void probe_ink(const char* label, SDL_FRect rect, bool center, SDL_Color 
     printf("INK %d %d %d\n", color.r, color.g, color.b);
 }
 
+/* Where the hand of the dial points, and the point it turns about. The last one drawn is the hand, not its shade. */
+static double hand_angle;
+static SDL_FPoint hand_axis;
+
+static void probe_hand(double angle, SDL_FRect hand, SDL_FPoint pivot)
+{
+    hand_angle = angle;
+    hand_axis = (SDL_FPoint) { hand.x + pivot.x, hand.y + pivot.y };
+}
+
+/* A second between two drawings: what moves is then in its lasting state. */
+static int sheets_drawn;
+static Uint64 probe_ticks(void) { return 100000 + sheets_drawn % 2 * 1000; }
+
 /* ---- The sheet -------------------------------------------------------------- */
 
 static void sheet_draw(void)
 {
     printf("R\n");
+    sheets_drawn++;
     button_count = 0;
     button_overflow_hint[0] = '\0';
     /* The inventory was open a moment ago, with small letters in its tips and a thing under the pointer. */
@@ -344,6 +362,22 @@ static void steps_write(void)
             assert(pad_focus_index >= 0 && pad_focus_index < pad_focus_count);
             printf("M\t%d\t%s\t%d\n", pad_focus_nodes[i].action, ways[way], pad_focus_nodes[pad_focus_index].action);
         }
+    }
+}
+
+/* At rest everything stands: the hand, and the wheels of every skill that is not under the pointer or in the focus. */
+static void rest_check(void)
+{
+    const SDL_FRect box = sheet_box();
+    const float s = box.w / 818;
+    assert(fabs(hand_angle - stat_level_get(HERO, STAT_ALIGNMENT) * .094) < .01);
+    assert(fabsf(hand_axis.x - box.x - 66 * s) < .1f && fabsf(hand_axis.y - box.y - 188 * s) < .1f);
+    assert(description_step() >= 1 && description_step() <= sheet_rows_seen);
+    for (int i = 0; i < button_count; i++) {
+        const int row = buttons[i].action - 660;
+        if (sheet_category != SKILLS || row < 0 || row > 3) continue;
+        const bool on = has(PAD) ? pad_focus_index >= 0 && pad_focus_nodes[pad_focus_index].action == 660 + row : inside(buttons[i].rect, mouse_x, mouse_y);
+        assert((sheet_works[row].speed != 0) == on);
     }
 }
 
@@ -390,6 +424,7 @@ static void sheet_show(void)
         probe_line('H', place);
         printf("hovered\n");
     }
+    if (game_hero_sheet) rest_check();
     if (has(LESSON)) {
         probe_line('H', (SDL_FRect) { 0, canvas_h - work_lesson_footer(tutorial_note_height) - tutorial_note_height, canvas_w, tutorial_note_height });
         printf("lesson\n");
