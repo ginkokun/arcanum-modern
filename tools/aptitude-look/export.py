@@ -28,7 +28,8 @@ FITTED = ("bottom",), ("top",)
 # These only change their wood and metal
 TONED = (("plate", "plate_on", "purse", "purse_tall", "face_cover", "frame_keys", "key", "key_on", "tiny", "tiny_on", "eye", "points", "rail", "post", "spell_window", "trough"),
          ("order", "seat", "seat_on", "seat_wide", "seat_wide_on") + tuple("slat_%s%d" % (on, i) for on in ("", "on_") for i in range(5)),
-         ("log",))
+         ("log",),
+         ("talk_words", "talk_answers", "talk_glass", "talk_strap", "talk_up", "talk_down"))
 # look.js gives the materials other values and reads what the light has made, so these lines of bench.js become open
 OPEN = (("const brass=o=>", "let brass=o=>"), ("const clamp=", "const SIDE=%d,clamp="),
         ("g.putImageData(im,0,0);return cv}", "g.putImageData(im,0,0);Object.assign(this,{out,ow,oh,full});return cv}"))
