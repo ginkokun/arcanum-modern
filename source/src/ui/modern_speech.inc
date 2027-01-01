@@ -18,7 +18,7 @@ typedef struct SpeechPlate {
     float w, h;
     float dx, dy; /* its place from the head of the speaker */
     float seen_x, seen_y; /* where it is on its way there */
-    float again; /* when a plate that found no free place looks once more */
+    float again; /* when a plate that found no free place, or none beside its speaker, looks once more */
 } SpeechPlate;
 
 typedef struct Speech {
@@ -96,14 +96,21 @@ static SDL_FPoint speech_at(const Speech* s, float dx, float dy)
     return (SDL_FPoint) { fmaxf(20, fminf(canvas_w - 20 - p->w, s->head.x + dx)), fmaxf(90, fminf(canvas_h - 150 - p->h, s->head.y + dy)) };
 }
 
+/* Whether the tail of a plate at x points at the speaker, as far as the screen allows. */
+static bool speech_points(const Speech* s, float x)
+{
+    return x > speech_at(s, 15 - s->plate.w, 0).x - .5f && x < speech_at(s, -15, 0).x + .5f;
+}
+
 /* Gives the plate the nearest free place: over the head, aside as far as the tail still
  * points at the speaker, or, dearer, up. Where there is none it stands below the speaker,
- * or beside one who stands behind a panel, and with no room at all where it covers
- * least. Returns how much it covers. */
-static float speech_place(Speech* s, const SDL_FRect* taken, int count)
+ * or beside one who stands behind a panel, the first of what is taken, and with no room
+ * at all where it covers least. Returns how much it covers. */
+static float speech_place(Speech* s, const SDL_FRect* taken, int count, int panels)
 {
     SpeechPlate* p = &s->plate;
-    const float above = SPEECH_TAIL + 10 / 3.0f, heavy = 11, lost = 39 * SPEECH_STEP;
+    const float above = SPEECH_TAIL + 10 / 3.0f, heavy = 11;
+    const float lost = speech_cover(s->head.x - 15, s->head.y - p->h, 30, s->foot - s->head.y + p->h, taken, panels, 0, 0) > 0 ? 39 * SPEECH_STEP : 9 * SPEECH_STEP;
     SDL_FPoint first = speech_at(s, -p->w / 2, -p->h);
     float low = speech_at(s, 15 - p->w, 0).x, high = speech_at(s, -15, 0).x;
     bool room = s->head.y - p->h >= 90;
@@ -180,7 +187,8 @@ static void draw_speech(const ModernBubble* bubbles, int count, const SDL_Color*
 {
     static float last;
     const float size = text_scale / 100.0f, sx = canvas_w / hrp_iso_window_width_get(), sy = canvas_h / hrp_iso_window_height_get();
-    float now = world_seconds(), glide = 1 - expf(-20 * fmaxf(0, fminf(.1f, now - last)));
+    /* Also while a conversation stops the world. */
+    float now = SDL_GetTicks() / 1000.0f, glide = 1 - expf(-20 * fmaxf(0, fminf(.1f, now - last)));
     SDL_FRect taken[24]; /* eleven of the panels and the plates */
     Speech speech[8];
     last = now;
@@ -206,7 +214,8 @@ static void draw_speech(const ModernBubble* bubbles, int count, const SDL_Color*
         }
         speech[at] = s;
     }
-    int busy = speech_taken(taken);
+    const int panels = speech_taken(taken);
+    int busy = panels;
     for (int i = 0; i < count; i++) {
         Speech* s = &speech[i];
         SpeechPlate* p = &s->plate;
@@ -217,11 +226,14 @@ static void draw_speech(const ModernBubble* bubbles, int count, const SDL_Color*
             if (known) *p = *old;
         }
         SDL_FPoint at = speech_at(s, p->dx, p->dy);
-        bool stays = known && s->head.y + p->dy > 89
-            && (speech_cover(at.x, at.y, p->w, p->h, taken, busy, 5, SPEECH_TAIL) <= 0 || now < p->again);
+        /* It stands where it was put and still points at its speaker. */
+        bool stays = known && (now < p->again || (fabsf(s->head.y + p->dy - at.y) < 1 && speech_points(s, at.x)
+            && speech_cover(at.x, at.y, p->w, p->h, taken, busy, 5, SPEECH_TAIL) <= 0));
         if (!stays) {
-            p->again = speech_place(s, taken, busy) > 0 ? now + .25f : 0;
+            float cover = speech_place(s, taken, busy, panels);
             at = speech_at(s, p->dx, p->dy);
+            /* Not all of them at once, for that search is the longest. */
+            p->again = cover > 0 || !speech_points(s, at.x) ? now + .25f + i * .03f : 0;
         }
         p->seen_x = known ? p->seen_x + (p->dx - p->seen_x) * glide : p->dx;
         p->seen_y = known ? p->seen_y + (p->dy - p->seen_y) * glide : p->dy;
