@@ -190,7 +190,8 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
                 "Patch non officiel avec Race Mod, en %s. Modifie quêtes, scripts, caractéristiques, objets et races ; une partie en cours peut se bloquer ou être incompatible. Sauvegardes copiées, originaux conservés. Cartes HD à préparer de nouveau.",
                 "Unofficial patch with the Race Mod, in %s. Changes quests, scripts, statistics, items and races; a campaign in progress may hit blocked quests or incompatibilities. Saves are copied and checked first, original files stay. HD maps must be prepared again.",
             ),
-            tr("2 Go requis plus les copies", "Needs 2 GB and room for saves"),
+            // Two lines beside the button.
+            format!("{}\n{}", tr("2 Go requis", "Needs 2 GB"), tr("plus les copies", "and room for saves")),
         )
     };
     let asking = matches!(v.phase, Phase::Awaiting(_));

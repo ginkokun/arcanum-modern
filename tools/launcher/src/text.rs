@@ -350,7 +350,8 @@ fn spanish(en: &str) -> &str {
         }
         "485 MB" => "485 MB",
         "1.1 MB" => "1,1 MB",
-        "Needs 2 GB and room for saves" => "Reserva 2 GB y las copias",
+        "Needs 2 GB" => "Reserva 2 GB",
+        "and room for saves" => "y para las copias",
         "Unofficial patch with the Race Mod, in %s. Changes quests, scripts, statistics, items and races; a campaign in progress may hit blocked quests or incompatibilities. Saves are copied and checked first, original files stay. HD maps must be prepared again." => {
             "Parche no oficial con Race Mod, en %s. Cambia misiones, scripts, características, objetos y razas; una partida en curso puede bloquearse o ser incompatible. Las partidas se copian y verifican, los originales se conservan. Habrá que regenerar los mapas HD."
         }

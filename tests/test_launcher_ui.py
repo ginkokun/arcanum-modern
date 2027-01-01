@@ -430,13 +430,14 @@ def hd_texts():
 def test_words_keep_their_size(ui):
     """No sentence of a released language becomes smaller than the letters of the older window."""
     words = window_words()
-    room = {'Improvements': 260, 'Release notes': 260, 'None': 78, '%s free': 128, 'Movie size, %s suits this screen:': 340}
+    room = {'Improvements': 260, 'Release notes': 260, 'None': 78, '%s free': 128, 'Movie size, %s suits this screen:': 340,
+            'Needs 2 GB': 150, 'and room for saves': 150}
     # A message about the language leaves one line for the state and what follows from it.
     before = {'You can play: no partial patch is active.': words['The patch could not be installed.'],
               'If you play now, a new version waits for the next start.': ['Проверяются обновления… ·'] * 6}
     texts = [(name, text) for name, all_texts in words.items() for text in all_texts]
     texts += [('', f'{first} {second}') for name, firsts in before.items() for first, second in zip(firsts, words[name])]
-    texts += [(name, text) for name in words for text in french_and_spanish(name)]
+    texts += [(name, text) for name in words | room for text in (name, *french_and_spanish(name))]
     assert len(texts) >= 8 * len(words) > 100, len(texts)
     examples = {'%s free': '100,5 GB', 'Movie size, %s suits this screen:': '1080'}
     widths = ui.run(ui.state(), *(f'width={text.replace("%s", examples.get(name, "Українська 1.10.10"))}' for name, text in texts))
