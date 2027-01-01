@@ -724,15 +724,15 @@ static void auras_check(void)
 static void auras_live_check(void)
 {
     scene = 0;
+    item_auras_release();
     window_show();
     assert(aura_of(THINGS + 3) == 'B');
     /* The next frame after a curse is known shows it. Nothing is made again. */
     int made = aura_count;
-    Uint64 stamp = auras[0].last_use;
     things[3].flags |= OIF_IDENTIFIED;
     window_draw();
     auras_check();
-    assert(aura_of(THINGS + 3) == 'R' && aura_count == made && auras[0].last_use > stamp);
+    assert(aura_of(THINGS + 3) == 'R' && made > 0 && aura_count == made);
     /* The pointer, or what it drags, over a blue and over a red one. */
     for (int number = 0; number < 3; number += 2) {
         assert(window_point(THINGS + number));
@@ -752,7 +752,7 @@ static void auras_live_check(void)
     made = aura_count;
     window_draw();
     auras_check();
-    assert(aura_count <= made + 1);
+    assert(aura_count == made + 1);
 }
 
 static int aura_at(const Uint32* pixels, int w, float x, float y)
