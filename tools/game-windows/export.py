@@ -4,7 +4,7 @@
     python3 tools/game-windows/export.py [--browser PATH] [--output DIR]
 
 bench.js models every part as a relief and lights it, parts.js has the pieces, castings.js and
-castings.glsl the places of things that are not worn, chest.glsl the sign of a container. Nothing is cut out of the original game:
+castings.glsl the places of things that are not worn. Nothing is cut out of the original game:
 only the three signs of the action plates come from inventory-actions.png in game/modern-ui.
 The places of the pieces on their sheet go to source/src/ui/modern_game_pieces.inc. A headless
 Chrome, Chromium or Edge with WebGL 2 does the work, in several pages at once. A run takes about a minute.
@@ -32,15 +32,14 @@ PAGE = scene.PAGE.replace('o[name].toDataURL("image/png")', 'o[name].toDataURL?o
 WORK = (("board",), ("tray", "shield"), ("doll", "cuirass"), ("boots", "sword", "helm", "neck", "ring", "fist"),
         ("steel", "card", "well", "counter", "name", "face", "lens", "strip", "strip_on", "strip_cut", "seam", "button", "button_on",
          "up", "down", "groove", "thumb", "slot", "sort", "drop", "use", "gamble", "art", "red", "blue", "plate", "plate_on",
-         "small_face", "pin", "small_board", "small_on", "mark_no", "mark_low", "mark_gold", "halo"),
-        ("chest",))
+         "small_face", "pin", "small_board", "small_on", "mark_no", "mark_low", "mark_gold", "halo"))
 
 
 def page(browser, call, scripts=(), card=("--use-angle=gl",)):
     """What the call returns: pictures as data URLs and texts, by name. scripts are read after those of this folder,
     card says how the browser shall use the graphics card."""
     source = "\n".join((HERE / name).read_text(encoding="utf-8") for name in ("bench.js", "parts.js", "castings.js", *scripts))
-    shapes = "".join("const %s=%s;" % (name, json.dumps((HERE / file).read_text(encoding="utf-8"))) for name, file in (("SHAPES", "castings.glsl"), ("CHEST", "chest.glsl")))
+    shapes = "const SHAPES=%s;" % json.dumps((HERE / "castings.glsl").read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="game-windows-", ignore_cleanup_errors=True) as directory:
         file = Path(directory, "page.html")
         file.write_text(PAGE % (shapes, source, "const layers=pictures=>" + call + ";", json.dumps({"actions": scene.picture("inventory-actions.png")})), encoding="utf-8")

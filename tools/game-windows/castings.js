@@ -30,5 +30,3 @@ function casting(name) {
     if (u('LK')) { const l = links(); g.uniform1i(u('NL'), l.length / 4); g.uniform4fv(u('LK'), new Float32Array(l)); }
   });
 }
-/* the sign of a container: a whole picture, twice as large as its place at 1920x1080 */
-const chest = () => shaded('chest', CHEST, 168, 168, 2);

@@ -215,7 +215,7 @@ function board() {
 const load = url => new Promise((done, fail) => { const i = new Image(); i.onload = () => done(i); i.onerror = () => fail(Error('A picture did not load')); i.src = url; });
 async function make(names, pictures) {
   const art = await load(pictures.actions), made = {}, places = {};
-  for (const n of names) { const { picture, ...place } = n === 'board' ? { picture: board() } : n === 'halo' ? halo() : n === 'chest' ? chest() : CASTINGS[n] ? casting(n) : piece(n, art); made[n] = picture; places[n] = place; }
+  for (const n of names) { const { picture, ...place } = n === 'board' ? { picture: board() } : n === 'halo' ? halo() : CASTINGS[n] ? casting(n) : piece(n, art); made[n] = picture; places[n] = place; }
   return { ...made, places: JSON.stringify(places) };
 }
 /* Where every picture lies on its sheet, and the lines of the table that says so. */
