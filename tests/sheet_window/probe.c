@@ -4,7 +4,8 @@
  *
  * F x y w h name   a piece of the painted window. STRETCHED: one that is drawn out of its shape
  * H x y w h name   "hovered", the control under the pointer, or "lesson", the note of a lesson; for "hidden",
- *                  w is how many rows of the description one has to scroll to
+ *                  w is how many rows of the description one has to scroll to; "help N", where the table is
+ *                  described by the text N, and "described N", which of them is under the pointer
  * M action way to  where the direction pad leads from a control
  */
 #include <SDL3/SDL.h>
@@ -13,6 +14,7 @@ static void probe_fitting(int piece, SDL_FRect rect);
 static void probe_ink(const char* label, SDL_FRect rect, bool center, SDL_Color color);
 static void probe_hand(double angle, SDL_FRect hand, SDL_FPoint pivot);
 static Uint64 sheet_ticks(void);
+static void probe_help(SDL_FRect row, int category, int index);
 #define PROBE_WORLD
 #define main menu_main
 #include "../menu_windows/probe.c"
@@ -34,6 +36,7 @@ typedef enum {
     MESSAGE = 64,
     LONG = 1024, /* a message of more than one line */
     LESSON = 128,
+    CURSOR = 2048, /* the controller moves a pointer */
 } Traits;
 
 enum { NOWHERE = -1, DIAL = -2 };
@@ -70,6 +73,7 @@ static const struct {
     { "magick-table", MAGICK, 3, FAR, 129 },
     { "schemes-table", SCHEMES, 0, 0, 126 },
     { "skills-table-pad", SKILLS, 0, PAD, 119 },
+    { "schemes-table-cursor", SCHEMES, 0, PAD | CURSOR, 124 },
     { "create-table", SKILLS, 0, CREATE, 131 },
     { "schemes-tab", SCHEMES, 0, PARTY, 654 },
     { "schemes-pad", SCHEMES, 0, PAD, 656 },
@@ -402,10 +406,19 @@ static SDL_FRect table_place(int id)
     return sheet_rect(board, i < 4 ? 42 : 168, 306 + i % 4 * 19, i < 4 ? 115 : 135, 17);
 }
 
+static SDL_FRect helps[15];
+
+static void probe_help(SDL_FRect row, int category, int index)
+{
+    if (category == SHEET_DERIVED_HELP && in_table(index)) helps[index - 117] = row;
+}
+
 /* The pointer finds every description where it found it on the former sheet: in the middle of the line and at
- * both its ends. For a controller the field keeps what is chosen. */
+ * both its ends, the controller's pointer as well. For the focus of a controller the field keeps what is chosen. */
 static void table_check(void)
 {
+    const bool pointer = !has(PAD) || has(CURSOR);
+    const SheetDetail chosen = sheet_footer_detail();
     for (int id = 117; id <= 131; id++) {
         for (int part = 0; part < 3; part++) {
             const SDL_FRect place = table_place(id);
@@ -414,10 +427,33 @@ static void table_check(void)
             description_scroll = 1;
             sheet_draw();
             const SheetDetail shown = sheet_footer_detail();
-            if (has(PAD)) assert(shown.category == sheet_category && shown.index == sheet_selected);
+            if (!pointer) assert(shown.category == sheet_category && shown.index == sheet_selected);
             else assert(shown.category == SHEET_DERIVED_HELP && shown.index == id && shown.degree == -1);
+            /* A long one starts with its first row, and goes on with the arrow. */
+            if (pointer) assert(description_max > 0 && (part > 0 || description_scroll == 0));
         }
     }
+    if (!pointer) return;
+    /* It stays on the way to the arrow, and while it is read to its last row. */
+    SDL_FRect arrow = { 0 };
+    for (int i = 0; i < button_count; i++)
+        if (buttons[i].action == 541 && buttons[i].enabled) arrow = buttons[i].rect;
+    assert(arrow.w > 0);
+    mouse_x = arrow.x + arrow.w / 2;
+    mouse_y = arrow.y + arrow.h / 2;
+    for (int i = 0; i < 2; i++) {
+        sheet_draw();
+        assert(sheet_footer_detail().category == SHEET_DERIVED_HELP && sheet_footer_detail().index == 131);
+        assert(description_max > 0 && description_scroll == (i ? description_max : 0));
+        description_scroll = description_max;
+    }
+    if (has(CURSOR)) {
+        pad_cursor_mode = false;
+        sheet_draw();
+        assert(sheet_footer_detail().category == chosen.category && sheet_footer_detail().index == chosen.index);
+        pad_cursor_mode = true;
+    }
+    description_scroll = 0;
 }
 
 static void sheet_show(void)
@@ -427,6 +463,8 @@ static void sheet_show(void)
     SDL_FRect place = { 0 };
     reset();
     memset(&gamepad, 0, sizeof(gamepad));
+    memset(helps, 0, sizeof(helps));
+    pad_cursor_mode = has(CURSOR);
     sheet_category = category;
     sheet_page = category == SKILLS ? part : 0;
     sheet_selected = category == SKILLS ? part * 4 : part;
@@ -466,6 +504,14 @@ static void sheet_show(void)
         sheet_draw();
         probe_line('H', place);
         printf("hovered\n");
+        if (in_table(on) && (!has(PAD) || has(CURSOR))) {
+            probe_line('H', place);
+            printf("described %d\n", on);
+        }
+        for (int i = 0; in_table(on) && i < 15; i++) {
+            probe_line('H', helps[i]);
+            printf("help %d\n", 117 + i);
+        }
     }
     if (game_hero_sheet) rest_check();
     if (has(LESSON)) {
