@@ -2,6 +2,7 @@
 """Check the real sheet action routing across independent attributes and tabs."""
 from pathlib import Path
 import os
+import shlex
 import subprocess
 import tempfile
 
@@ -120,5 +121,5 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-sheet-routing-') as folder:
     path=Path(folder)/'test.c';exe=Path(folder)/'test';path.write_text(code)
-    subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra','-Werror',str(path),'-o',str(exe)],check=True)
+    subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra','-Werror',str(path),'-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
