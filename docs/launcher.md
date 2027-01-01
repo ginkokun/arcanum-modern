@@ -88,7 +88,8 @@ in that language:
 - **Install + Русский** installs the patch, then the language. **Patch only** installs the
   patch and is remembered as `declined-ru` in `modern-ui/language-packs`, where
   `declined-fr` already keeps the answer to the question about French. A choice in the list
-  of languages is an answer to that question, too. **Play** refuses the
+  of languages is an answer to that question, too, and while it downloads, the card of French
+  has no **Install**. **Play** refuses the
   card as before, and says nothing about the language.
 - It is offered only for the English edition, if the pack will fit this version of Renaissance
   once the patch is there, and if the player has not chosen a game language, English included.
