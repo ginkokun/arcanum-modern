@@ -278,7 +278,7 @@ __attribute__((constructor)) static void before_panels(void)
     pictures = !strstr(getenv("PROBE_WITHOUT"), "aptitude");
     hero(0);
     game_windows_load();
-    if (pictures) changes_check();
+    if (*getenv("PROBE_CHANGES")) changes_check();
     game_windows_release();
     hero(atoi(getenv("PROBE_APTITUDE")));
     atexit(after_panels);

@@ -6,7 +6,7 @@ technology to all magick. Every control, word, figure, face and hint must stand 
 a hero between the two; near the middle, and without a picture of the finish, every line of what is
 drawn is the same. The probe itself looks after the points, the gauges, the signs and the sheets.
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import os
 from pathlib import Path
 import struct
@@ -71,11 +71,9 @@ def table(name):
     return [[value.strip() for value in row.strip(' {},').split(',')] for row in text.splitlines()]
 
 
-def outlines():
+def outlines(pictures):
     """A whole panel in the metal of a side lets through exactly what the panel itself does."""
-    sheets = [ROOT / 'game/modern-ui' / name for name in ('world-panels.png', PICTURES[0], PICTURES[2])]
-    with ThreadPoolExecutor(3) as pool:
-        base, *sides = pool.map(rows, sheets)
+    base, *sides = pictures
     pieces = (menu.UI / 'modern_world_pieces.inc').read_text(encoding='utf-8')
     for side, sheet in zip(('technology', 'magick'), sides):
         for panel, step, *place in table(f'{side}_still'):
@@ -93,9 +91,9 @@ def outlines():
 def main():
     sdl = Path(sys.argv[1]).resolve()
     assert (sdl / 'SDL3/SDL.h').is_file(), f'{sdl} has no SDL headers'
-    faulty = list(outlines())
-    with tempfile.TemporaryDirectory(prefix='arcanum-aptitude-') as temp:
-        temp = Path(temp)
+    sheets = [menu.PICTURES / name for name in ('world-panels.png', PICTURES[0], PICTURES[2])]
+    with tempfile.TemporaryDirectory(prefix='arcanum-aptitude-') as temp, ProcessPoolExecutor(3) as unpacking:
+        temp, unpacked = Path(temp), unpacking.map(rows, sheets)  # while the probe is built
         probe = menu.build(temp, sdl, 'aptitude_look', HOOKS)
         (temp / 'modern-ui').mkdir()
         for path in menu.PICTURES.iterdir():
@@ -103,9 +101,9 @@ def main():
                 (temp / 'modern-ui' / path.name).symlink_to(path)
         menu.long_language(temp / 'modern-ui/language-packs/long')
 
-        def draw(language, screens, points, without=''):
+        def draw(language, screens, points, without='', changes=''):
             environment = {**os.environ, 'ARCANUM_UI_LANGUAGE': 'long' if language == 'long' else 'off', 'PROBE_APTITUDE': str(points),
-                           'PROBE_WITHOUT': f'modern-ui/{without}'}
+                           'PROBE_WITHOUT': f'modern-ui/{without}', 'PROBE_CHANGES': changes}
             environment.pop('PROBE_FRENCH', None)
             if language == 'French':
                 environment['PROBE_FRENCH'] = '1'
@@ -124,13 +122,17 @@ def main():
                 if different or len(still) != len(there):
                     found.append(f'{language}, {screens}, {points}: {different or (len(still), len(there))}')
             same = [(-5, ''), (10, '')] + [(-100, name) for name in PICTURES[:2]] + [(100, name) for name in PICTURES[2:]]
+            plain = draw(language, screens[:1], 0)
             found += [f'{language}, {points} without {name}: not the panels themselves' for points, name in same
-                      if draw(language, screens[:1], points, name) != draw(language, screens[:1], 0)]
+                      if draw(language, screens[:1], points, name) != plain]
             return middle.count('\nW\t') + 1, found
 
         jobs = [(language, world.SCREENS[i::4]) for language in ('English', 'French', 'long') for i in range(4)]
         with ThreadPoolExecutor(os.cpu_count()) as pool:
+            changes = pool.submit(draw, 'English', world.SCREENS[:1], 0, changes='1')
             results = list(pool.map(lambda job: run(*job), jobs))
+            changes.result()
+        faulty = list(outlines(unpacked))
     count = sum(frames for frames, _ in results)
     faulty += [text for _, texts in results for text in texts]
     for text in faulty[:400]:
