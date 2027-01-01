@@ -36,15 +36,16 @@ WORK = (("board",), ("tray", "shield"), ("doll", "cuirass"), ("boots", "sword", 
         ("chest",))
 
 
-def page(browser, call, scripts=()):
-    """What the call returns: pictures as data URLs and texts, by name. scripts are read after those of this folder."""
+def page(browser, call, scripts=(), card=("--use-angle=gl",)):
+    """What the call returns: pictures as data URLs and texts, by name. scripts are read after those of this folder,
+    card says how the browser shall use the graphics card."""
     source = "\n".join((HERE / name).read_text(encoding="utf-8") for name in ("bench.js", "parts.js", "castings.js", *scripts))
     shapes = "".join("const %s=%s;" % (name, json.dumps((HERE / file).read_text(encoding="utf-8"))) for name, file in (("SHAPES", "castings.glsl"), ("CHEST", "chest.glsl")))
     with tempfile.TemporaryDirectory(prefix="game-windows-", ignore_cleanup_errors=True) as directory:
         file = Path(directory, "page.html")
         file.write_text(PAGE % (shapes, source, "const layers=pictures=>" + call + ";", json.dumps({"actions": scene.picture("inventory-actions.png")})), encoding="utf-8")
         result = subprocess.run([
-            browser, "--headless=new", "--use-angle=gl", "--ignore-gpu-blocklist", "--no-first-run", "--force-device-scale-factor=1",
+            browser, "--headless=new", *card, "--ignore-gpu-blocklist", "--no-first-run", "--force-device-scale-factor=1",
             f"--user-data-dir={Path(directory, 'profile')}", "--virtual-time-budget=20000", "--dump-dom", file.as_uri(),
         ], capture_output=True, timeout=600, check=True)
     found = dict(re.findall(r'<pre id="([^"]+)">(.*?)</pre>', result.stdout.decode("utf-8"), re.S))

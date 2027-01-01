@@ -344,7 +344,8 @@ Hotkey* modern_hotkey_get(int index)
 bool intgame_examine_portrait(int64_t pc, int64_t object, int* number)
 {
     (void)pc;
-    *number = object == CHEST ? 435 : 432;
+    /* A chest, a safe, and a kind that nobody knows. */
+    *number = object != CHEST ? 432 : has(LESSON) ? 900 : has(PAD) ? 834 : 435;
     return false;
 }
 
@@ -667,6 +668,32 @@ static void backdrop_check(void)
     screen_w = wide;
 }
 
+/* Every sign stands for the kind that intgame_examine_portrait() means by its number, and no other number
+ * has one. A kind may be missing: it has the sign of the game. */
+static void signs_check(void)
+{
+    static const int kinds[SIGN_COUNT] = {
+        [SIGN_CHEST] = 435, /* containericon.art */
+        [SIGN_JUNK] = 832, /* cont_junk.art */
+        [SIGN_BODY] = 833, /* cont_body.art */
+        [SIGN_SAFE] = 834, /* cont_safe.art */
+        [SIGN_BIN] = 835, /* cont_trash.art */
+        [SIGN_PLANT] = 836,
+        [SIGN_ALTAR_GOOD] = 837, /* cont_altar_good.art */
+        [SIGN_ALTAR_NEUTRAL] = 838, /* cont_altar_neutral.art */
+        [SIGN_ALTAR_EVIL] = 839, /* cont_altar_evil.art */
+    };
+    const SDL_FRect nowhere = { 0 };
+    bool known[1000] = { 0 };
+    for (int i = 0; i < SDL_arraysize(container_signs); i++) {
+        const int number = container_signs[i].number;
+        assert(number == kinds[container_signs[i].sign] && !known[number]);
+        known[number] = true;
+    }
+    for (int number = 0; number < SDL_arraysize(known); number++)
+        assert(container_sign(number, nowhere) == (game_signs_sheet && known[number]));
+}
+
 int main(int argc, char** argv)
 {
     size_t size;
@@ -687,7 +714,10 @@ int main(int argc, char** argv)
         if (sscanf(argv[i], "%dx%d:%d:%d", &screen_w, &screen_h, &text_scale, &button_scale) != 4) return 2;
         update_geometry();
         assert(fabsf(canvas_h - 900) < 1);
-        if (i == 1) cards_check();
+        if (i == 1) {
+            cards_check();
+            signs_check();
+        }
         for (scene = 0; scene < SDL_arraysize(opened); scene++) {
             printf("W\t%s\t%s\t%.2f\t%.2f\n", opened[scene].name, argv[i], canvas_w, canvas_h);
             window_show();
@@ -697,6 +727,6 @@ int main(int argc, char** argv)
         backdrop_check();
     }
     game_windows_release();
-    assert(!game_sheet && !game_board && !drawing_game_window);
+    assert(!game_sheet && !game_board && !game_signs_sheet && !drawing_game_window);
     return 0;
 }
