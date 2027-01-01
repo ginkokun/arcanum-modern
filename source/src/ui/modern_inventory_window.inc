@@ -619,6 +619,10 @@ static void card_sort(const ModernDetails* details, int first, const ModernRequi
         why->label[0] = card_copy(reason);
         why->number = mark;
     }
+    if (!first) { /* the name that is cut over the text */
+        const char* name = card_copy(game_text(details->lines[first++]));
+        card_row(CARD_TEXT, card_wrap(name, width))->label[0] = name;
+    }
     for (int i = first; i < details->count && i < SDL_arraysize(details->lines); i++) {
         const char* line = card_copy(game_text(details->lines[i]));
         if (!*line) continue;
