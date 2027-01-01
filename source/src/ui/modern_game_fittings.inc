@@ -1,12 +1,13 @@
 /* Written by tools/game-fittings/export.py: where every piece lies on game-fittings.png. */
 enum {
     GAME_FITTINGS_WIDTH = 2048,
-    GAME_FITTINGS_HEIGHT = 1236,
+    GAME_FITTINGS_HEIGHT = 1340,
 };
 enum {
     FITTING_PAPER,
     FITTING_FIELD,
     FITTING_PLATE,
+    FITTING_TABS,
     FITTING_CLOCK,
     FITTING_BOX,
     FITTING_TITLE,
@@ -24,6 +25,8 @@ enum {
     FITTING_LESS,
     FITTING_MORE,
     FITTING_MOST,
+    FITTING_COMPASS,
+    FITTING_COMPASS_ON,
     FITTING_AXLE,
     FITTING_COUNT
 };
@@ -31,6 +34,7 @@ static const GamePiece game_fittings[FITTING_COUNT] = {
     [FITTING_PAPER] = { 16, 437, 1305, 365, 15, { 50, 50, 50, 50 } },
     [FITTING_FIELD] = { 16, 1062, 1375, 156, 15, { 11, 11, 11, 11 } },
     [FITTING_PLATE] = { 16, 833, 970, 198, 15, { 18, 18, 18, 18 } },
+    [FITTING_TABS] = { 16, 1250, 898, 73, 15, { 11, 11, 11, 11 } },
     [FITTING_CLOCK] = { 922, 16, 375, 375, 15, { 0, 0, 0, 0 } },
     [FITTING_BOX] = { 16, 16, 875, 390, 15, { 35, 35, 35, 35 } },
     [FITTING_TITLE] = { 1422, 422, 450, 83, 15, { 25, 15, 25, 15 } },
@@ -39,14 +43,16 @@ static const GamePiece game_fittings[FITTING_COUNT] = {
     [FITTING_SLATE] = { 1328, 16, 550, 375, 15, { 18, 18, 18, 18 } },
     [FITTING_KEY] = { 1909, 341, 120, 105, 15, { 18, 18, 18, 18 } },
     [FITTING_BAR] = { 1909, 16, 3, 148, 15, { 0, 0, 0, 0 } },
-    [FITTING_SCREW] = { 2008, 585, 10, 10, 15, { 0, 0, 0, 0 } },
-    [FITTING_PLUS] = { 2004, 477, 23, 23, 15, { 0, 0, 0, 0 } },
+    [FITTING_SCREW] = { 2022, 477, 10, 10, 15, { 0, 0, 0, 0 } },
+    [FITTING_PLUS] = { 1769, 612, 23, 23, 15, { 0, 0, 0, 0 } },
     [FITTING_PREVIOUS] = { 1533, 536, 55, 55, 15, { 0, 0, 0, 0 } },
     [FITTING_NEXT] = { 1619, 536, 55, 55, 15, { 0, 0, 0, 0 } },
     [FITTING_GEARS] = { 1422, 536, 80, 65, 15, { 0, 0, 0, 0 } },
-    [FITTING_LAMP] = { 1870, 578, 33, 33, 15, { 0, 0, 0, 0 } },
-    [FITTING_LESS] = { 1934, 585, 43, 16, 15, { 0, 0, 0, 0 } },
-    [FITTING_MORE] = { 1705, 536, 43, 43, 15, { 0, 0, 0, 0 } },
-    [FITTING_MOST] = { 1779, 536, 60, 34, 15, { 0, 0, 0, 0 } },
-    [FITTING_AXLE] = { 2004, 531, 23, 23, 15, { 0, 0, 0, 0 } },
+    [FITTING_LAMP] = { 1705, 612, 33, 33, 15, { 0, 0, 0, 0 } },
+    [FITTING_LESS] = { 1587, 622, 43, 16, 15, { 0, 0, 0, 0 } },
+    [FITTING_MORE] = { 1857, 578, 43, 43, 15, { 0, 0, 0, 0 } },
+    [FITTING_MOST] = { 1931, 578, 60, 34, 15, { 0, 0, 0, 0 } },
+    [FITTING_COMPASS] = { 1705, 536, 45, 45, 15, { 0, 0, 0, 0 } },
+    [FITTING_COMPASS_ON] = { 1781, 536, 45, 45, 15, { 0, 0, 0, 0 } },
+    [FITTING_AXLE] = { 1533, 622, 23, 23, 15, { 0, 0, 0, 0 } },
 };

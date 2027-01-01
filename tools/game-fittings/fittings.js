@@ -86,6 +86,15 @@ function lamp(T) {
 }
 const cross = (s, a) => [[s / 2 - a, 0], [s / 2 + a, 0], [s / 2 + a, s / 2 - a], [s, s / 2 - a], [s, s / 2 + a], [s / 2 + a, s / 2 + a], [s / 2 + a, s], [s / 2 - a, s], [s / 2 - a, s / 2 + a], [0, s / 2 + a], [0, s / 2 - a], [s / 2 - a, s / 2 - a]];
 
+/* a compass: the needle points to the ways out of a town, blue while the map shows them */
+const compass = blue => T => {
+  const [x, y, r] = p(18, 18, 17), q = pad(...p(0, 0, 36, 36)), a = r * .46, b = r * .70, c = r * .20;
+  T.part({ box: q, draw: ring(x, y, r * .84, r), z: 'on', prof: P.round(1.6, 1.3), m: brass({ x: 12, age: .45 }) });
+  for (let i = 0; i < 4; i++) T.part({ box: q, draw: g => { g.translate(x, y); g.rotate(i * Math.PI / 2); g.fillRect(r * .62, -.9 * U, r * .26, 1.8 * U); }, z: 'on', prof: () => .8, m: brass({ x: 20 + i, age: .5 }) });
+  const half = (s, m) => T.part({ box: q, draw: area([[x + s * a, y - s * b], [x - c, y - c * .64], [x + c, y + c * .64]]), z: 'on', prof: P.bevel(1.5, 1.4), m });
+  half(-1, brass({ x: 60, age: .6 })); half(1, blue ? lacquer([.075, .19, .62], { r: .6, s: .4, chip: .1 }) : brass({ x: 70, age: .1 }));
+};
+
 const FITTINGS = {
   /* the plate with the name of the window */
   title: [360, 66, [20, 12, 20, 12], T => {
@@ -109,6 +118,8 @@ const FITTINGS = {
   }],
   /* the fields of knowledge, and the keys that are larger than the long button of the inventory */
   field: [1100, 125, all(9), T => well(T, 0, 0, 1100, 125, { ...THIN, deep: 2.6, m: oldBrass({ y: 9, age: .55 }), fill: walnut({ gain: .55, y: 77 }) })],
+  /* the two maps on one strip */
+  tabs: [718, 58, all(9), T => well(T, 0, 0, 718, 58, { ...THIN, deep: 2.6, m: oldBrass({ y: 31, age: .55 }), fill: walnut({ gain: .55, y: 140 }) })],
   bar: [2, 118, [0, 0, 0, 0], T => T.part({ box: pad(...p(-1, 0, 4, 118)), draw: rr(...p(0, .1, 2, 117.8), .4), z: 'on', prof: P.round(1.5, .9), m: oldBrass({ x: 70 }) })],
   plate: [776, 158, all(14), T => button(T, 0, 0, 776, 158)],
   key: [96, 84, all(14), T => button(T, 0, 0, 96, 84)],
@@ -135,6 +146,8 @@ const FITTINGS = {
   less: [34, 13, [0, 0, 0, 0], T => mark(T, 0, 0, 34, 13, [[0, .4], [34, .4], [34, 12.6], [0, 12.6]], 2.4, brass({ x: 640, age: .55 }))],
   more: [34, 34, [0, 0, 0, 0], T => mark(T, 0, 0, 34, 34, cross(34, 6.1), 2.4, brass({ x: 1202, age: .55 }))],
   most: [48, 27, [0, 0, 0, 0], T => { for (const x of [0, 25]) mark(T, 0, 0, 48, 27, [[x, 0], [x + 23, 13.5], [x, 27]], 1.9, brass({ x: 9 + x })); }],
+  compass: [36, 36, [0, 0, 0, 0], compass(false)],
+  compass_on: [36, 36, [0, 0, 0, 0], compass(true)],
   /* the cap over the axle of the clock's hands */
   axle: [18, 18, [0, 0, 0, 0], T => { const c = p(9, 9, 9); T.part({ box: pad(...p(0, 0, 18, 18)), draw: disc(...c), at: c, z: 'on', prof: P.dome(4, c[2]), m: brass({ x: 21, age: .4 }) }); }],
 };

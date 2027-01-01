@@ -239,7 +239,23 @@ What the hero reads lies on the case instead of hanging in the air. modern_writt
 - Turning back, closing and turning on keep their order under the page. A letter is closed at the lower right corner, as before.
 - The world stays in view behind the case. When a letter is opened in the inventory and the window of 2001 would show beside the case, the plain backdrop is drawn instead.
 
-Without game-papers.png only these five have their former look. tests/work_windows also reads each of them from the first page to the last: every word must be there, in order.
+tests/work_windows also reads each of them from the first page to the last: every word must be there, in order.
+
+### Maps and notes
+
+modern_map_window.inc draws the frame around the town, the world and the continent, and the note one writes on them. The maps, their marks and the way across them are drawn as before. All three have one frame; only the way out of a town takes a little of the upper row, as before.
+
+- The two maps are halves of one strip. The lit half names the map that is open, which leaves the room of the former heading to the map: it is 70 units higher. Under the pointer the other half is lit too, but darker.
+- Every other control keeps its place in the row, and the lower buttons stay where they were. The compass that shows the ways out of town is lit while they are shown, and its needle is blue. A line under a map says where the hero and the pointer are, with places wide enough for any figures, so that nothing moves with the pointer.
+- An HD map that is ready says so in words. It is a button only while there is something to do.
+- With letters over 125 % the buttons are 9 units higher and hold two rows. They take that from the map.
+- A note is a slip of paper that points to its mark. It keeps between the sides of the map; a long one in large letters may reach over the upper or the lower row. The explanation of the route lies on the same thin slip as all others, and hides no more of the map than before.
+- A map smaller than its frame lies on the cloth of a tray, as lists do.
+- The two ways to place a note lie on a slip under their button, as the menu of an item, in rows 50 units high. While the explanation of the route is shown, the controller's signs hang over the window, as it takes their place.
+- One writes a note on paper and its coordinates in dark fields. What one is writing in is lighter and has the cursor, which also stands in the text of the note.
+- Under the note of a lesson the case gets lower from below: the map gives the room, and every button stays free.
+
+Without game-papers.png only the maps and what one reads have their former look.
 
 ### Without the pictures
 
@@ -354,16 +370,16 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
-| game-fittings.png | 2048 × 1236 | What the inventory does not need: for spells, skills, schematics, sleep, fate and amounts, on the same scale. |
-| game-papers.png | 2048 × 2056 | What one reads: the book, a sheet, a plaque, the writing pad and the print, 1.2 pixels to a unit. |
+| game-fittings.png | 2048 × 1340 | What the inventory does not need: for spells, skills, schematics, sleep, fate, amounts and maps, on the same scale. |
+| game-papers.png | 2048 × 2252 | What one reads: the book, a sheet, a plaque, the writing pad and the print, and the slip of a note, 1.2 pixels to a unit. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
 tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
 
-tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with the same materials and light. This sheet takes another 10.1 MB.
+tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with the same materials and light. This sheet takes another 11 MB.
 
-tools/game-papers makes game-papers.png and modern_game_papers.inc: 6.6 MB on the disk and 16.8 MB of texture memory.
+tools/game-papers makes game-papers.png and modern_game_papers.inc: 6.9 MB on the disk and 18.4 MB of texture memory.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 
