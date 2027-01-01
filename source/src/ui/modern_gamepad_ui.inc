@@ -1373,11 +1373,20 @@ static float pad_work_tip(bool back, SDL_FRect r, bool draw)
  * On two lines if r has room for them. */
 static float pad_work_tips(SDL_FRect r, bool draw)
 {
-    const SDL_GamepadButton glyphs[] = { modern_pad_confirm(&gamepad), modern_pad_back(&gamepad), SDL_GAMEPAD_BUTTON_WEST };
-    const char* labels[] = { tr("Valider", "Confirm"), tr("Retour", "Back"), pad_binding_hint() };
+    const bool map = native_panel() == 3;
+    const SDL_GamepadButton none = SDL_GAMEPAD_BUTTON_INVALID;
+    const SDL_GamepadButton glyphs[] = { modern_pad_confirm(&gamepad), modern_pad_back(&gamepad), map ? none : SDL_GAMEPAD_BUTTON_WEST, none };
+    const char *labels[] = { tr("Valider", "Confirm"), tr("Retour", "Back"), pad_binding_hint(), NULL }, *parts[2];
+    char former[256];
+    int count = native_panel() == 5 ? 3 : 2;
+    if (map) {
+        pad_format_prompt(former, sizeof(former), tr("[LS] : déplacer · LT / RT : zoom", "[LS]: pan · LT / RT: zoom"));
+        /* While a note is written the left stick does not move the map. */
+        for (int i = memo_edit >= 0, found = pad_tip_parts(former, parts, 2); i < found; i++) labels[count++] = parts[i];
+    }
     const float line = game_tips_height();
     game_tips_letters[0] = game_tips_letters[1] = 1;
-    if (r.h < 2 * line) return pad_tips_line(glyphs, labels, NULL, native_panel() == 5 ? 3 : 2, r, draw);
+    if (r.h < 2 * line) return pad_tips_line(glyphs, labels, NULL, count, r, draw);
     float width = pad_work_tip(false, (SDL_FRect) { r.x, r.y, r.w, line }, draw);
     return fmaxf(width, pad_work_tip(true, (SDL_FRect) { r.x, r.y + r.h - line, r.w, line }, draw));
 }

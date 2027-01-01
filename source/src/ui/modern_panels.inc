@@ -1334,8 +1334,10 @@ static SDL_FRect memo_map_rect;
 static ModernMap memo_map_state;
 static int memo_hover=-1;
 static SDL_FRect memo_hover_rect;
+#include "modern_map_window.inc"
 static void draw_map_note_hint(const char* label,SDL_FRect anchor)
 {
+    if(game_papers_sheet){draw_map_slip(label,anchor);return;}
     float width=fminf(fminf(520,canvas_w-16),ceilf(button_text_bounds(0,label).w)+24);
     int rows=menu_paragraph(label,(SDL_FRect){0,0,width-24,0},0,GOLD);
     SDL_FRect ink=button_text_bounds(0,"AgÉjy");
@@ -1412,6 +1414,10 @@ static void draw_memo_editor(void)
 {
     if(memo_edit<0)return;
     fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,155});
+    const char* help=memo_error==2?tr("Enregistrement impossible. Réessayez.","Could not save. Please try again."):
+        memo_error?tr("Coordonnées invalides ou hors de la carte affichée.","Invalid coordinates or outside the displayed map."):
+        tr("Coordonnées de cette carte. Tab passe au champ suivant.","Coordinates on this map. Tab moves to the next field.");
+    if(game_papers_sheet){draw_memo_window(help);return;}
     float w=fminf(820,canvas_w-64),text_h=fmaxf(96,4*text_line_height()+12),h=text_h+310;
     float x=(canvas_w-w)/2,y=(canvas_h-h)/2,coord_y=y+text_h+122;
     frame((SDL_FRect){x,y,w,h});button_count=panel_region_count=0;
@@ -1423,9 +1429,6 @@ static void draw_memo_editor(void)
     button_label(0,tr("Sud (S)","South (S)"),(SDL_FRect){x+45+column,coord_y-38,column,34},false,MUTED);
     draw_memo_field((SDL_FRect){x+25,coord_y,column,44},1,memo_west,"0");
     draw_memo_field((SDL_FRect){x+45+column,coord_y,column,44},2,memo_south,"0");
-    const char* help=memo_error==2?tr("Enregistrement impossible. Réessayez.","Could not save. Please try again."):
-        memo_error?tr("Coordonnées invalides ou hors de la carte affichée.","Invalid coordinates or outside the displayed map."):
-        tr("Coordonnées de cette carte. Tab passe au champ suivant.","Coordinates on this map. Tab moves to the next field.");
     button_label(0,help,(SDL_FRect){x+25,coord_y+54,w-50,60},false,memo_error?UI_RED:GOLD);
     float button_w=(w-70)/3;
     button((SDL_FRect){x+25,y+h-65,button_w,44},2192,menu_text(260),-1,false,*memo_draft.text!=0);
@@ -1617,22 +1620,29 @@ static void draw_map(void)
     bool travel=modern_map_travel_state(&travel_state);
     bool hd=map_cache_prepare(&map);
     modern_map_hd_enable(local);
-    panel_backdrop();float w=fminf(1440,canvas_w-40),x=(canvas_w-w)/2,y=(canvas_h-820)/2;
-    frame((SDL_FRect){x,y,w,820});
-    centered(3,game_text(modern_map_text(map.mode==1?502:501)),canvas_w/2,y+22,GOLD);
+    float w=fminf(1440,canvas_w-40),x=(canvas_w-w)/2,y=(canvas_h-820)/2;
     map_exits_prepare(&map,local);
-    float control_w=(w-206-(map_exits?58:0))/4;
-    menu_button((SDL_FRect){x+30,y+78,control_w,48},741,game_text(modern_map_text(501)),true);
-    menu_button((SDL_FRect){x+40+control_w,y+78,control_w,48},742,game_text(modern_map_text(502)),true);
-    SDL_FRect note_button={x+50+2*control_w,y+78,control_w,48};
-    button(note_button,2199,tr("Note","Note"),-1,memo_menu_open || memo_placing,map_memo_count<64 && !map.moving);
-    float arrow_x=note_button.x+note_button.w-19,arrow_y=note_button.y+22;
-    for(int row=0;row<5;row++)fill((SDL_FRect){arrow_x+row,arrow_y+row,9-row*2,1},GOLD);
-    button((SDL_FRect){x+60+3*control_w,y+78,control_w,48},2191,tr("Notes visibles","Show notes"),-1,memos_visible,true);
-    if(map_exits) {
-        SDL_FRect compass={x+w-194,y+78,48,48};
-        button(compass,752,NULL,-1,map_exits_visible,true);
-        map_compass(compass.x+24,compass.y+24,14,map_exits_visible);
+    const bool painted=game_papers_sheet!=NULL;
+    const MapPlaces places=map_places(map_exits!=NULL,local);
+    SDL_FRect note_button=places.note;
+    if(painted)draw_map_header(&places,&map,map_exits!=NULL);
+    else {
+        panel_backdrop();
+        frame((SDL_FRect){x,y,w,820});
+        centered(3,game_text(modern_map_text(map.mode==1?502:501)),canvas_w/2,y+22,GOLD);
+        float control_w=(w-206-(map_exits?58:0))/4;
+        menu_button((SDL_FRect){x+30,y+78,control_w,48},741,game_text(modern_map_text(501)),true);
+        menu_button((SDL_FRect){x+40+control_w,y+78,control_w,48},742,game_text(modern_map_text(502)),true);
+        note_button=(SDL_FRect){x+50+2*control_w,y+78,control_w,48};
+        button(note_button,2199,tr("Note","Note"),-1,memo_menu_open || memo_placing,map_memo_count<64 && !map.moving);
+        float arrow_x=note_button.x+note_button.w-19,arrow_y=note_button.y+22;
+        for(int row=0;row<5;row++)fill((SDL_FRect){arrow_x+row,arrow_y+row,9-row*2,1},GOLD);
+        button((SDL_FRect){x+60+3*control_w,y+78,control_w,48},2191,tr("Notes visibles","Show notes"),-1,memos_visible,true);
+        if(map_exits) {
+            SDL_FRect compass={x+w-194,y+78,48,48};
+            button(compass,752,NULL,-1,map_exits_visible,true);
+            map_compass(compass.x+24,compass.y+24,14,map_exits_visible);
+        }
     }
     if(!travel && (SDL_GetTicks()-map_texture_time>50 || map_texture_mode!=map.mode || map_texture_hd!=local || !map_texture)) {
         float ww,hh;SDL_DestroyTexture(map_texture);
@@ -1647,7 +1657,7 @@ static void draw_map(void)
         map_texture_time=SDL_GetTicks();map_texture_mode=map.mode;
         map_texture_hd=local;
     }
-    SDL_FRect available={x+30,y+150,w-60,520};
+    SDL_FRect available=painted?places.field:(SDL_FRect){x+30,y+150,w-60,520};
     float scale=fminf(available.w/map.width,available.h/map.height);
     ModernMap native=map;
     bool continent=map.mode==1;
@@ -1701,11 +1711,26 @@ static void draw_map(void)
         }
         src=(SDL_FRect){0,0,map.width,map.height};
     }
-    fill(available,(SDL_Color){12,10,8,255});
-    if(local && (!hd || !map_cache_draw(&map,dest,scale)))map_bitmap_draw(&map,dest,scale);
+    /* Beside a small map lies the cloth of its tray. A large one is a little wider than its
+     * frame, and the dark under it stays off the brass. */
+    SDL_FRect under=available;
+    if(painted) {
+        under.w=fminf(dest.w-1,available.w);under.h=fminf(dest.h-1,available.h);
+        under.x+=(available.w-under.w)/2;under.y+=(available.h-under.h)/2;
+    }
+    fill(under,(SDL_Color){12,10,8,255});
     SDL_Rect saved_clip;bool clipped=SDL_RenderClipEnabled(renderer);
     SDL_GetRenderClipRect(renderer,&saved_clip);
     SDL_Rect clip={(int)dest.x,(int)dest.y,(int)dest.w,(int)dest.h};
+    if(painted) {
+        /* Nor does the map itself reach onto the brass. */
+        bool wide=dest.w>=available.w,high=dest.h>=available.h;
+        clip.x=wide?(int)ceilf(available.x):(int)dest.x;clip.y=high?(int)ceilf(available.y):(int)dest.y;
+        clip.w=(wide?(int)(available.x+available.w):(int)ceilf(dest.x+dest.w))-clip.x;
+        clip.h=(high?(int)(available.y+available.h):(int)ceilf(dest.y+dest.h))-clip.y;
+        SDL_SetRenderClipRect(renderer,&clip);
+    }
+    if(local && (!hd || !map_cache_draw(&map,dest,scale)))map_bitmap_draw(&map,dest,scale);
     SDL_SetRenderClipRect(renderer,&clip);
     if(map_exits && map_exits_visible) {
         if(!map_exit_layer)map_exit_layer=map_exit_texture(map_local.width,map_local.height);
@@ -1750,24 +1775,9 @@ static void draw_map(void)
     if(travel || local)draw_travel_labels(&map,dest,scale);
     draw_map_memos(&map,dest,scale);
     SDL_SetRenderClipRect(renderer,clipped?&saved_clip:NULL);
-    outline(dest,GOLD);
+    if(!painted || dest.w<available.w-1 || dest.h<available.h-1)outline(dest,GOLD);
     panel_region(dest,(local || travel)?map.offset_x:map.x+(continent?(int)map_camera.x:0),
         (local || travel)?map.offset_y:map.y+(continent?(int)map_camera.y:0),map.width,map.height,3);
-    if(map_camera_active) {
-        button((SDL_FRect){x+w-136,y+78,48,48},749,"-",-1,false,map_camera_active && map_camera.scale>map_camera.min_scale+0.001f);
-        button((SDL_FRect){x+w-78,y+78,48,48},750,"+",-1,false,map_camera_active && map_camera.scale<map_camera.max_scale-0.001f);
-    }
-    float footer_scale=local?fminf(1,(w-105)/(230+280+220+320)):1;
-    SDL_FRect navigation={x+w-30-320*footer_scale,y+741,320*footer_scale,50};
-    menu_button((SDL_FRect){x+30,y+741,230*footer_scale,50},740,menu_text(4003),true);
-    if(local) {
-        if(map.townmap>0)menu_button((SDL_FRect){x+45+230*footer_scale,y+741,280*footer_scale,50},751,
-            hd?tr("Carte HD prête","HD map ready"):tr("Convertir en HD","Convert to HD"),!hd && !map.moving);
-        menu_button((SDL_FRect){navigation.x-15-220*footer_scale,y+741,220*footer_scale,50},748,menu_text(54),map_local.count>0);
-    }
-    text_in_button(navigation,743,tr(game_text(modern_map_text(512)),"Follow the plotted route"),false,map.mode!=1);
-    if(memo_placing)button_label(0,tr("Cliquez sur la carte pour placer la note.","Click the map to place your note."),(SDL_FRect){x+35,y+673,w-70,30},false,GOLD);
-    else if(*message_text && SDL_GetTicks()-message_time<12000)button_label(0,message_text,(SDL_FRect){x+35,y+673,w-70,30},false,GOLD);
     char position[128],hover[128];int west,south;
     if(modern_map_position_coords(&west,&south))snprintf(position,sizeof(position),tr("Position : %d O, %d S","Position: %d W, %d S"),west,south);
     else snprintf(position,sizeof(position),"%s",tr("Position : —","Position: —"));
@@ -1776,13 +1786,36 @@ static void draw_map(void)
         && modern_map_point_coords((int)floorf(map.offset_x+(mouse_x-dest.x)/scale),
             (int)floorf(map.offset_y+(mouse_y-dest.y)/scale),&west,&south))
         snprintf(hover,sizeof(hover),tr("Survol : %d O, %d S","Cursor: %d W, %d S"),west,south);
-    rule(x+30,y+704,w-60,(SDL_Color){121,86,44,180});
-    button_label(0,position,(SDL_FRect){x+35,y+706,(w-80)/2,30},false,GOLD);
-    button_label(0,hover,(SDL_FRect){x+45+(w-80)/2,y+706,(w-80)/2,30},false,GOLD);
-    if(map_exits && map_exits_visible && memo_edit<0 && !memo_menu_open && inside(dest,mouse_x,mouse_y)
+    const bool over_exit=map_exits && map_exits_visible && memo_edit<0 && !memo_menu_open && inside(dest,mouse_x,mouse_y)
         && modern_map_zone(map_exits,map.offset_x+(int)((mouse_x-dest.x)/scale),
-            map.offset_y+(int)((mouse_y-dest.y)/scale))==MAP_EXIT)
-        map_compass(x+w/2-14,y+721,10,true);
+            map.offset_y+(int)((mouse_y-dest.y)/scale))==MAP_EXIT;
+    SDL_FRect navigation=places.follow;
+    if(painted) {
+        draw_map_footer(&places,&map,local,hd,position,hover,over_exit);
+        /* The explanation of the route takes this place: meanwhile the signs hang over the window. */
+        work_tips_place(memo_edit<0 && inside(navigation,mouse_x,mouse_y)?(SDL_FRect){0}:places.tips,false,places.box);
+    }
+    else {
+        if(map_camera_active) {
+            button((SDL_FRect){x+w-136,y+78,48,48},749,"-",-1,false,map_camera_active && map_camera.scale>map_camera.min_scale+0.001f);
+            button((SDL_FRect){x+w-78,y+78,48,48},750,"+",-1,false,map_camera_active && map_camera.scale<map_camera.max_scale-0.001f);
+        }
+        float footer_scale=local?fminf(1,(w-105)/(230+280+220+320)):1;
+        navigation=(SDL_FRect){x+w-30-320*footer_scale,y+741,320*footer_scale,50};
+        menu_button((SDL_FRect){x+30,y+741,230*footer_scale,50},740,menu_text(4003),true);
+        if(local) {
+            if(map.townmap>0)menu_button((SDL_FRect){x+45+230*footer_scale,y+741,280*footer_scale,50},751,
+                hd?tr("Carte HD prête","HD map ready"):tr("Convertir en HD","Convert to HD"),!hd && !map.moving);
+            menu_button((SDL_FRect){navigation.x-15-220*footer_scale,y+741,220*footer_scale,50},748,menu_text(54),map_local.count>0);
+        }
+        text_in_button(navigation,743,tr(game_text(modern_map_text(512)),"Follow the plotted route"),false,map.mode!=1);
+        if(memo_placing)button_label(0,tr("Cliquez sur la carte pour placer la note.","Click the map to place your note."),(SDL_FRect){x+35,y+673,w-70,30},false,GOLD);
+        else if(*message_text && SDL_GetTicks()-message_time<12000)button_label(0,message_text,(SDL_FRect){x+35,y+673,w-70,30},false,GOLD);
+        rule(x+30,y+704,w-60,(SDL_Color){121,86,44,180});
+        button_label(0,position,(SDL_FRect){x+35,y+706,(w-80)/2,30},false,GOLD);
+        button_label(0,hover,(SDL_FRect){x+45+(w-80)/2,y+706,(w-80)/2,30},false,GOLD);
+        if(over_exit)map_compass(x+w/2-14,y+721,10,true);
+    }
     if(memo_edit<0 && inside(navigation,mouse_x,mouse_y)) {
         char help[1024];
         if(map.mode==1)snprintf(help,sizeof(help),tr(
@@ -1792,12 +1825,14 @@ static void draw_map(void)
             ?tr("Cliquez ici pour arrêter le déplacement automatique.","Click here to stop automatic travel.")
             :tr("Cliquez sur la carte pour choisir une destination. Vous pouvez ajouter plusieurs points au trajet. Cliquez ensuite ici pour démarrer le déplacement automatique.",
                 "Click the map to choose a destination. You can add several waypoints to the route. Then click here to start automatic travel."),sizeof(help));
+        const float above=painted?6:8; /* a thin slip, as all explanations */
         float width=fminf(560,w-60);
         SDL_FRect content={fmaxf(x+30,navigation.x+navigation.w-width)+14,0,width-28,0};
         int rows=menu_paragraph(help,content,0,GOLD);
-        SDL_FRect tip={content.x-14,navigation.y-rows*text_line_height()-28,width,rows*text_line_height()+20};
-        hud_panel(tip);content.y=tip.y+8;content.h=rows*text_line_height();
-        menu_paragraph(help,content,0,GOLD);
+        SDL_FRect tip={content.x-14,navigation.y-rows*text_line_height()-(painted?18:28),width,rows*text_line_height()+(painted?12:20)};
+        if(painted)hud_slip(tip);else hud_panel(tip);
+        content.y=tip.y+above;content.h=rows*text_line_height();
+        menu_paragraph(help,content,0,painted?GAME_TEXT:GOLD);
     }
     /* Draw after restoring the map clip, so edge notes keep their full tooltip. */
     int place_x=-1,place_y=-1;

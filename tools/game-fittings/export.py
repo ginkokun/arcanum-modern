@@ -19,8 +19,8 @@ windows = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(windows)
 
 # What one page makes; the first takes longest. The order on the sheet is that of both lists.
-WORK = (("paper",), ("field", "plate"), ("clock", "box"), ("title", "sign", "skill", "slate", "key", "bar", "screw", "plus", "previous", "next", "gears",
-        "lamp", "less", "more", "most", "axle"))
+WORK = (("paper",), ("field", "plate", "tabs"), ("clock", "box"), ("title", "sign", "skill", "slate", "key", "bar", "screw", "plus", "previous", "next", "gears",
+        "lamp", "less", "more", "most", "compass", "compass_on", "axle"))
 # Its table of places, under the names of this sheet.
 NAMES = (("PIECE_", "FITTING_"), ("GAME_PIECES_", "GAME_FITTINGS_"), ("game_pieces", "game_fittings"), ("game-pieces", "game-fittings"),
          ("tools/game-windows", "tools/game-fittings"))

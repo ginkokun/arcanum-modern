@@ -1,5 +1,5 @@
-/* Draws the spells, skills, schematics, sleep, fate, amounts and what one reads with the game's own code and
- * writes down where everything goes. The screen that remembers is that of tests/menu_windows; here is the
+/* Draws the spells, skills, schematics, sleep, fate, amounts, what one reads and the maps with the game's own
+ * code and writes down where everything goes. The screen that remembers is that of tests/menu_windows; here is the
  * world these windows show. check.py builds and reads it.
  *
  * F x y w h kind   P a button, A an arrow, or the name of another piece of the painted window
@@ -7,6 +7,7 @@
  * M action way to  where the direction pad leads from a control
  * N x y w h text   the slip with the whole text of an explanation
  * Z piece times    a piece that is drawn out more than the eye forgives
+ * V x y w h map    what lies here from now on hides what was drawn before, and how much of the map
  * Y                 what follows is read from the first page to the last
  * Q turns text      the end of that: how often one had to turn, and all there is to read
  */
@@ -19,6 +20,10 @@ static void probe_dots(SDL_FRect rect, int rows, const char* text);
 static void probe_lamp(SDL_FRect rect, bool lit);
 static void probe_sign(SDL_FRect rect);
 static void probe_hours(int hours);
+static void probe_cover(SDL_FRect rect);
+static void probe_help(SDL_FRect rect);
+static bool probe_map(void);
+static bool probe_map_ready(void);
 #define PROBE_WORLD
 #define main menu_main
 #include "../menu_windows/probe.c"
@@ -31,14 +36,19 @@ static void probe_hours(int hours);
 enum { HERO = 1, WANDS = 100, PARTS = 200, PART_ART = 1000, SIGN_ART = 5000 };
 
 typedef enum { PAD = 1, TURN = 2, BUSY = 4, TIRED = 8, SCROLLED = 16, MESSAGE = 32, SECOND = 64, ALONE = 128, BAG = 256,
-    HARD = 512, LESSON = 1024 } Traits;
+    HARD = 512, LESSON = 1024,
+    /* Of a map: the ways out of town are known, its HD map is ready, one is on the way, the list of the
+     * two kinds of notes is open, a note is being written, and the next press on the map places one. */
+    EXITS = SCROLLED, READY = TIRED, MOVING = BUSY, LIST = SECOND, NOTE = ALONE, PLACING = HARD } Traits;
 
-enum { NOWHERE = -1, SLOT = -2 };
-enum { SPELLS = 1, SKILLS, AMOUNT, SLEEP = 6, SCHEMATICS, FATE, READING };
+enum { NOWHERE = -1, SLOT = -2, PLACE = -3 };
+enum { WORLD, CONTINENT, TOWN };
+enum { SPELLS = 1, SKILLS, MAP, AMOUNT, SLEEP = 6, SCHEMATICS, FATE, READING };
 
 /* What is open. known: spells, schematics of the discipline, rows, or the amount. more: maintained
  * spells, what a schematic lacks, the most one can take, or the kind of what one reads, which has
- * known paragraphs and is open after wands turns. on: the control under the pointer or in the controller's focus. */
+ * known paragraphs and is open after wands turns. A map has known notes and wands places on the way,
+ * and more says which map it is. on: the control under the pointer or in the controller's focus. */
 static const struct {
     const char* name;
     int panel, known, wands, more, traits, on;
@@ -89,6 +99,24 @@ static const struct {
     { "news-lesson-pad", READING, 14, 1, WRITTEN_TYPE_NEWSPAPER, LESSON | PAD, 990 },
     { "telegram-lesson", READING, 9, 0, WRITTEN_TYPE_TELEGRAM, LESSON, 990 },
     { "plaque-lesson-pad", READING, 10, 0, WRITTEN_TYPE_PLAQUE, LESSON | PAD, 990 },
+    { "map-town", MAP, 3, 3, TOWN, EXITS, 2201 },
+    { "map-town-place", MAP, 3, 0, TOWN, MOVING, PLACE },
+    { "map-town-pad", MAP, 3, 2, TOWN, EXITS | READY | PAD, 743 },
+    { "map-list", MAP, 1, 0, TOWN, LIST | READY, 2195 },
+    { "map-list-pad", MAP, 1, 0, TOWN, LIST | EXITS | PAD, 2190 },
+    { "map-world-list-pad", MAP, 1, 0, WORLD, LIST | PAD, 2190 },
+    { "map-world", MAP, 2, 0, WORLD, MESSAGE, 743 },
+    { "map-world-pad", MAP, 2, 0, WORLD, MOVING | MESSAGE | PAD, 749 },
+    { "map-continent", MAP, 1, 0, CONTINENT, 0, 743 },
+    { "map-continent-pad", MAP, 1, 0, CONTINENT, PAD, 741 },
+    { "map-placing", MAP, 2, 0, WORLD, PLACING, 740 },
+    { "map-full", MAP, 64, 0, CONTINENT, 0, 2191 },
+    { "map-lesson", MAP, 2, 2, TOWN, EXITS | LESSON, 748 },
+    { "map-lesson-pad", MAP, 1, 0, WORLD, MESSAGE | LESSON | PAD, 743 },
+    { "note", MAP, 3, 0, TOWN, NOTE, 2196 },
+    { "note-unsaved", MAP, 2, 0, TOWN, NOTE | TIRED, 2192 },
+    { "note-pad", MAP, 3, 0, WORLD, NOTE | PAD, 2193 },
+    { "note-new", MAP, 0, 0, WORLD, NOTE, 2198 },
     { "schematics", 7, 9, 0, 0, 0, 922 },
     { "schematics-pad", 7, 9, 0, 1, PAD | SECOND, 541 },
     { "schematics-found", 7, 9, 0, 1, PAD | SECOND, 923 },
@@ -151,7 +179,7 @@ bool SDL_HasRectIntersectionFloat(const SDL_FRect* a, const SDL_FRect* b)
 {
     return a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h;
 }
-int wmap_ui_is_created(void) { return 0; }
+int wmap_ui_is_created(void) { return opened[scene].panel == MAP; }
 bool charedit_is_created(void) { return false; }
 const struct DialogState* modern_dialog_state(void) { return NULL; }
 
@@ -394,6 +422,155 @@ const char* modern_written_heading(int index)
     return modern_written_kind() == WRITTEN_TYPE_NEWSPAPER && index >= 0 && index < 4 ? words(950 + index, lengths[index]) : "";
 }
 
+/* ---- The maps ------------------------------------------------------------- */
+
+/* The town, the world and the continent are of one size here, and one looks at the middle. */
+enum { MAP_W = 800, MAP_H = 400, ALL_W = 2000, ALL_H = 1000 };
+static const SDL_Point map_places_known[] = { { -250, 100 }, { 100, 10 }, { -20, -130 } }, map_notes_known[] = { { -150, -60 }, { 110, -60 }, { -90, 60 } };
+
+static int map_kind(void) { return opened[scene].panel == MAP ? opened[scene].more : -1; }
+static SDL_Point map_middle(void) { return map_kind() == CONTINENT ? (SDL_Point) { MAP_W / 2, MAP_H / 2 } : (SDL_Point) { ALL_W / 2, ALL_H / 2 }; }
+
+bool modern_map_state(ModernMap* map)
+{
+    const int kind = map_kind();
+    if (kind < 0) return false;
+    *map = (ModernMap) { .mode = kind, .width = MAP_W, .height = MAP_H, .offset_x = (ALL_W - MAP_W) / 2, .offset_y = (ALL_H - MAP_H) / 2, .map = 7,
+        .townmap = kind == TOWN ? 101 : 0, .moving = has(MOVING) };
+    return true;
+}
+
+bool modern_map_local_state(ModernLocalMap* map)
+{
+    *map = (ModernLocalMap) { ALL_W, ALL_H, 4, 2, opened[scene].wands };
+    return map_kind() == TOWN;
+}
+
+bool modern_map_travel_state(ModernTravelMap* map)
+{
+    *map = (ModernTravelMap) { ALL_W, ALL_H, ALL_W / 2, ALL_H / 2 };
+    return map_kind() == WORLD;
+}
+
+bool modern_map_local_point(int index, int* x, int* y)
+{
+    *x = ALL_W / 2 - 40 * index;
+    *y = ALL_H / 2 + 20 * index;
+    return index <= opened[scene].wands;
+}
+
+/* As long as in the longest language: the names of the maps, and the button that goes there. */
+const char* modern_map_text(int number) { return words(540 + number, number == 501 ? 18 : number == 502 ? 20 : 24); }
+void modern_map_hd_enable(bool enabled) { (void)enabled; }
+bool modern_map_position_coords(int* west, int* south)
+{
+    *west = 1032;
+    *south = 1025;
+    return map_kind() != CONTINENT;
+}
+
+bool modern_map_point_coords(int x, int y, int* west, int* south)
+{
+    *west = 8000 - x;
+    *south = 8000 + y;
+    return true;
+}
+
+/* Every place of a town has a note of its own. */
+const char* modern_map_local_note(int x, int y)
+{
+    return x < 0 || y < 0 ? NULL : sentence(550, 170);
+}
+
+ModernMapExits* modern_map_exits_create(void) { return has(EXITS) ? calloc(1, 8) : NULL; }
+ModernMapZone modern_map_zone(ModernMapExits* exits, int x, int y) { return exits && x >= 0 && y >= 0 ? MAP_EXIT : MAP_TOWN; }
+bool modern_map_route_exits(ModernMapExits* exits) { return exits != NULL; }
+bool modern_map_exit_edge(ModernMapExits* exits, int* cursor, ModernMapEdge* edge)
+{
+    (void)exits;
+    (void)cursor;
+    (void)edge;
+    return false;
+}
+
+int modern_map_travel_labels(ModernMapLabel* labels, int capacity)
+{
+    /* The list lies over some of them. */
+    const int count = has(LIST) ? 0 : (int)SDL_arraysize(map_places_known);
+    assert(count <= capacity);
+    for (int i = 0; i < count; i++)
+        labels[i] = (ModernMapLabel) { .x = map_middle().x + map_places_known[i].x, .y = map_middle().y + map_places_known[i].y, .text = words(560 + i, 14 + 3 * i) };
+    return count;
+}
+
+int modern_map_travel_markers(ModernMapMarker* markers, int capacity)
+{
+    const int count = SDL_arraysize(map_places_known);
+    assert(count <= capacity);
+    for (int i = 0; i < count; i++)
+        markers[i] = (ModernMapMarker) { .x = map_middle().x + map_places_known[i].x, .y = map_middle().y + map_places_known[i].y, .art_id = PART_ART, .selectable = true };
+    return count;
+}
+
+int modern_map_local_markers(ModernMapMarker* markers, int capacity) { return modern_map_travel_markers(markers, capacity); }
+
+/* The pictures of the maps themselves are not here. */
+void* modern_map_travel_buffer(int x, int y, int width, int height)
+{
+    assert(x >= 0 && y >= 0 && width > 0 && height > 0);
+    return NULL;
+}
+
+void* modern_map_continent_buffer(int* width, int* height)
+{
+    *width = *height = 0;
+    return NULL;
+}
+
+void* modern_map_local_tile(int index)
+{
+    assert(index >= 0 && index < 8);
+    return NULL;
+}
+
+bool townmap_is_waitable(int town) { return town == 101; }
+void modern_world_map_log(const char* line) { (void)line; }
+Uint64 SDL_GetTicksNS(void) { return SDL_GetTicks() * 1000000; }
+bool SDL_StartTextInput(SDL_Window* w)
+{
+    (void)w;
+    return true;
+}
+
+/* What the player wrote on this map, and what is open of it. */
+static void notes_write(void)
+{
+    const int kind = map_kind();
+    notebook_sync(); /* the player has no file of notes, which is looked for once */
+    map_exits_clear();
+    if (has(EXITS)) map_exit_layer = picture("", 64, 64);
+    map_camera_id = -1;
+    map_memo_count = kind < 0 ? 0 : opened[scene].known;
+    /* A book that is full has most of its notes elsewhere. */
+    for (int i = SDL_arraysize(map_notes_known); i < map_memo_count; i++) map_memos[i] = (MapMemo) { .mode = kind, .map = 99, .townmap = 99 };
+    for (int i = 0; i < SDL_min(map_memo_count, (int)SDL_arraysize(map_notes_known)); i++) {
+        map_memos[i] = (MapMemo) { .mode = kind, .map = 7, .townmap = kind == TOWN ? 101 : 0, .x = map_middle().x + map_notes_known[i].x, .y = map_middle().y + map_notes_known[i].y };
+        SDL_strlcpy(map_memos[i].text, sentence(570 + i, 170), sizeof(map_memos[i].text));
+    }
+    memo_menu_open = kind >= 0 && has(LIST);
+    memo_placing = kind >= 0 && has(PLACING);
+    memo_edit = -1;
+    if (kind < 0 || !has(NOTE)) return;
+    /* A new one has no words yet, and its place is not on this map. */
+    memo_draft = map_memo_count ? map_memos[0] : (MapMemo) { .mode = kind, .map = 7 };
+    memo_focus(map_memo_count ? 0 : 64);
+    SDL_strlcpy(memo_west, "1032", sizeof(memo_west));
+    SDL_strlcpy(memo_south, "1025", sizeof(memo_south));
+    memo_field = map_memo_count ? 0 : 2;
+    memo_select_all = !has(PAD);
+    memo_error = has(TIRED) ? 2 : !map_memo_count;
+}
+
 /* ---- What check.py hooks into the drawing code ------------------------------ */
 
 /* Wood, paper and brass have a drawing, which blurs when it is drawn out. A shade, a thin
@@ -407,12 +584,43 @@ static void probe_stretch(const char* sheet, int number, const GamePiece* p, flo
     }
 }
 
+static SDL_FRect map_slip;
+static bool probe_map(void) { return opened[scene].panel == MAP; }
+static bool probe_map_ready(void) { return probe_map() && has(READY); }
+
+/* A slip, a list or an explanation over the map. */
+static void probe_cover(SDL_FRect rect)
+{
+    if (!probe_map()) return;
+    map_slip = rect;
+    probe_line('V', rect);
+    printf("0\n");
+}
+
+/* The explanation of the route lies beside the map. */
+static void probe_help(SDL_FRect rect)
+{
+    map_slip = rect;
+    probe_line('V', rect);
+    printf("%.1f\n", fmaxf(0, fminf(rect.y + rect.h, map_destination.y + map_destination.h) - fmaxf(rect.y, map_destination.y)));
+}
+
+static SDL_FRect lit_buttons[32];
+static int lit_button_count;
+static bool button_lit(SDL_FRect rect)
+{
+    for (int i = 0; i < lit_button_count; i++)
+        if (fabsf(lit_buttons[i].x - rect.x) < 2 && fabsf(lit_buttons[i].w - rect.w) < 4) return true;
+    return false;
+}
+
 static void probe_piece(int piece, SDL_FRect rect)
 {
     static const char* const names[PIECE_COUNT] = { [PIECE_TRAY] = "TRAY", [PIECE_WELL] = "WELL", [PIECE_STRIP] = "STRIP", [PIECE_SLOT] = "SLOT",
         [PIECE_BUTTON] = "P", [PIECE_BUTTON_ON] = "P", [PIECE_UP] = "A", [PIECE_DOWN] = "A", [PIECE_SMALL_BOARD] = "BOX" };
     probe_line('F', rect);
     printf("%s\n", names[piece] ? names[piece] : "-");
+    if (piece == PIECE_BUTTON_ON && lit_button_count < (int)SDL_arraysize(lit_buttons)) lit_buttons[lit_button_count++] = rect;
     if (piece != PIECE_HALO && piece != PIECE_SEAM && piece != PIECE_TRAY && piece != PIECE_WELL) probe_stretch("game-pieces", piece, &game_pieces[piece], GAME_PIECE_SCALE, rect);
 }
 
@@ -430,7 +638,7 @@ static void probe_fitting(int fitting, SDL_FRect rect)
 static void probe_paper(int paper, SDL_FRect rect)
 {
     static const char* const names[PAPER_COUNT] = { [PAPER_PAD] = "PAD", [PAPER_PLAQUE] = "PLAQUE", [PAPER_BOOK] = "BOOK", [PAPER_HOLDER_LEFT] = "HOLDER",
-        [PAPER_HOLDER_RIGHT] = "HOLDER", [PAPER_HOLDER_LOW_LEFT] = "HOLDER", [PAPER_HOLDER_LOW_RIGHT] = "HOLDER" };
+        [PAPER_HOLDER_RIGHT] = "HOLDER", [PAPER_HOLDER_LOW_LEFT] = "HOLDER", [PAPER_HOLDER_LOW_RIGHT] = "HOLDER", [PAPER_SLIP] = "PAPER" };
     probe_line('F', rect);
     printf("%s\n", names[paper] ? names[paper] : "-");
     probe_stretch("game-papers", paper, &game_papers[paper], GAME_BOARD_SCALE, rect);
@@ -479,7 +687,7 @@ static void probe_hours(int hours) { hours_shown = hours; }
 static void window_draw(void)
 {
     printf("R\n");
-    button_count = lamp_count = hours_shown = 0;
+    button_count = lamp_count = hours_shown = lit_button_count = 0;
     button_overflow_hint[0] = work_slip_text[0] = '\0';
     /* The inventory was open a moment ago, with small letters in its tips and a thing under the pointer. */
     inventory_hover_rect = (SDL_FRect) { 0, 0, canvas_w, canvas_h };
@@ -587,6 +795,30 @@ static void hours_check(void)
     assert(hours_at(tray.x - 9, tray.y + tray.h / 2) == 0);
 }
 
+/* What lies over a map hides neither the thing it belongs to nor the controller's signs, and
+ * the lower buttons are where they were. */
+static void map_check(SDL_FRect place)
+{
+    if (!probe_map() || !work_window_shown()) return;
+    const SDL_FRect box = work_map_box();
+    assert(fabsf(box.y - (canvas_h - 826) / 2) < .1f);
+    for (int i = 0; i < button_count; i++) {
+        const SDL_FRect r = buttons[i].rect;
+        const int action = buttons[i].action;
+        if (action == 743 && !has(LESSON)) assert(button_scale > 125 || fabsf(r.y - box.y - 744.7f) < .1f);
+        /* What is on is lit. The button under the pointer is lit as well. */
+        if (action == opened[scene].on) continue;
+        if (action == 752) assert(button_lit(r) == map_exits_visible);
+        if (action == 2191) assert(button_lit(r) == memos_visible);
+        if (action == 2199) assert(button_lit(r) == (memo_menu_open || memo_placing) && buttons[i].enabled == (map_memo_count < 64 && !has(MOVING)));
+    }
+    if (has(NOTE) || map_slip.w <= 0) return;
+    /* It may lie on the frame of the map, which ends where the buttons do. */
+    assert(map_slip.x >= map_viewport.x - 4.1f && map_slip.x + map_slip.w <= map_viewport.x + map_viewport.w + 4.1f && map_slip.y >= 8 && map_slip.y + map_slip.h <= canvas_h - 8);
+    if (!has(LIST)) assert(!SDL_HasRectIntersectionFloat(&map_slip, &place));
+    if (has(PAD)) assert(work_tips.w > 0 && !SDL_HasRectIntersectionFloat(&map_slip, &work_tips));
+}
+
 /* Everything written on it, on one line. */
 static const char* all_there_is(void)
 {
@@ -628,6 +860,8 @@ static void window_show(void)
     reset();
     memset(&gamepad, 0, sizeof(gamepad));
     selector = opened[scene].panel <= SKILLS ? opened[scene].panel : 0;
+    notes_write();
+    map_slip = (SDL_FRect) { 0 };
     tactical_spell_page = has(SECOND);
     /* The character sheet may have left its own scrolled. */
     description_scroll = has(SCROLLED) ? 2 : opened[scene].known ? 0 : 3;
@@ -650,6 +884,7 @@ static void window_show(void)
         if (buttons[i].action == on) place = buttons[i].rect;
     if (on == SLOT) place = binding_slots[0];
     hours_check();
+    if (on == PLACE) place = map_marker_rects[0];
     /* A slot is no stop of the direction pad: the controller's pointer reaches it. */
     pad_cursor_mode = on == SLOT && has(PAD);
     if (on != NOWHERE) {
@@ -681,6 +916,7 @@ static void window_show(void)
     slot_check();
     lamp_check();
     if (opened[scene].panel == SLEEP && game_fittings_sheet) assert(hours_shown == (on < 908 ? modern_sleep_hours(on - 900) : 0));
+    map_check(place);
     for (int i = 0; i < button_count; i++) probe_control(buttons[i].rect, buttons[i].enabled, "", buttons[i].action);
     steps_write();
     pad_cursor_mode = false;
@@ -698,9 +934,11 @@ static void backdrop_check(void)
     assert(work_window_over_world());
     screen_w = 800;
     selector = 0;
-    /* Nor behind what is read out of the inventory. */
-    for (scene = 0; scene < SDL_arraysize(opened); scene++)
+    /* Nor behind what is read out of the inventory, or a map. */
+    for (scene = 0; scene < SDL_arraysize(opened); scene++) {
         if (opened[scene].panel == READING) assert(work_window_over_world() == !has(BAG));
+        if (opened[scene].panel == MAP) assert(!work_window_over_world());
+    }
     scene = 0;
     selector = 1;
     assert(work_window_over_world());
@@ -739,8 +977,8 @@ static void lesson_check(void)
         assert(p.box.y >= 6 && p.box.y + p.box.h <= canvas_h);
         lesson_clear((SDL_FRect[]) { p.view[0], p.view[1], p.up, p.down, p.previous, p.next, p.combine, p.close, p.help }, 9);
         for (scene = 0; scene < SDL_arraysize(opened); scene++) {
-            if (opened[scene].panel == READING) {
-                box = work_written_box();
+            if (opened[scene].panel == READING || opened[scene].panel == MAP) {
+                box = opened[scene].panel == MAP ? work_map_box() : work_written_box();
                 lesson_clear(&box, 1);
             }
             if (opened[scene].panel != SLEEP && opened[scene].panel != FATE) continue;
@@ -769,6 +1007,7 @@ int main(int argc, char** argv)
     art_made(PART_ART, 64, 64); /* what lies in the quick slots */
     game_windows_load();
     work_windows_load();
+    slip_load();
     for (int i = 0; i < KB_COUNT; i++) key_binding[i] = key_defaults[i];
     for (int i = 1; i < argc; i++) {
         if (sscanf(argv[i], "%dx%d:%d:%d", &screen_w, &screen_h, &text_scale, &button_scale) != 4) return 2;

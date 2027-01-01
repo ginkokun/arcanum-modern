@@ -82,6 +82,9 @@ function repeating(canvas, from, length, fade) {
   for (let i = 0; i < own.data.length; i++) own.data[i] = mix(own.data[i], next.data[i], 1 - Math.abs((i >> 2) % (2 * fade) - fade) / fade) + .5;
   g.putImageData(own, from - fade, 0);
 }
+/* the paper of a small note has no dark edge: there is no room for it beside the letters */
+const slip = q => rag(q[0] - 30, q[1] - 30, q[2] + 60, q[3] + 60, 11, [.455, .385, .260]);
+const point = (T, up) => T.part({ box: pad(...p(0, 0, 22, 13), 2), draw: area(up ? [p(0, 13), p(11, 0), p(22, 13)] : [p(0, 0), p(22, 0), p(11, 13)]), z: 'on', prof: () => 1.4, m: slip(p(-90, up ? 0 : -291, 650, 304)) });
 
 /* width, height, what keeps its shape at each end, and how it is made */
 const PAPERS = {
@@ -93,6 +96,9 @@ const PAPERS = {
   stitch: [98, 4, all(0), stitches(0)], stitch_down: [4, 98, all(0), stitches(1)],
   fold: [1100, 28, [8, 0, 8, 0], () => fold(1100)],
   lozenges: [130, 14, all(0), () => lozenges(false)], lozenges_down: [14, 130, all(0), () => lozenges(true)],
+  /* a note on the map, and the point with which it shows its place */
+  slip: [650, 304, all(20), T => { const q = p(0, 0, 650, 304); T.part({ box: pad(...q, 4), draw: torn(...q, 23), z: 'on', prof: () => 1.4, m: slip(q) }); }],
+  point: [22, 13, all(0), T => point(T, false)], point_up: [22, 13, all(0), T => point(T, true)],
   ornament: [16, 10, all(0), () => printed(16, 10, g => { lozenge(g, 8, 5, 8, 4.6); g.fill(); })],
 };
 async function makePapers(names) {

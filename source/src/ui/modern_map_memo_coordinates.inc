@@ -46,6 +46,7 @@ static void draw_memo_menu(SDL_FRect anchor)
     if(!memo_menu_open || memo_edit>=0)return;
     const char* click=tr("Par clic","By click");
     const char* coords=tr("Par coordonnées","By coordinates");
+    if(game_papers_sheet){button_overflow_hint[0]=0;draw_memo_choices(anchor,click,coords);return;}
     float width=fmaxf(anchor.w,ceilf(button_text_bounds(BUTTON_FONT,coords).w)+48);
     SDL_FRect menu={fminf(anchor.x,canvas_w-width-12),anchor.y+anchor.h+4,width,116};
     hud_panel(menu);button_overflow_hint[0]=0;

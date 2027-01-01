@@ -36,6 +36,7 @@ static bool waitable;
 static bool SDL_RenderClipEnabled(void* r){return false;}
 static void SDL_GetRenderClipRect(void* r,SDL_Rect* rect){*rect=(SDL_Rect){0};}
 static void SDL_SetRenderClipRect(void* r,SDL_Rect* rect){}
+static bool SDL_GetRectIntersection(const SDL_Rect* a,const SDL_Rect* b,SDL_Rect* rect){return true;}
 static void SDL_GetRenderDrawBlendMode(void* r,SDL_BlendMode* b){*b=0;}
 static void SDL_SetRenderDrawBlendMode(void* r,SDL_BlendMode b){}
 static void fill(SDL_FRect r,SDL_Color c){assert(c.r==0 && c.g==0 && c.b==0 && c.a==255);}

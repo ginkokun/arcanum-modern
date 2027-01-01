@@ -118,6 +118,7 @@ static bool map_bitmap_draw(const ModernMap* map,SDL_FRect dest,float scale)
     SDL_Rect saved_clip;bool clipped=SDL_RenderClipEnabled(renderer);
     SDL_GetRenderClipRect(renderer,&saved_clip);
     SDL_Rect clip={(int)dest.x,(int)dest.y,(int)dest.w,(int)dest.h};
+    if(clipped)SDL_GetRectIntersection(&clip,&saved_clip,&clip);
     SDL_SetRenderClipRect(renderer,&clip);
     fill(dest,(SDL_Color){0,0,0,255});
     SDL_BlendMode blend;SDL_GetRenderDrawBlendMode(renderer,&blend);

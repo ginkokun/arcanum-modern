@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the painted spells, skills, schematics, sleep, fate, amounts and what one reads with the windows they replace.
+"""Compare the painted spells, skills, schematics, sleep, fate, amounts, maps and what one reads with the windows they replace.
 
 check.py SDL_INCLUDE_FOLDER. probe.c opens them with the game's own drawing code, once
 with the pictures of tools/game-fittings and tools/game-papers and once without them,
@@ -15,6 +15,7 @@ An explanation ends in dots only where the former window lost its end as well. A
 of the direction pad leads where it led before.
 What one reads is read from the first page to the last: every word is there, in order,
 and one never has to turn more often than before. The note of a lesson covers none of it.
+What lies over a map, a slip, a list or an explanation, hides nothing that could be read before.
 """
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -34,6 +35,14 @@ ARROWS = ('540', '541')
 # What turns a page or scrolls a letter.
 TURNS = ('991', '992')
 READING = ('letter', 'book', 'news', 'telegram', 'plaque')
+MAPS = ('map', 'note')
+# The names of the two maps, the rows of the list of notes, and what an HD map is made with.
+VIEWS, LISTED, HD = ('741', '742'), ('2190', '2195'), '751'
+MARKS = [str(action) for action in range(2200, 2264)]
+# A slip or a list lies over the marks on the map in these.
+game.COVERED += ('map-town', 'map-town-place', 'map-town-pad', 'map-list', 'map-list-pad', 'map-world', 'map-world-list-pad', 'map-continent', 'map-lesson', 'map-lesson-pad')
+# While a note is written the left stick moves nothing: its sign is not there.
+MOVES = 'pan déplacer'
 # Not in pairs: the lines beside these arrows are longer than those of a card, which the inventory's test counts.
 game.CARD_ARROWS = ('540', None, '541', None)
 HOOKS = {**game.HOOKS, 'modern_work_windows.inc': (
@@ -49,13 +58,27 @@ HOOKS = {**game.HOOKS, 'modern_work_windows.inc': (
         ('static void written_piece_tinted(int paper, SDL_FRect r, SDL_Color tint)\n{\n',
          'static void written_piece_tinted(int paper, SDL_FRect r, SDL_Color tint)\n{\n    probe_paper(paper, r);\n'),
         ('static void written_covers(SDL_FRect r)\n{\n', 'static void written_covers(SDL_FRect r)\n{\n    probe_paper(PAPER_BOOK, r);\n'),
-        ('    const float step = (r.w - 2 * end) / count;\n', '    const float step = (r.w - 2 * end) / count;\n    probe_leather(r, step + 2 * end);\n'))}
+        ('    const float step = (r.w - 2 * end) / count;\n', '    const float step = (r.w - 2 * end) / count;\n    probe_leather(r, step + 2 * end);\n')),
+    # What was drawn before a slip, a list or an explanation lies under it, and all of the map under a note.
+    'modern_map_window.inc': (
+        game.before('    written_piece(PAPER_SLIP, tip);\n', '    probe_cover(tip);\n'),
+        game.before('    hud_slip(slip);\n', '    probe_cover(slip);\n')),
+    'modern_map_memo_coordinates.inc': (
+        game.before('    hud_panel(menu);button_overflow_hint[0]=0;\n', '    probe_cover(menu);\n'),),
+    'modern_map_cache.inc': (
+        game.within('static bool map_cache_prepare(const ModernMap* map)\n{\n', '    if(probe_map())return probe_map_ready();\n'),
+        game.within('static bool map_cache_draw(const ModernMap* map,SDL_FRect dest,float scale)\n{\n', '    if(probe_map())return true;\n')),
+    'modern_panels.inc': (
+        *game.HOOKS['modern_panels.inc'],
+        game.before('        if(painted)hud_slip(tip);else hud_panel(tip);\n', '        probe_help(tip);\n'),
+        game.before('    hud_panel(tip);\n    menu_paragraph(label,', '    probe_cover(tip);\n'),
+        game.within('    if(memo_edit<0)return;\n    fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,155});\n', '    printf("R\\n");\n'))}
 # The windows are drawn on these screens too: large letters on a small screen are the hardest.
 SCREENS = (*menu.SCREENS, '1280x800:125:125', '1280x800:150:150', '1920x1080:150:150', '1280x1024:100:100', '1280x800:150:75')
 # How far the brass of a piece reaches in from its edge, and out of it, in units of the canvas.
 BRASS = {'P': (4.9, 0), 'A': (3.8, 0), 'SLOT': (3.8, 0), 'STRIP': (3.8, 0), 'TRAY': (4.4, 0), 'WELL': (4.4, 0), 'SLATE': (4.4, 0), 'FIELD': (3.4, 0),
          'TITLE': (4.9, 0), 'SKILL': (10.4, 0), 'SIGN': (0, 2.5), 'PAPER': (0, 0), 'LAMP': (0, 0), 'CLOCK': (23, 0), 'CASE': (11, 0),
-         'PAD': (4.4, 0), 'PLAQUE': (21.2, 0), 'BOOK': (17.5, 0), 'HOLDER': (0, 0)}
+         'PAD': (4.4, 0), 'PLAQUE': (21.2, 0), 'BOOK': (17.5, 0), 'HOLDER': (0, 0), 'BOX': (11, 0), 'SLIP': (2.5, 0)}
 FRAMES_APART, CLEAR = 2, 4
 # The ring is 3 units wide, on the edge of its control.
 RING = 1.5
@@ -80,10 +103,24 @@ def reading(window):
 
 def framed(window):
     """The small box of an amount is one piece of the sheet, and the case of that window."""
+    window.hidden = max([slip[4] for slip in window.slips], default=0)
+    window.slips = [(slip[:4], 'SLIP') for slip in window.slips]
     for face in [face for face in window.faces if face[1] == 'BOX']:
         window.faces.remove(face)
         if window.name.startswith('amount'):
             window.pictures.append((face[0], '/' + game.BOARD))
+
+
+def renamed(old, new):
+    """The heading of a map was the name of the half that is lit now, and a map that is ready
+    says so without a button around it."""
+    places = {action: rect for rect, _, action in old.controls}
+    if new.name.startswith('map'):
+        names = {text for rect, text in old.texts if any(menu.outside(rect, places[view]) < 1 for view in VIEWS)}
+        old.texts = [(rect, text) for rect, text in old.texts if rect[1] + rect[3] > places[VIEWS[0]][1] or not (text in names or any(name in text for name in names))]
+    for rect, on, action in new.controls:
+        if action == HD and on == '0' and any(menu.outside(place, rect) < 1 for place, _ in new.texts):
+            new.faces.append((rect, '-'))
 
 
 def misplaced(old, new):
@@ -125,6 +162,9 @@ def crowded(window):
             frames.append((rect, kind))
     for i, first in enumerate(frames):
         for second in frames[i + 1:]:
+            # A slip lies over the marks of the map that are in its way.
+            if any(menu.near(second[0], slip[0], 1) for slip in window.slips):
+                continue
             apart = max(room(grown(place, BRASS[kind][1]), other) for (place, kind), other in ((first, second), (second, first)))
             if apart < FRAMES_APART - .1:
                 yield f'{first[1]} {first[0]} and {second[1]} {second[0]} are {apart:.1f} apart'
@@ -133,17 +173,23 @@ def crowded(window):
             if -menu.overlap(rect, legs) < FRAMES_APART - .1:
                 yield f'{what} {rect} is {-menu.overlap(rect, legs):.1f} from a steel corner'
     for rect, text in window.texts:
-        # The number of a quick slot stands in its corner.
-        if rect[2] <= 1 or not text.strip() or text.isdigit():
+        # The number of a quick slot stands in its corner, and the star of a note in its small mark.
+        if rect[2] <= 1 or not text.strip() or text.isdigit() or text == '*':
             continue
-        for frame in frames:
+        for frame in [slip for slip in window.slips if menu.outside(rect, slip[0]) < 1] or frames:
             if frame[1] != 'PAPER' and room(rect, frame) < CLEAR - .1:
                 yield f'"{text}" is {room(rect, frame):.1f} from the brass of {frame[1]}'
     for rect, _, action in window.controls:
         # A button's own brass is what lights up. An arrow is a little lower than its place.
         if any(kind in 'PA' and menu.near(rect, place, 5) for place, kind in frames):
             continue
-        for place, kind in frames:
+        # So is that of a half of a strip, and the paper one writes on.
+        if any(kind in ('STRIP', 'PAPER') and menu.outside(rect, place) < 1 and abs(rect[3] - place[3]) < 1 for place, kind in frames):
+            continue
+        slips = [slip for slip in window.slips if menu.overlap(rect, slip[0]) > 0]
+        if slips and action not in LISTED:
+            continue
+        for place, kind in slips or frames:
             # The cells of the field reach to its frame: there the ring lies on the frame itself.
             if kind == 'FIELD' and menu.outside(rect, place) <= 0:
                 continue
@@ -172,6 +218,9 @@ def strayed(old, new):
         beyond = (there[side] + there[side + 2] / 2 - here[side] - here[side + 2] / 2) * (1 if way in ('right', 'down') else -1)
         # Where nothing lies that way, the former window went to whatever was nearest.
         if beyond <= 8 or side == 0 and min(here[1] + here[3], there[1] + there[3]) <= max(here[1], there[1]):
+            continue
+        # From a note on the map to the nearest button of the row.
+        if side == 1 and action in MARKS and abs(there[1] - places[reached][1]) < 8:
             continue
         if side == 1 and abs(there[1] - places[reached][1]) < 8 and any(int(target) in kind and int(reached) in kind for kind in KINDS):
             continue
@@ -240,12 +289,7 @@ def unread(old, new):
         if (read := max(places)) < len(whole):
             yield f'{look}lacks "{whole[read:read + 40]}" after "{whole[max(0, read - 40):read]}"'
     if lesson(new):
-        # The note of three rows lies at the bottom: the window gets lower, and turning is all right.
-        top = new.canvas[3] - 5 - 3 * 27 * int(new.screen.split(':')[1]) / 100 - 16
-        for rect, what in (*new.read[2], *((rect, f'control {action}') for rect, _, action in new.controls)):
-            if rect[1] + rect[3] > top:
-                yield f'has "{what}" under the note of a lesson'
-        return
+        return # the window is lower, and turning is all right
     if new.read[0] > old.read[0]:
         yield f'has to be turned {new.read[0]} times, not {old.read[0]}'
     if not new.name.startswith('letter') and spare(new) > spare(old):
@@ -275,6 +319,14 @@ def lesson(window):
     return 'lesson' in window.name
 
 
+def noted(window):
+    """What lies under the note of a lesson, which has three rows here and lies at the bottom."""
+    top = window.canvas[3] - 5 - 3 * 27 * int(window.screen.split(':')[1]) / 100 - 16
+    for rect, what in (*window.texts, *window.read[2], *((rect, f'control {action}') for rect, _, action in window.controls)):
+        if rect[1] + rect[3] > top:
+            yield f'has "{what}" under the note of a lesson'
+
+
 def turned(old, new):
     """With fewer pages the last one comes sooner, and a letter without a second one has no arrows."""
     now = {action: on for _, on, action in new.controls}
@@ -297,6 +349,8 @@ def gone(old, new):
     """A description can be scrolled, silent() has the explanations that end in dots, and
     a word may stand on another page."""
     rest = game.words([(None, text) for _, _, text in (*new.cut, *new.dots)] + [(None, text) for _, text in new.read[2]])
+    if new.name == 'note-pad':
+        rest |= game.words([(None, MOVES), (None, menu.longer('[LS]: pan · LT / RT: zoom'))])
     # Where there are no spaces, a row is one word. unread() has looked for all of them.
     whole = ''.join(new.read[1].split()).lower()
     return [word for word in every_gone(old, new) if word not in rest and word not in whole]
@@ -308,12 +362,12 @@ game.gone = gone
 def steps(output):
     """The lines that tests/menu_windows does not know: the ways of the direction pad, the
     explanations that end in dots and the slip with their whole text, the pieces that are
-    drawn out, and all the pages of what one reads."""
-    found, rest, pages = [], [], None
+    drawn out, all the pages of what one reads, and what lies over a map."""
+    found, rest, pages, start = [], [], None, 0
     for line in output.splitlines():
         kind, *values = line.split('\t')
         if kind == 'W':
-            found.append(({}, [], [], [], [0, '', [], 0]))
+            found.append(({}, [], [], [], [0, '', [], 0], []))
         if kind == 'Y':
             pages, drawn = [], 0
         elif kind == 'Q':
@@ -330,9 +384,15 @@ def steps(output):
                 found[-1][2].append(f'draws piece {values[0]} out {values[1]} times')
             continue
         if kind == 'R':
-            for lines in found[-1][1:4]:
+            for lines in (*found[-1][1:4], found[-1][5]):
                 lines.clear()
-        if kind == 'M':
+        if kind in ('R', 'W'):
+            start = len(rest)
+        if kind == 'V':
+            slip = tuple(map(float, values[:4]))
+            found[-1][5].append((*slip, float(values[4])))
+            rest[start:] = [text for text in rest[start:] if text[0] not in 'TSC' or menu.overlap(tuple(map(float, text.split('\t')[1:5])), slip) <= 0]
+        elif kind == 'M':
             found[-1][0][values[0], values[1]] = values[2]
         elif kind == 'E':
             found[-1][1].append((tuple(map(float, values[:4])), *values[4:]))
@@ -376,22 +436,27 @@ def main():
                 made = own(draw(language, screens[:1], without, game.SLIP))
                 if made != own(former)[:len(made)]:
                     said.append(f'{language}: without {without} the windows are not the former ones')
-            # Without the papers only what one reads is as before.
-            for made, old, new in zip(*(output.split('W\t')[1:] for output in (draw(language, screens[:1], PAPERS), former, painted))):
-                name = made.split('\t')[0]
-                if made != (old if name.split('-')[0] in READING else new):
+            # Without the papers only what one reads and the maps are as before, which had no slips.
+            for alone, both, old, new in zip(*(output.split('W\t')[1:] for output in (draw(language, screens[:1], PAPERS), draw(language, screens[:1], PAPERS, game.SLIP), former, painted))):
+                name = alone.split('\t')[0]
+                if (both != old) if name.split('-')[0] in (*READING, *MAPS) else (alone != new):
                     said.append(f'{language}: without {PAPERS} {name} is not as it should be')
             (steps_before, former), (steps_after, painted) = steps(former), steps(painted)
             (before, asked), (after, asked_too) = menu.windows(former), menu.windows(painted)
             for window, taken in zip([*before, *after], [*steps_before, *steps_after]):
-                window.steps, window.dots, window.stretched, window.slip, window.read = taken
+                window.steps, window.dots, window.stretched, window.slip, window.read, window.slips = taken
                 framed(window)
                 assert window.steps or not any(on == '1' for _, on, _ in window.controls), window.name
             said += [f'{language}: {text}' for text in {**asked, **asked_too}]
             assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
             for old, new in zip(before, after):
+                if new.name.split('-')[0] in MAPS:
+                    renamed(old, new)
                 faults = ['has pictures of the new look without its sheet'] if any('/game-' in name for _, name in old.pictures) else []
                 faults += [*misplaced(old, new), *crowded(new), *(() if lesson(new) else strayed(old, new)), *shrunk(old, new), *silent(old, new), *astray(new), *new.stretched]
+                faults += noted(new) if lesson(new) else ()
+                if new.hidden > old.hidden:
+                    faults.append(f'hides {new.hidden:.0f} units of the map under the explanation of the route, not {old.hidden:.0f}')
                 if reading(new):
                     faults += unread(old, new)
                     turned(old, new)
@@ -409,7 +474,7 @@ def main():
     said = [text for _, texts in results for text in texts]
     for text in said[:400]:
         print(text)
-    assert count > 900
+    assert count > 1200
     if said:
         raise SystemExit(f'{len(said)} faults in {count} windows')
     print(f'PASS: {count} windows keep what the former ones had, clear of the brass')

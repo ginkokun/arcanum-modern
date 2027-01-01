@@ -20,7 +20,7 @@ spec.loader.exec_module(windows)
 
 # What one page makes; the first takes longest. The order on the sheet is that of all lists.
 WORK = (("book",), ("sheet",), ("plaque",), ("pad", "holder_left", "holder_right", "holder_low_left", "holder_low_right",
-        "stitch", "stitch_down", "fold", "lozenges", "lozenges_down", "ornament"))
+        "stitch", "stitch_down", "fold", "slip", "point", "point_up", "lozenges", "lozenges_down", "ornament"))
 # Its table of places, under the names of this sheet.
 NAMES = (("PIECE_", "PAPER_"), ("GAME_PIECES_", "GAME_PAPERS_"), ("game_pieces", "game_papers"), ("game-pieces", "game-papers"),
          ("tools/game-windows", "tools/game-papers"))

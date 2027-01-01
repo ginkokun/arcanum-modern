@@ -54,11 +54,11 @@ static void work_piece(int fitting, SDL_FRect rect)
     work_piece_tinted(fitting, rect, (SDL_Color) { 255, 255, 255, 255 });
 }
 
-/* Spells and skills, sleep, schematics, the points of fate, and what one reads. */
+/* The map, spells and skills, sleep, schematics, the points of fate, and what one reads. */
 static bool work_window_shown(void)
 {
     const int panel = native_panel();
-    return panel == 9 ? game_papers_sheet != NULL : game_fittings_sheet && panel >= 5 && panel <= 8;
+    return panel == 9 || panel == 3 ? game_papers_sheet != NULL : game_fittings_sheet && panel >= 5 && panel <= 8;
 }
 
 /* The amount of a thing to take, over the inventory. */
@@ -106,16 +106,24 @@ static SDL_FRect work_written_box(void)
     return work_box(fminf(kind == WRITTEN_TYPE_BOOK || kind == WRITTEN_TYPE_NEWSPAPER ? 1350 : 1020, canvas_w - 28), canvas_h - 16 - note);
 }
 
+/* A little higher than before, with its lower buttons where they were and room for the signs of
+ * the controller above it. Over the note of a lesson it gets lower from below. */
+static SDL_FRect work_map_box(void)
+{
+    const float width = fminf(1440, canvas_w - 28), top = (canvas_h - 826) / 2, high = (canvas_h + 833.3f) / 2 - top;
+    return (SDL_FRect) { (canvas_w - width) / 2, top, width, tutorial_note_height > 0 ? fminf(high, canvas_h - top - 13 - tutorial_note_height) : high };
+}
+
 /* The world stays in view behind the window, darker and without the bars. Behind the
- * schematics, and behind a letter opened in the inventory, the engine still paints the
+ * schematics and the map, and behind a letter opened in the inventory, the engine still paints the
  * window of 2001, as game_window_over_world() has it for the inventory: where that would
  * look out from under the case, nothing is seen. */
 static bool work_window_over_world(void)
 {
     const int panel = native_panel();
     if (mainmenu_ui_is_active()) return false;
-    if (panel != 7 && (panel != 9 || !inven_ui_is_created())) return true;
-    SDL_FRect box = panel == 7 ? work_schematic_box() : work_written_box();
+    if (panel != 7 && panel != 3 && (panel != 9 || !inven_ui_is_created())) return true;
+    SDL_FRect box = panel == 7 ? work_schematic_box() : panel == 3 ? work_map_box() : work_written_box();
     return game_hides_former(box.w, canvas_h / 2 - box.y);
 }
 
@@ -265,7 +273,10 @@ static void work_tips_place(SDL_FRect wood, bool center, SDL_FRect box)
     }
     work_tips_above = width > wood.w;
     if (!work_tips_above) work_tips = (SDL_FRect) { wood.x + (wood.w - width) / (center ? 2 : 1), wood.y + (wood.h - height) / 2, width, height };
-    else work_tips = (SDL_FRect) { fmaxf(12, (canvas_w - width) / 2), fmaxf(4, (box.y - height) / 2), width, height };
+    else {
+        height = fminf(height, fmaxf(28, box.y - 9)); /* the letters need less than their row */
+        work_tips = (SDL_FRect) { fmaxf(12, (canvas_w - width) / 2), fmaxf(0, (box.y - height) / 2), width, height };
+    }
     work_tips.x = floorf(work_tips.x);
     work_tips.y = floorf(work_tips.y);
 }
