@@ -33,6 +33,7 @@ static void hover_hold_set(int64_t object)
     hover_hold.object=object;hover_hold.fresh=true;hover_hold.behind=false;hover_hold.approached=0;
     if(object)hover_hold.id=obj_get_id(object);
 }
+static SDL_FRect combat_points_rect(void);
 static SDL_FRect combat_row_rect(void);
 
 static float hover_panel_distance(void)
