@@ -131,6 +131,12 @@ typedef struct SkillInvocation {
     int result_chance;
     int result_roll;
     int result_armor_penalty;
+    /* Percentage points behind each PENALTY flag. Display only, never read by a roll. */
+    int strength_penalty;
+    int distance_penalty;
+    int cover_penalty;
+    int light_penalty;
+    int injury_penalty;
 } SkillInvocation;
 
 extern const char* basic_skill_lookup_keys_tbl[BASIC_SKILL_COUNT];

@@ -158,7 +158,7 @@ static void draw_party(void)
         party_plate(pc,hr,2730,hero_selected,game_text(hname),-1,-1);
         int hp=object_hp_current(pc),max=object_hp_max(pc);
         int ft=critter_fatigue_current(pc),ftmax=critter_fatigue_max(pc);
-        if(inside(hr,mouse_x,mouse_y) && !party_menu_obj){
+        if(inside(hr,mouse_x,mouse_y) && !party_menu_obj && pc!=tactical_aimed){
             button_overflow_hint[0]=0;
             char detail[1200];
             snprintf(detail,sizeof(detail),"%s  ·  %s : %d / %d  ·  %s : %d / %d  ·  %s",
@@ -178,7 +178,7 @@ static void draw_party(void)
         party_plate(obj,r,1800+index,selected,game_text(name),exploration?2600+index:-1,has_points?2800+index:-1);
         int hp=object_hp_current(obj),max=object_hp_max(obj);
         int ft=critter_fatigue_current(obj),ftmax=critter_fatigue_max(obj);
-        if(inside(r,mouse_x,mouse_y) && !party_menu_obj){
+        if(inside(r,mouse_x,mouse_y) && !party_menu_obj && obj!=tactical_aimed){
             /* This complete description also covers truncated names/values. */
             button_overflow_hint[0]=0;
             char detail[1200];snprintf(detail,sizeof(detail),"%s  ·  %s : %d / %d  ·  %s : %d / %d%s%s",game_text(name),character_text(106),hp,max,character_text(107),ft,ftmax,exploration?"  ·  ":"",!exploration?"":modern_party_detached(obj)?tr("Détaché — cliquer / pour regrouper","Ungrouped — click / to group"):tr("Groupé — cliquer = pour détacher","Grouped — click = to ungroup"));
@@ -224,6 +224,18 @@ static void party_control_portrait(int64_t obj)
     if(changed && actor)location_origin_set(obj_field_int64_get(actor,OBJ_F_LOCATION));
 }
 
+/* A portrait stands for its figure: same choice, same refusals. */
+static void party_target_portrait(int64_t obj)
+{
+    if(tactical_active() && !combat_input_ready(combat_input_actor()))return;
+    TargetDescriptor td;target_descriptor_set_obj(&td,obj);sub_54EA80(&td);
+}
+static bool party_targeting(void)
+{
+    int mode=intgame_mode_get();
+    return mode==INTGAME_MODE_SPELL || mode==INTGAME_MODE_SKILL || mode==INTGAME_MODE_ITEM;
+}
+
 /* Keyboard selection: the next controllable party member in portrait order, wrapping
  * through the hero (slot 0). Exploration only. */
 static void party_cycle(int direction)
@@ -258,6 +270,8 @@ static bool party_action(int action)
         int64_t pc=player_get_local_pc_obj();
         if(tactical_active() && intgame_mode_get()==INTGAME_MODE_MAIN && pc){
             if(!combat_shared_turn_select(pc))tactical_camera_focus(pc,false);
+        } else if(pc && obj_handle_is_valid(pc) && party_targeting()){
+            party_target_portrait(pc);
         } else {
             party_control_portrait(0);
         }
@@ -290,8 +304,7 @@ static bool party_action(int action)
         party_control_portrait(obj);
         return true;
     }
-    if(tactical_active() && !combat_input_ready(combat_input_actor()))return true;
-    TargetDescriptor td;target_descriptor_set_obj(&td,obj);sub_54EA80(&td);
+    party_target_portrait(obj);
     return true;
 }
 static int64_t party_button_object(int action)
@@ -300,6 +313,14 @@ static int64_t party_button_object(int action)
     if(action>=2600 && action<2600+party_count)return party_members[action-2600];
     if(action>=2800 && action<2800+party_count)return party_members[action-2800];
     return party_menu_obj;
+}
+
+/* Whoever a click on the portrait under the pointer would target. */
+static int64_t party_aimed(void)
+{
+    if(modern_gamepad_pointer_parked() || !party_targeting() || party_menu_obj || !party_region(mouse_x,mouse_y))return OBJ_HANDLE_NULL;
+    int action=hit(mouse_x,mouse_y);
+    return action==2730?player_get_local_pc_obj():action>=1800 && action<1928?party_button_object(action):OBJ_HANDLE_NULL;
 }
 
 static void party_open_commands(int64_t obj,float y)

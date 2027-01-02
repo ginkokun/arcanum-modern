@@ -6,6 +6,7 @@ The live-game check additionally covers a held Escape across several frames.
 """
 from pathlib import Path
 import os
+import shlex
 import subprocess
 import tempfile
 
@@ -26,6 +27,7 @@ static int gamepad;
 static bool pad_owns_pointer;
 static bool modern_pad_event(int* pad,const SDL_Event* event) {(void)pad;(void)event;return false;}
 static void hotbar_event(const SDL_Event* event) {(void)event;}
+static void world_button_press(const SDL_Event* event,bool consumed) {(void)event;(void)consumed;}
 static bool ui_visible;
 static bool movie_playing;
 static bool tig_movie_is_playing(void) { return movie_playing; }
@@ -86,6 +88,6 @@ with tempfile.TemporaryDirectory(prefix="arcanum-key-test-") as directory:
     code = Path(directory) / "test.c"
     binary = Path(directory) / "test"
     code.write_text(harness)
-    subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-Wall", "-Wextra",
+    subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c17", "-Wall", "-Wextra",
                     "-Werror", str(code), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

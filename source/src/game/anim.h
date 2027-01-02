@@ -57,9 +57,12 @@ extern AnimGoalNode* anim_goal_nodes[];
 bool anim_preview_route_segment(int64_t obj, int64_t from, int64_t to);
 bool anim_preview_from_tile(int64_t obj, int64_t from, int64_t to, AnimPath* path);
 bool anim_preview_path(int64_t obj, int64_t to, bool adjacent, AnimPath* path);
+/* Whether an attack starts from where the attacker stands, without a route. */
+bool attack_in_range(int64_t source_obj, int64_t target_obj);
 bool anim_preview_full_path(int64_t obj, int64_t to, int64_t attack_target, AnimPath* path);
 bool anim_has_interaction_path(int64_t target);
 bool anim_preview_interaction_path(int64_t actor, int64_t target, AnimPath* path);
+bool anim_quote_interaction_path(int64_t actor, int64_t target, AnimPath* path);
 
 bool anim_init(GameInitInfo* init_info);
 void anim_exit(void);

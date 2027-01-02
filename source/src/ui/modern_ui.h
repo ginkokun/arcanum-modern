@@ -34,6 +34,11 @@ bool modern_ui_decode_legacy_resource_text(TigTextEncoding encoding, const char*
 void modern_combat_sync(void);
 bool modern_combat_input_blocked(void);
 void modern_combat_log(int64_t object, const char* text);
+void modern_combat_damage(int64_t target, int health, int fatigue, int poison);
+void modern_combat_log_reset(void);
+/* Lines spoken to the local player, and the answers chosen. */
+void modern_conversation_begin(void);
+void modern_conversation_line(int64_t speaker,const char* raw,const char* full,bool answer);
 void modern_combat_event(int64_t attacker,int64_t target,const char* raw);
 void modern_combat_rejected(int64_t actor,int64_t target,int reason,int required);
 int modern_spell_selected(void);
@@ -149,11 +154,23 @@ void modern_intgame_gamepad_hover(int x,int y);
 void modern_intgame_gamepad_combat(void);
 const char* modern_intgame_text(int number);
 int modern_intgame_icon(int slot);
+/* Same order as the native penalty symbols in intgame.c. */
+enum {MODERN_HIT_STRENGTH,MODERN_HIT_RANGE,MODERN_HIT_DISTANCE,MODERN_HIT_COVER,MODERN_HIT_LIGHT,
+    MODERN_HIT_INJURY,MODERN_HIT_BLOCKED,MODERN_HIT_INTERFERENCE,MODERN_HIT_COUNT};
 typedef struct ModernDetails {
     int count, icon, portrait;
     bool empty_container;
     int bar_count,bar_values[2],bar_kinds[2],bar_lines[2];
     int extra_count,extra_icons[4];
+    /* Set only for an attack target: the native bullseye and its symbols. */
+    struct ModernHit {
+        bool shown,aims,dark_sight,magic_weapon;
+        int64_t actor;
+        int location,chance,aim,armor,count;
+        int strength,minimum_strength,distance,range,clear_distance,interference;
+        unsigned int injuries;
+        struct {int kind,icon,amount;} penalties[8];
+    } hit;
     char title[2000];
     char lines[20][2000];
 } ModernDetails;
@@ -162,6 +179,13 @@ void modern_examine_end(void);
 void modern_inventory_details(int64_t pc,int64_t object,int kind,ModernDetails* details);
 const ModernDetails* modern_hover_details(void);
 int64_t modern_portrait_target(void);
+int64_t modern_combat_subject(void);
+/* Whether the fight is described in the central panel. */
+bool modern_combat_panel(void);
+int64_t modern_hover_hold(int64_t picked);
+int64_t modern_hover_target(void);
+int modern_aim_choice(int64_t target);
+int64_t modern_click_character(int x,int y);
 void modern_map_pan(int dx,int dy);
 int modern_fate_count(void);
 const char* modern_fate_text(int index);

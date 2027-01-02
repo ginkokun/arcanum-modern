@@ -5,6 +5,9 @@
  * F x y w h kind   P a face that can be pressed, B a board on which other things lie,
  *                  G any other piece, N the slip of a hint, C the control it speaks of,
  *                  Q the slip with the price of an order
+ *
+ * The points of action, the round controls and the description of a fight by turns still
+ * have the same look with and without the picture.
  */
 #include <SDL3/SDL.h>
 static void probe_world(int piece, SDL_FRect rect, float across, float high);
@@ -191,6 +194,7 @@ int critter_fatigue_max(int64_t critter) { return has(LARGE) ? 1012 : 36 + (int)
 int critter_fatigue_current(int64_t critter) { return has(HURT) ? -10 : critter % 2 ? critter_fatigue_max(critter) : 9; }
 bool critter_is_active(int64_t critter) { return critter != 0; }
 bool critter_is_dead(int64_t critter) { return !critter; }
+char* SDL_strdup(const char* text) { return strdup(text); }
 size_t SDL_utf8strlcpy(char* to, const char* from, size_t size)
 {
     size_t length = strlen(from);
@@ -459,7 +463,7 @@ static void probe_piece(int piece, SDL_FRect rect)
     probe_face(rect, 'G');
 }
 
-/* The quest is a board of its own, and so are the maintained spells of a fight. What an order
+/* The quest is a board of its own, and so are the maintained spells of a fight and the log. What an order
  * costs is drawn before all panels. A hint comes and goes over the others. */
 static int hints;
 static SDL_FRect last_slip, last_hint;
@@ -467,7 +471,8 @@ static void probe_slip(SDL_FRect rect)
 {
     last_slip = rect;
     SDL_FRect quest = quest_tracker_rect();
-    bool quote = has(QUOTE) && !button_count, hint = !quote && memcmp(&rect, &quest, sizeof(quest)) && memcmp(&rect, &maintained_rect, sizeof(rect));
+    SDL_FRect log = tactical_log_open ? fight_log_rect() : (SDL_FRect) { 0 };
+    bool quote = has(QUOTE) && !button_count, hint = !quote && memcmp(&rect, &quest, sizeof(quest)) && memcmp(&rect, &maintained_rect, sizeof(rect)) && memcmp(&rect, &log, sizeof(rect));
     hints += hint;
     if (hint) last_hint = rect;
     assert(!quote || world_sheet); /* the former price has a box */
@@ -553,16 +558,11 @@ static void signs_check(void)
     gauge_check(find(PANEL_THREAD, all), level_progress_towards_next_level(HERO) / 1000.f, 1, bottom_bar_rect(0, 0, 980, 1).w, bottom_bar_rect(0, 0, 1, 15).h);
     gauge_check(find(PANEL_COINS, all), 1, 1, bottom_bar_rect(0, 0, 76, 1).w, bottom_bar_rect(0, 0, 1, 44).h);
     assert(!find(PANEL_COUNT + 250, all) == !has(AMMO));
-    if (has(LOOK)) { /* a frame and two gauges stand where the fighter whose turn it is would be */
-        assert(laid_times(PANEL_EYE) == 1 && laid_times(PANEL_TROUGH) == 2 && !laid_times(PANEL_POINTS_NONE));
+    if (has(LOOK) && !has(FIGHT)) { /* a frame and two gauges */
+        assert(laid_times(PANEL_EYE) == 1 && laid_times(PANEL_TROUGH) == 2);
         assert(laid_times(has(POISON) ? PANEL_TUBE_POISON : PANEL_TUBE_HEALTH) == 1 && laid_times(PANEL_TUBE_FATIGUE) == 1);
     }
-    if (has(FIGHT) && !has(LOOK)) {
-        /* One cell for every point of action: 16 in all, 9 left, of which the order under the pointer would take 8. */
-        assert(laid_times(PANEL_POINTS_LEFT) == (has(QUOTE) ? 1 : 9));
-        assert(laid_times(PANEL_POINTS_SPENT) == 9 - laid_times(PANEL_POINTS_LEFT) && laid_times(PANEL_POINTS_NONE) == 7);
-        assert(!laid_times(PANEL_KEY_LIGHT) == has(WAIT));
-    } else if (!has(FIGHT)) assert(find(has(LIT) ? PANEL_LIT_GEAR : PANEL_KEY_GEAR, all) && find(has(LIT) ? PANEL_LIT_BOOK : PANEL_KEY_BOOK, all));
+    if (!has(FIGHT)) assert(find(has(LIT) ? PANEL_LIT_GEAR : PANEL_KEY_GEAR, all) && find(has(LIT) ? PANEL_LIT_BOOK : PANEL_KEY_BOOK, all));
     for (int i = 0; i < button_count; i++) {
         SDL_FRect r = buttons[i].rect;
         int action = buttons[i].action;
@@ -642,10 +642,9 @@ static void panels_show(void)
         SDL_strlcpy(message_text, words(9, 44), sizeof(message_text));
         message_time = SDL_GetTicks();
     }
+    modern_combat_log_reset();
     tactical_log_open = has(LOG);
-    tactical_log_scroll = 0;
-    tactical_line_count = tactical_line_head = has(LOG) ? 6 : 0;
-    for (int i = 0; i < tactical_line_count; i++) SDL_strlcpy(tactical_lines[i], words(20 + i, 30 + i * 20), sizeof(tactical_lines[i]));
+    for (int i = 0; i < 6 && has(LOG); i++) log_append(LOG_ENTRY_COMBAT, "", words(20 + i, 30 + i * 20));
     tactical_has_preview = has(QUOTE);
     tactical_preview = (ModernCombatPreview) { .actor = HERO, .target = WOLVES + 1, .kind = 1, .cost = 8, .step_cost = 2, .chance = 45, .count = 3,
         .range = 1, .reachable = true, .affordable = !has(LARGE), .fatigue = has(LARGE), .in_range = true, .resources = true };

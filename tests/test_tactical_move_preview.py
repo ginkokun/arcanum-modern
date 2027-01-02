@@ -6,7 +6,7 @@ import os, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
 anim = (root / 'source/src/game/anim.c').read_text()
 intgame = (root / 'source/src/ui/intgame.c').read_text()
-combat_ui = (root / 'source/src/ui/modern_combat.inc').read_text()
+combat_ui = (root / 'source/src/ui/modern_combat_panel.inc').read_text()
 
 
 def fn(source, signature):
@@ -87,7 +87,7 @@ int main(void)
 
 assert 'p->reachable = anim_preview_full_path(p->actor, p->location, p->target, &path);' in intgame, \
     'the tactical preview must quote the full route'
-assert 'if(!p->reachable)SDL_strlcpy(line,action,sizeof(line));' in combat_ui, \
+assert 'if((refused && !reason) || (!refused && p->cost<=0)' in combat_ui and 'if(!refused)snprintf(text' in combat_ui, \
     'a blocked preview must not quote a cost'
 
 with tempfile.TemporaryDirectory(prefix='arcanum-move-preview-') as d:

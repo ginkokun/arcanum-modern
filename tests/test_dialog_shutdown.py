@@ -242,6 +242,13 @@ static void sub_5679C0(DialogUiEntry* entry);
 static void dialog_ui_speech_stop(void);
 """
 
+LOG_STUBS = r"""
+static int dialog_ui_talking;
+static uint64_t dialog_reply_logged[MAX_ENTRIES];
+static void modern_conversation_begin(void) {}
+static void modern_conversation_line(int64_t speaker_obj, const char* raw, const char* full, bool answer) {}
+"""
+
 INTERCEPT = r"""
 /* The old invalid call is observable without invoking any invalid memory write. */
 void dialog_unload(int slot)
@@ -411,7 +418,7 @@ def lifecycle_source(sources):
     ui_exits = exit_table(game_ui, {"TB-UI": "test_tb_exit", "Dialog-UI": "test_ui_exit"}, "\n};")
     game_exits = exit_table(game, {"Map": "test_map_exit", "Dialog": "test_dialog_exit"}, "\n};")
     return "\n".join([
-        PREAMBLE, data, UI_STUBS, INTERCEPT,
+        PREAMBLE, data, LOG_STUBS, function(ui, "dialog_ui_log_reply"), UI_STUBS, INTERCEPT,
         functions(intgame, "intgame_dialog_begin", "intgame_dialog_end"),
         functions(ui, "dialog_ui_init", "dialog_ui_exit", "dialog_ui_is_in_dialog",
                   "sub_567420", "dialog_ui_start_dialog", "dialog_ui_close", "dialog_ui_end_dialog", "sub_5679C0",

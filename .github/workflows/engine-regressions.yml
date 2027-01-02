@@ -143,9 +143,11 @@ jobs:
           python3 tests/test_critical_ui.py
           python3 tests/test_ce_spell_cost.py
           python3 tests/test_combat_click.py
+          python3 tests/test_combat_cost_quote.py
           python3 tests/test_combat_overlap.py
           python3 tests/test_combat_occupancy.py
           python3 tests/test_combat_hover.py
+          python3 tests/test_hit_target.py
           python3 tests/test_backstab.py
           python3 tests/test_dodge.py
           python3 tests/test_gamepad_target.py
@@ -219,9 +221,20 @@ jobs:
           python3 tests/test_background_item_search.py
           python3 tests/test_sheet_labels.py
           python3 tests/test_sheet_navigation.py
-      - name: Check compact tactical log caption
+      - name: Check the combat bar and labels that must fit
         if: ${{ !cancelled() }}
-        run: python3 tests/test_tactical_log_label.py
+        run: |
+          python3 tests/test_tactical_log_label.py
+          python3 tests/test_combat_log_panel.py
+          python3 tests/test_conversation_log.py
+          python3 tests/test_combat_bar.py
+          python3 tests/test_label_fit.py
+          python3 tests/test_combat_panel.py
+      - name: Check the combat mode toggles and End turn button
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tests/test_combat_toggles.py
+          python3 tests/test_end_turn_button.py
       - name: Check that the tactical move preview quotes the whole route
         if: ${{ !cancelled() }}
         run: python3 tests/test_tactical_move_preview.py
@@ -388,6 +401,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 tests/test_party_hotkeys.py
+          python3 tests/test_portrait_spell_target.py
           python3 tests/test_binding_drag.py
           python3 tests/test_quickslot_hints.py
       - name: Check inventory controls, filters, merchant offers and unavailable icons

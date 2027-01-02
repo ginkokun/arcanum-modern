@@ -29,7 +29,7 @@ outside = outside[:outside.index("pointer_outside=false;") + 23]
 tick = function(combat, "static void tactical_tick(void)")
 assert "portrait_target_reset();" in tick[:tick.index("enabled=true;")]
 assert tick.index("tactical_count=combat_turn_order") < tick.index("tactical_page=i/10;") < tick.index("tactical_camera_tick();") < tick.index("portrait_target_tick();") < tick.index("SDL_GetTicks()-tactical_preview_time>=80")
-preview = tick[tick.index("(gamepad.active?"):]
+preview = tick[tick.index("(tactical_aimed?"):]
 preview = preview[:preview.index(";")]
 over_hud = function(combat, "static bool tactical_preview_over_hud(void)")
 draw = function(combat, "static void draw_tactical_preview(void)")
@@ -40,7 +40,7 @@ pad = (ui / "modern_gamepad_ui.inc").read_text(encoding="utf-8")
 assert "if(!target)target=pad_locked_portrait();" in hud
 pad_tick = function(pad, "static void pad_ui_tick(void)")
 assert pad_tick.index("pad_portrait_action(hit(mouse_x,mouse_y),true)") < pad_tick.index("modern_intgame_gamepad_combat();")
-assert "if(pressed&PAD_BUTTON(modern_pad_confirm(&gamepad)))pad_world_activate();" in pad_tick
+assert "if(!resizing && (pressed&PAD_BUTTON(modern_pad_confirm(&gamepad))))pad_world_activate();" in pad_tick
 intgame = (ui / "intgame.c").read_text(encoding="utf-8")
 for name in ("void sub_551910(TigMessage* msg)", "void sub_553A70(TigMessage* msg)"):
     hover = function(intgame, name)
@@ -95,6 +95,7 @@ static bool ai_shitlist_has(int64_t o,int64_t pc){assert(pc==HERO);return a[o].g
 static bool health_actor_revealed(int64_t o){return !a[o].hidden;}
 static bool health_actor_visible(int64_t o,TigRect* r){*r=(TigRect){1,1,9,9};return !a[o].hidden && !a[o].offscreen;}
 static bool tactical_active(void){return turns;}
+static bool combat_panel_active(void){return turns;}
 static bool mainmenu_ui_is_active(void){return menu_open;}
 static int native_panel(void){return panel_open;}
 static int64_t combat_input_actor(void){return input;}
@@ -102,6 +103,9 @@ static bool combat_input_ready(int64_t o){return ready && !tactical_camera.movin
 static int intgame_mode_get(void){return mode;}
 static bool tactical_region(float x,float y){(void)x;return y<76;}
 static bool hud_region(float x,float y){return tactical_region(x,y);}
+static int64_t combat_panel_held(void){return 0;} /* Covered by test_hit_target.py. */
+static Uint32 world_buttons,hud_buttons;
+#define SDL_BUTTON_MASK(b) (1u<<((b)-1))
 static void combat_log_engagement(int64_t o,int64_t t,const char* s){assert(o==(input?input:HERO) && t);snprintf(logged,sizeof(logged),"%s",s);logs++;}
 static void sub_54EA80(TargetDescriptor* t){assert(!t->is_loc);ordered=t->obj;orders++;}
 static int64_t tactical_order_actor(int i){return i>=0 && i<tactical_count && obj_handle_is_valid(order[i])?order[i]:0;}
@@ -113,6 +117,7 @@ static int hotbar_offset(void){return 0;}
 static void menu_button_sound(int x,int y){(void)x;(void)y;assert(0);}
 static int64_t pad_target;
 static ObjectID pad_target_id;
+static int64_t pad_front_target(int64_t o){(void)o;return 0;}
 static bool modern_gamepad_pointer_parked(void){return gamepad.active && (!pad_cursor_mode || pad_radial);}
 """ + function(pad,"static bool pad_target_valid(int64_t actor)") + function(pad,"static bool pad_target_locked(void)") + function(pad,"static int64_t pad_locked_portrait(void)") + r"""
 static bool combat_shared_turn_select(int64_t o){if(o!=ALLY)return false;shared++;return true;}
@@ -125,6 +130,7 @@ static void SDL_RenderLines(void* r,const SDL_FPoint* p,int n){(void)r;
  for(int i=0;i<n;i++)assert(fabsf(p[i].x-400)<=64 && fabsf(p[i].y-300)<=34);rings++;}
 static void pad_draw_silhouette(int64_t o,TigRect r,float x,float y,SDL_Color c){(void)r;(void)x;(void)y;assert(c.r>200);silhouette=o;outlines++;}
 
+static int64_t tactical_aimed; /* No party portrait here. */
 static int64_t under=-1; /* -1: nothing a click would act on, 0: ground. */
 static bool modern_combat_preview(ModernCombatPreview* p){p->target=under;return under>=0;}
 static bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t t){(void)x;(void)y;p->target=t;return true;}

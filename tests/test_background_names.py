@@ -124,6 +124,8 @@ static SDL_Texture* rgba_texture(int w,int h,Uint32* data)
 }
 static void SDL_DestroyTexture(SDL_Texture* texture){(void)texture;}
 static bool SDL_RenderClipEnabled(int r){(void)r;return false;}
+static void SDL_GetRenderScale(int r,float* x,float* y){(void)r;*x=*y=1;}
+static void SDL_SetRenderScale(int r,float x,float y){(void)r;(void)x;(void)y;}
 static void SDL_GetRenderClipRect(int r,SDL_Rect* c){(void)r;*c=(SDL_Rect){0};}
 static void SDL_SetRenderClipRect(int r,const SDL_Rect* c){(void)r;(void)c;}
 static void SDL_GetRectIntersection(const SDL_Rect* a,const SDL_Rect* b,SDL_Rect* c)

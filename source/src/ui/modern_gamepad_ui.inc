@@ -508,6 +508,16 @@ static int64_t pad_locked_portrait(void)
     return pad_target_locked() ? pad_target : OBJ_HANDLE_NULL;
 }
 
+/* In a fight the pointer leaves from the target chosen with R3, not from
+ * wherever it was before: the way to the panel is then always the same. */
+static void pad_pointer_from_target(void)
+{
+    TigRect rect;
+    if(!combat_panel_active() || !pad_target_locked() || !health_actor_visible(pad_target,&rect))return;
+    mouse_x=SDL_clamp((rect.x+rect.width/2.0f)*canvas_w/hrp_iso_window_width_get(),0,canvas_w-1);
+    mouse_y=SDL_clamp((rect.y+rect.height/2.0f)*canvas_h/hrp_iso_window_height_get(),0,canvas_h-1);
+}
+
 static void pad_cycle_target(void)
 {
     int64_t actor=combat_input_actor();if(!actor)return;
@@ -548,10 +558,17 @@ static void pad_cycle_target(void)
     modern_pad_log("target-cycle",count,count?next:-1);
 }
 
+static int64_t pad_front_target(int64_t actor);
 static bool pad_combat_preview(ModernCombatPreview* preview)
 {
     int64_t portrait=modern_portrait_target();
     if(portrait)return modern_combat_preview_at(preview,0,0,portrait);
+    int64_t actor=combat_input_actor();
+    /* Without a pointer or a chosen target, Confirm acts on what is just ahead. */
+    if(!pad_cursor_mode && !pad_target_valid(actor) && intgame_mode_get()==INTGAME_MODE_MAIN) {
+        int64_t ahead=pad_front_target(actor);
+        return ahead && modern_combat_preview_at(preview,0,0,ahead);
+    }
     return modern_combat_preview_at(preview,(int)(mouse_x*hrp_iso_window_width_get()/canvas_w),
         (int)(mouse_y*hrp_iso_window_height_get()/canvas_h),pad_target_valid(combat_input_actor())?pad_target:0);
 }
@@ -869,6 +886,8 @@ static void pad_ui_tick(void)
         if(pad_binding.type){modern_pad_log("bind-open",screen,pad_binding.type);modern_pad_barrier(&gamepad);return;}
     }
     if(!modal && pad_world_ready()) {
+        bool resizing=fight_log_drag_controller(pad_cursor_mode && (pressed&PAD_BUTTON(modern_pad_confirm(&gamepad))),
+            (gamepad.held&PAD_BUTTON(modern_pad_confirm(&gamepad)))!=0);
         if(!pad_radial && (pressed&(PAD_BUTTON(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)|PAD_BUTTON(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)))) {
             pad_menu_radial=(pressed&PAD_BUTTON(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER))!=0;
             pad_radial=true;pad_radial_slot=-1;pad_radial_actor=combat_input_actor();pad_radial_offset=0;
@@ -896,7 +915,7 @@ static void pad_ui_tick(void)
             pad_cursor_mode=false;
             if(!combat_critter_is_combat_mode_active(combat_input_actor()))pad_target=0;
         }
-        if(pressed&PAD_BUTTON(modern_pad_confirm(&gamepad)))pad_world_activate();
+        if(!resizing && (pressed&PAD_BUTTON(modern_pad_confirm(&gamepad))))pad_world_activate();
         tactical_pressed_actor=combat_input_actor();
         if(pressed&PAD_BUTTON(SDL_GAMEPAD_BUTTON_WEST))pending_action=tactical_active()?1104:2;
         if(pressed&PAD_BUTTON(SDL_GAMEPAD_BUTTON_BACK))pending_action=0;
@@ -984,6 +1003,7 @@ static void pad_ui_tick(void)
         && !(gamepad.held&PAD_BUTTON(SDL_GAMEPAD_BUTTON_RIGHT_STICK)))pad_target_stick_blocked=false;
     /* A question has one ring for its answers and no second choice beside it. */
     if(!pad_target_stick_blocked && !asking_world && gamepad.right.length>0.05f) {
+        pad_pointer_from_target();
         pad_cursor_mode=true;pad_target=0;
         mouse_x=SDL_clamp(mouse_x+gamepad.right.x*seconds*800*gamepad.cursor_speed/100,0,canvas_w-1);
         mouse_y=SDL_clamp(mouse_y+gamepad.right.y*seconds*800*gamepad.cursor_speed/100,0,canvas_h-1);
@@ -1055,6 +1075,7 @@ static void pad_draw_silhouette(int64_t obj, TigRect rect, float sx, float sy, S
 {
     const int pad = 2;
     SDL_FRect fallback = {rect.x * sx - 3, rect.y * sy - 3, rect.width * sx + 6, rect.height * sy + 6};
+    if(fight_log_covers(fallback))return;
     if(rect.width <= 0 || rect.height <= 0 || rect.width > 512 || rect.height > 512) {
         outline(fallback, tint);
         return;
@@ -1568,6 +1589,18 @@ static void game_focus(SDL_FRect r, SDL_FRect cell)
     }
 }
 
+/* The tactical maintained-spells panel occupies y=82..146. */
+static float pad_hints_top(void)
+{
+    return tactical_active()?154:top_bar_rect(0,0,0,TOP_BAR_SOURCE_HEIGHT).h+8;
+}
+
+/* Where the two rows of hints over the world end, or 0 without a controller. */
+static float pad_hints_bottom(void)
+{
+    return gamepad.active && gamepad.enabled && gamepad.device?pad_hints_top()+76:0;
+}
+
 static void pad_draw(void)
 {
     SDL_FRect tips=pad_tips_over;
@@ -1668,11 +1701,11 @@ static void pad_draw(void)
         pad_tips_lay(row,true);
         return;
     }
-    /* The tactical maintained-spells panel occupies y=82..146. */
-    PadTipsPlace place={tactical_active()?154.2f:top_bar_rect(0,0,0,TOP_BAR_SOURCE_HEIGHT).h+9.2f,12,canvas_w-11.7f,0};
+    PadTipsPlace place={pad_hints_top()+(tactical_active()?.2f:1.2f),12,canvas_w-11.7f,0};
     if(party_visible())place.left=party_player_rect().x+party_player_rect().w+6.5f;
     if(quest_tracker_shown())place.right=quest_tracker_rect().x-6.7f;
     tips=pad_tips_lay(place,false);
-    if(combat && SDL_HasRectIntersectionFloat(&selection,&tips))place.top=selection.y+selection.h+6;
+    if(combat && SDL_HasRectIntersectionFloat(&selection,&tips)
+        && !fight_log_covers((SDL_FRect){tips.x,selection.y+selection.h+6,tips.w,tips.h}))place.top=selection.y+selection.h+6;
     pad_tips_over=pad_tips_lay(place,true);
 }

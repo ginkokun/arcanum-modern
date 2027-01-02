@@ -57,16 +57,17 @@ static SDL_FRect bottom_bar_message_rect(void)
 }
 
 /* Counters must never truncate, including negative HP and large amounts. */
-static void bottom_bar_number(const char* label,SDL_FRect r)
+static void hud_number(const char* label,SDL_FRect r,SDL_Color color)
 {
     SDL_FRect ink=button_text_bounds(0,label);
     float scale=fminf(1,fminf(r.w/fmaxf(1,ink.w),r.h/fmaxf(1,ink.h)));
     float sx,sy;SDL_GetRenderScale(renderer,&sx,&sy);
     SDL_SetRenderScale(renderer,sx*scale,sy*scale);
     text_draw(0,label,(r.x+(r.w-ink.w*scale)/2)/scale-ink.x,
-        (r.y+(r.h-ink.h*scale)/2)/scale-ink.y,GOLD);
+        (r.y+(r.h-ink.h*scale)/2)/scale-ink.y,color);
     SDL_SetRenderScale(renderer,sx,sy);
 }
+static void bottom_bar_number(const char* label,SDL_FRect r) {hud_number(label,r,GOLD);}
 
 /* The liquid is a picture of a full flask, of which the lower part is shown; over it lie
  * its surface and the glass with the lamp in it. */
@@ -168,6 +169,7 @@ static void bottom_bar_vitals(int64_t vitals)
     bottom_bar_resource(critter_fatigue_current(vitals),critter_fatigue_max(vitals),true);
 }
 
+static float fight_log_top(void);
 static const ModernDetails* bottom_hover_detail(void)
 {
     if(journal || native_panel() || (hud_region(mouse_x,mouse_y) && !modern_portrait_target()))return NULL;
@@ -187,7 +189,7 @@ static SDL_FRect bottom_hover_overflow(SDL_FRect content,const ModernDetails* de
     content.w=fminf(canvas_w-80,720);
     content.x=(canvas_w-content.w)/2;
     content.h=fmaxf(60,needed);
-    content.y=bottom_bar_rect(0,0,0,0).y-content.h-26;
+    content.y=fight_log_top()-content.h-26;
     return (SDL_FRect){content.x-12,content.y-10,content.w+24,content.h+20};
 }
 
@@ -280,6 +282,27 @@ static bool draw_bottom_hover(SDL_FRect content)
     return true;
 }
 
+/* An opponent's turn must not reveal what it carries. */
+static int64_t bottom_bar_ammo_owner(int64_t actor)
+{
+    int64_t hero=player_get_local_pc_obj();
+    return actor && player_is_local_pc_obj(critter_pc_leader_get(actor))?actor:hero;
+}
+
+static void bottom_bar_ammo(int64_t owner,bool combat)
+{
+    int64_t weapon=item_wield_get(owner,ITEM_INV_LOC_WEAPON);
+    if(weapon==OBJ_HANDLE_NULL)return;
+    int type=item_weapon_ammo_type(weapon);
+    if(type==10000)return;
+    /* In combat the character buttons take the row below the purse, and the
+     * round recess on the right is free: icon above, count below. */
+    if(type>=0 && type<TIG_ART_AMMO_TYPE_COUNT)
+        draw_art(250+type,combat?bottom_bar_rect(1808,283,66,42):bottom_bar_rect(170,285,56,40),true);
+    char ammo[32];snprintf(ammo,sizeof(ammo),"%d",item_ammo_quantity_get(owner,type));
+    bottom_bar_number(ammo,combat?bottom_bar_rect(1798,328,86,32):bottom_bar_rect(230,280,185,51));
+}
+
 static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect content);
 static void draw_combat_mode_button(SDL_FRect content,bool turn_based);
 
@@ -306,7 +329,7 @@ static void world_icon(int number, SDL_FRect r)
 
 /* The buttons of the bottom panel, the money and the ammunition. A fight closes the last
  * round button with a cover and has two keys at the left. */
-static void draw_bottom_bar_pieces(int64_t pc,bool available,bool combat,int ammo_type)
+static void draw_bottom_bar_pieces(int64_t purse,int64_t owner,bool available,bool combat,int ammo_type)
 {
     bottom_bar_round(PANEL_FACE_FIGHT,293,98.8f,bottom_bar_rect(226,36,134,136),combat?1103:7,available);
     bottom_bar_round(PANEL_FACE_SKILLS,1847,97.6f,bottom_bar_rect(1774,36,134,136),5,available);
@@ -321,18 +344,20 @@ static void draw_bottom_bar_pieces(int64_t pc,bool available,bool combat,int amm
     /* With a weapon that needs ammunition: a second window in peace, one for both in a fight. */
     bool ammo=ammo_type>=0;
     if(ammo)world_piece(combat?PANEL_PURSE_TALL:PANEL_PURSE,combat?bottom_bar_rect(153,176,279,102):bottom_bar_rect(153,271,279,77));
-    char value[32];snprintf(value,sizeof(value),"%d",item_gold_get(pc));
+    char value[32];snprintf(value,sizeof(value),"%d",item_gold_get(purse));
     world_piece(PANEL_COINS,bottom_bar_rect(165,combat && ammo?184:195,76.4f,44.6f));
     world_number(0,value,combat && ammo?bottom_bar_rect(245,187,175,49):bottom_bar_rect(245,195,175,51),GAME_GOLD);
     if(!ammo)return;
-    snprintf(value,sizeof(value),"%d",item_ammo_quantity_get(pc,ammo_type));
+    snprintf(value,sizeof(value),"%d",item_ammo_quantity_get(owner,ammo_type));
     world_icon(250+ammo_type,combat?bottom_bar_rect(179,237,42,30):bottom_bar_rect(172,290,56,40));
     world_number(0,value,combat?bottom_bar_rect(245,234,175,30):bottom_bar_rect(245,284,175,51),GAME_GOLD);
 }
 
 static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals)
 {
-    int64_t weapon=item_wield_get(pc,ITEM_INV_LOC_WEAPON);
+    /* During turns the purse is the hero's, whoever is acting. */
+    int64_t purse=combat?player_get_local_pc_obj():pc,owner=combat?bottom_bar_ammo_owner(pc):pc;
+    int64_t weapon=item_wield_get(owner,ITEM_INV_LOC_WEAPON);
     int ammo_type=weapon!=OBJ_HANDLE_NULL?item_weapon_ammo_type(weapon):-1;
     if(ammo_type>=TIG_ART_AMMO_TYPE_COUNT)ammo_type=-1;
     if(world_sheet)world_piece(PANEL_BOTTOM,bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT));
@@ -363,13 +388,13 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals
         text_draw(BUTTON_FONT,key,face.x+4,yy+1,(SDL_Color){0,0,0,255});
         text_draw(BUTTON_FONT,key,face.x+3,yy,GOLD);
     }
-    if(world_sheet)draw_bottom_bar_pieces(pc,available,combat,ammo_type);
+    if(world_sheet)draw_bottom_bar_pieces(purse,owner,available,combat,ammo_type);
     else {
         top_bar_native_button(bottom_bar_rect(226,36,134,136),combat?1103:7,470,true,available);
         top_bar_native_button(bottom_bar_rect(1774,36,134,136),5,472,true,available);
         top_bar_native_button(bottom_bar_rect(1657,138,134,136),6,473,true,available);
         if(combat) {
-            /* The unused recess is decorative; keep both character panels together. */
+            /* This recess holds the ammunition; keep both character panels together. */
             SDL_FRect circle=bottom_bar_rect(1791,275,100,102);
             ellipse(circle.x+circle.w/2,circle.y+circle.h/2,circle.w/2,circle.h/2,(SDL_Color){10,9,7,255});
             top_bar_native_button(bottom_bar_rect(174,294,90,96),1105,modern_intgame_icon(0),false,available);
@@ -377,7 +402,7 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals
         } else top_bar_native_button(bottom_bar_rect(1774,258,134,136),8,471,true,available);
 
         draw_art(474,bottom_bar_rect(163,193,82,62),true);
-        char gold[32];snprintf(gold,sizeof(gold),"%d",item_gold_get(pc));
+        char gold[32];snprintf(gold,sizeof(gold),"%d",item_gold_get(purse));
         bottom_bar_number(gold,bottom_bar_rect(245,198,175,51));
     }
     draw_aptitude_faces(vitals,combat);
@@ -402,11 +427,7 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals
         button_label(0,status,content,true,MUTED);
     }
     /* Ammunition stays visible even while a game message occupies the panel. */
-    if(!world_sheet && ammo_type>=0) {
-        draw_art(250+ammo_type,bottom_bar_rect(170,combat?258:285,combat?42:56,combat?28:40),true);
-        char ammo[32];snprintf(ammo,sizeof(ammo),"%d",item_ammo_quantity_get(pc,ammo_type));
-        bottom_bar_number(ammo,bottom_bar_rect(230,combat?258:280,185,combat?28:51));
-    }
+    if(!world_sheet)bottom_bar_ammo(owner,combat);
     draw_experience_gauge(pc,bottom_bar_rect(547,116,1023,25));
     bottom_bar_vitals(vitals);
 }

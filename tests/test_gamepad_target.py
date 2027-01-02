@@ -9,6 +9,10 @@ root = Path(__file__).resolve().parents[1]
 source = (root / "source/src/ui/modern_gamepad_ui.inc").read_text(encoding="utf-8")
 start = source.index("static void pad_cycle_target(void)\n{")
 cycle = source[start:source.index("\n}", start) + 2]
+start = source.index("static void pad_pointer_from_target(void)\n{")
+leave = source[start:source.index("\n}", start) + 2]
+# Asked while the target is still chosen, before the stick moves the pointer.
+assert "pad_pointer_from_target();\n        pad_cursor_mode=true;pad_target=0;" in source
 
 code = r'''
 #include <assert.h>
@@ -18,7 +22,7 @@ code = r'''
 
 typedef struct ObjectNode { int64_t obj; struct ObjectNode* next; } ObjectNode;
 typedef struct { ObjectNode* head; } ObjectList;
-typedef int TigRect;
+typedef struct { int x,y,width,height; } TigRect;
 enum { HERO=1, ALLY, FIRST, SECOND, THIRD, BYSTANDER, HIDDEN, DEAD };
 static ObjectNode nodes[DEAD];
 static bool turn_based=true, armed=true, active[DEAD+1], attacking[DEAD+1];
@@ -37,13 +41,21 @@ static int tactical_preview_time=100, early, skipped, count, index_in_cycle;
 #define critter_pc_leader_get(obj) ((obj)==ALLY ? HERO : 0)
 #define player_get_local_pc_obj() HERO
 #define critter_is_dead(obj) ((obj)==DEAD)
-#define health_actor_visible(obj,rect) ((obj)!=HIDDEN)
+static bool health_actor_visible(int64_t obj,TigRect* rect) {
+    *rect=(TigRect){obj==THIRD?790:300,100,40,60};return obj!=HIDDEN;
+}
+static bool panel=true;static float mouse_x=10,mouse_y=20,canvas_w=1600,canvas_h=900;
+#define SDL_clamp(v,a,b) ((v)<(a)?(a):(v)>(b)?(b):(v))
+#define combat_panel_active() panel
+#define pad_target_locked() (pad_target!=0 && !pad_cursor_mode)
+#define hrp_iso_window_width_get() 800
+#define hrp_iso_window_height_get() 450
 #define obj_get_id(obj) (obj)
 static void modern_pad_log(const char* event,int context,int action) {
     if (!strcmp(event,"target-turn-inactive")) { early=context; skipped=action; }
     else { assert(!strcmp(event,"target-cycle")); count=context; index_in_cycle=action; }
 }
-''' + cycle + r'''
+''' + cycle + leave + r'''
 int main(void) {
     for (int i=0;i<DEAD;i++) {
         nodes[i].obj=DEAD-i;
@@ -65,6 +77,15 @@ int main(void) {
     pad_cycle_target(); assert(pad_target==SECOND && count==1);
     armed=false;
     pad_cycle_target(); assert(pad_target==THIRD && count==4);
+
+    /* The pointer leaves from the middle of the chosen target, inside the screen. */
+    pad_pointer_from_target(); assert(mouse_x==1599 && mouse_y==260);
+    pad_target=FIRST; pad_pointer_from_target(); assert(mouse_x==640 && mouse_y==260);
+    /* Not without one, once the pointer moves by itself, when it is gone, or outside fights. */
+    mouse_x=10; pad_cursor_mode=true; pad_pointer_from_target(); assert(mouse_x==10);
+    pad_cursor_mode=false; pad_target=HIDDEN; pad_pointer_from_target(); assert(mouse_x==10);
+    pad_target=0; pad_pointer_from_target(); assert(mouse_x==10);
+    pad_target=FIRST; panel=false; pad_pointer_from_target(); assert(mouse_x==10);
 }
 '''
 

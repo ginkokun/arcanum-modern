@@ -309,7 +309,9 @@ and real-time combat. A grouped companion leads the party, including your
 hero, while selected. Outside combat, click `=` to detach or `/` to regroup
 without changing selection. To return to your hero, click their portrait at
 the top left or click the selected companion again. Outside combat, you can
-also right-click the ground. Right-click a familiar’s portrait to give orders
+also right-click the ground. While aiming a spell, skill or item, click a portrait,
+your hero’s included, to target that character. With a controller, point at it with the
+right stick and press **A / Cross**. Right-click a familiar’s portrait to give orders
 or dismiss it permanently.
 
 **Combat** starts in turn-based mode. Use the initiative bar to switch between
@@ -318,12 +320,35 @@ with the mouse or right stick to highlight them and preview the attack cost.
 Click or press **A / Cross** to attack or use the selected spell, skill or item.
 If the enemy is off screen, the first press brings them into view. Right-click
 or press **Y / Triangle** to center the camera without acting.
-**End turn** affects only the
-selected character. Choose **Allies: AI** or **Allies: you** beside the combat
-log. In real time, the other companions act on their own. Press **Space** to
-switch modes. Returning to turn-based combat resumes the round with the same
-initiative order and remaining action points. You control the selected companion
-when their turn comes, even with **Allies: AI** on. Your save remembers both settings.
+**End turn** (the green arrow) affects only the selected character. During turns, two round
+buttons in the panel are lit when on: **manual companions** (off lets the combat AI play them) and
+**turn-based combat** (off is real time, also **Space**). Point at a button to read what
+it does; with a controller, use the right stick and **A / Cross**, or **L3** to end the
+turn. In real time, the other companions act on their own. Returning to turn-based
+combat resumes the round with the same initiative order and remaining action points.
+You control the selected companion when their turn comes, even with manual companions
+off. Your save remembers both settings.
+
+During turns, the bar above the quick slots shows the action points of whoever acts:
+green stays after the action, orange is its cost, red is missing. A cost in brackets
+belongs to an action that is not possible; the panel says why in red.
+Moves, attacks, spells, and using or picking up something in the world show their cost
+first; skills and inventory items do not. With a controller, the cost is that of what
+**A / Cross** would do.
+
+During turns, pointing at an enemy shows your chance to hit on a **bullseye**, with a
+symbol for each condition that lowers it: low strength for the weapon, range,
+distance, cover, light, injuries, a blocked shot, or conflicting magick and
+technology. Move the pointer onto that panel to read what a symbol or the bullseye
+means; **Escape** returns to your character. Choose **Body, Head, Arm or Leg** there to
+aim every attack on that enemy until you choose again or the turn ends. With a controller, point at the
+enemy or select them with R3, move the right stick to the panel and press **A / Cross**.
+
+The **Combat log** shows conversations and fights in the order they happened, while
+exploring and in both kinds of combat. Its button appears above the bar once there is
+something to read. It is not part of a save: it starts empty when a game is loaded.
+Drag its borders to resize it. With a controller, point at the button or a border with the
+right stick and press **A / Cross**; hold it on a border and move the stick to resize.
 
 **Expert AI** is optional in single-player combat. It plans action sequences in
 turn-based mode and reassesses threats between actions in real time. The first launch

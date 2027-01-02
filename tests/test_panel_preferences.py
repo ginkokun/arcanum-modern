@@ -40,6 +40,7 @@ static bool SDL_RenamePath(const char* from, const char* to) { return rename(fro
 static ProgressionRules rules;
 #define modern_progression_rules(defaults) rules
 #define modern_progression_set_rules(value,defaults) (rules=(value))
+static int log_width, log_height;
 static int text_scale, button_scale, game_encoding, inventory_compare_scroll, inventory_filter, stock_first;
 static bool follow_camera, skip_map_generation, skip_hd_offer, settings_loaded;
 static int hd_presets_offered;

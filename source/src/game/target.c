@@ -407,6 +407,11 @@ uint64_t target_last_rejection_get(void)
     return target_last_rejection;
 }
 
+void target_last_rejection_clear(void)
+{
+    target_last_rejection = TGT_NONE;
+}
+
 /**
  * Tests whether the candidate described by `ctx` satisfies all targeting
  * constraints.

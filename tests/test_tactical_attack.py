@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise turn-based attack validation and the UI budget with engine functions."""
+"""Exercise turn-based attack validation, its preview and the UI budget with engine functions."""
 from pathlib import Path
 import os
 import re
@@ -38,6 +38,7 @@ typedef struct {int64_t obj,from,to;int max_rotations;int8_t* rotations;unsigned
 static bool combat_turn_based_active=true,manual=true,wall,blocked,dead;
 static int combat_action_points,advanced,rejected,logged,reason,required,stamina=30,weapon_range=1,steps,drain,limit;
 static int64_t distance;
+static int cover; /* Sum of what shields the target without stopping the shot. */
 static struct {int64_t obj;} active,*dword_5FC240=&active;
 static bool combat_turn_based_is_active(void){return combat_turn_based_active;}
 static bool combat_player_controls(int64_t obj){return obj==1 || (manual && obj==2);}
@@ -66,6 +67,7 @@ static int64_t obj_field_int64_get(int64_t obj,int f){assert(f==OBJ_F_LOCATION);
 #define combat_critter_weapon(a) 10
 static bool weapon_blocked;
 #define modern_weapon_usable(a,w) (!weapon_blocked)
+#define modern_weapon_choice_interrupts(a,t) false
 #define item_weapon_range(w,a) weapon_range
 #define combat_attack_cost(a) 4
 typedef struct {int flags,dam[1];} CombatContext;
@@ -87,7 +89,7 @@ static struct {void (*field_C)(int);} combat_callbacks={ap_updated};
 #define sub_425BF0(p,m) true
 #define path_make(p) (wall ? 0 : steps)
 static int expert_ai_line(int64_t a,int64_t from,int64_t to,int64_t* out){
-    (void)a;*out=wall||(blocked && from==100)?8:0;assert(to==100+distance);return *out?100:0;
+    (void)a;*out=wall||(blocked && from==100)?8:0;assert(to==100+distance);return *out?100:cover;
 }
 #define sub_4ADE00(a,t,b) expert_ai_line(a,100,t,b)
 #define sub_426500(a,t,p,f) (!wall)
@@ -118,11 +120,41 @@ static bool quote(Quote* p){
 start = ui.index('    int steps = p->count', ui.index('bool modern_combat_preview_at('))
 code += ui[start:ui.index('\n}', start)+2]
 code += r'''
+/* The preview's own decision for an attack, up to the search for a route. */
+typedef struct {int64_t actor,target,location;int range,chance;bool in_range,blocked,reachable;} Decision;
+typedef struct {int64_t source,target,item;int skill,hit_loc;unsigned flags;} SkillInvocation;
+enum {HIT_LOC_TORSO,SKILL_THROWING=3,SKILL_INVOCATION_AIM=1,SKILL_INVOCATION_BLOCKED_SHOT=2};
+static bool scenery;
+#define skill_invocation_init(si) memset(si,0,sizeof(*(si)))
+#define sub_4440E0(o,out) (*(out)=(o))
+#define item_weapon_skill(w) 1
+#define intgame_called_shot(...) HIT_LOC_TORSO
+#define intgame_weapon_aims(weapon) true
+#define IS_TECH_SKILL(s) false
+#define GET_TECH_SKILL(s) (s)
+#define GET_BASIC_SKILL(s) (s)
+#define tech_skill_effectiveness(a,s,t) 0
+#define basic_skill_effectiveness(a,s,t) 80
+#define sub_461620(w,a,t) 0
+static int skill_invocation_difficulty(SkillInvocation* si){
+    int64_t blocking;int cost=sub_4ADE00(si->source,100+distance,&blocking);
+    if(blocking)si->flags|=SKILL_INVOCATION_BLOCKED_SHOT;
+    return cost;
+}
+#undef obj_type_is_critter
+#define obj_type_is_critter(t) (!scenery)
+static bool decide(Decision* p,bool* route){
+    bool needs_path=false;int64_t from=100,weapon=10;int target_type=0;(void)target_type;
+'''
+start = ui.index('        int range = weapon ? item_weapon_range(weapon, p->actor) : 1;', ui.index('bool modern_combat_preview_at('))
+code += ui[start:ui.index('    } else if (p->target) {\n', start)]
+code += r'''    *route=needs_path;return p->reachable;
+}
 static Goal goal;
 static AnimRunInfo run;
 static void setup(int actor,int ap,int tiles){
     active.obj=actor; combat_action_points=ap; advanced=rejected=logged=reason=required=0;
-    steps=tiles;distance=tiles+1;wall=blocked=dead=false;manual=true;weapon_range=1;
+    cover=0;scenery=false;steps=tiles;distance=tiles+1;wall=blocked=dead=false;manual=true;weapon_range=1;
     goal=(Goal){0};goal.params[AGDATA_RANGE_DATA].data=1;
     run=(AnimRunInfo){.cur_stack_data=&goal,.flags=0x40};
     run.params[0].obj=actor;run.params[1].obj=9;
@@ -135,6 +167,23 @@ static void check_quote(int actor,int ap,int tiles,int step,int action,bool ok,b
     q.reachable=false;
     assert(quote(&q) && !q.affordable && !q.fatigue);
     assert(combat_action_points==ap && !advanced && !logged && !rejected);
+}
+/* Whatever is in the way, the preview offers an attack exactly when the click starts it. */
+static void agree(void){
+    int accepted=0,refusals=0;
+    for(int range=1;range<=8;range+=7)for(int tiles=0;tiles<=9;tiles+=3)for(int c=0;c<=60;c+=5)for(int way=0;way<6;way++){
+        setup(1,30,tiles);stamina=30;weapon_range=range;cover=c;blocked=way%3==1;wall=way%3==2;scenery=way>=3;
+        Decision d={.actor=1,.target=9,.location=100+distance,.chance=-1};bool route=false;
+        bool offered=decide(&d,&route);
+        if(route)continue; /* The route itself decides, as in the click. */
+        assert(sub_4294A0(&run)==offered);
+        if(!offered && !scenery)assert(d.chance==0);
+        if(offered)accepted++;else refusals++;
+    }
+    assert(accepted && refusals);
+    setup(1,30,3);weapon_range=8;cover=30;
+    Decision d={.actor=1,.target=9,.location=100+distance};bool route;assert(!decide(&d,&route) && d.blocked && d.in_range);
+    cover=0;weapon_range=1;
 }
 static void refused(bool result,int ap,int why){
     assert(!result && !advanced && combat_action_points==ap);
@@ -172,6 +221,7 @@ int main(int argc,char** argv){
         puts("PASS: per-step AP, final charge, running fatigue and unavailable previews");
         return 0;
     }
+    agree();
     for(int actor=1;actor<=2;actor++){
         setup(actor,12,5);weapon_blocked=true;assert(!strike(actor,9));
         assert(!sub_4294A0(&run) && combat_action_points==12 && !advanced);
@@ -199,7 +249,7 @@ int main(int argc,char** argv){
     assert(!sub_4280D0(&run) && advanced==1 && !combat_action_points && !rejected);
     setup(1,12,5);combat_turn_based_active=false;wall=true;
     assert(!sub_4294A0(&run) && !advanced && !logged && !rejected);
-    puts("PASS: rejected attacks preserve player turns, valid approaches, AI and real-time behavior");
+    puts("PASS: rejected attacks preserve player turns, previews agree with clicks, valid approaches, AI and real-time behavior");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-attack-') as folder:

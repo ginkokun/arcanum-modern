@@ -33,7 +33,7 @@ claim = between(pad, "    if(!gamepad.active){pad_radial=false;return;}", "    i
 # The two production branches that leave and enter pointer mode, and the hover
 # call that turns the pointer into the engine's mouse position.
 walk = between(pad, "        if(!tactical_active() && !pad_aiming() && gamepad.left.length>0.1f) {",
-               "        if(pressed&PAD_BUTTON(modern_pad_confirm(&gamepad)))pad_world_activate();")
+               "        if(!resizing && (pressed&PAD_BUTTON(modern_pad_confirm(&gamepad))))pad_world_activate();")
 point = between(pad, "    if(!pad_target_stick_blocked && !asking_world && gamepad.right.length>0.05f) {",
                 "    static bool pad_prev_lt")
 hover = between(pad, "    if(!modal && pad_cursor_mode && !hud_region(mouse_x,mouse_y))", "\n}")
@@ -78,9 +78,11 @@ static float mouse_x=800, mouse_y=450;
 static int direction;
 #define tactical_active() tactical
 #define pad_aiming() aiming
+#define pad_pointer_from_target() ((void)0)
 #define combat_input_actor() 1
 #define combat_critter_is_combat_mode_active(obj) false
 #define hud_region(x,y) false
+#define world_button_press(event,consumed) ((void)(event),(void)(consumed))
 #define modern_combat_input_blocked() false
 #define modern_follow_camera_active() follow
 #define tig_get_active() true

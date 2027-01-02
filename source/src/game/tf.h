@@ -30,6 +30,7 @@ int tf_level_get(void);
 void tf_ping(tig_timestamp_t timestamp);
 void tf_draw(GameDrawInfo* draw_info);
 void tf_add(int64_t obj, int type, const char* str);
+void tf_add_unlogged(int64_t obj, int type, const char* str);
 void tf_notify_moved(int64_t obj, int64_t loc, int offset_x, int offset_y);
 void tf_notify_killed(int64_t obj);
 void tf_remove(int64_t obj);

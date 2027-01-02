@@ -14,7 +14,7 @@ tf = (root / 'source/src/game/tf.c').read_text(encoding='utf-8')
 
 # The floater keeps one path: selection first, the bitmap font only for the
 # text that selection returns, the native face only for what it rejects.
-add = tf[tf.index('void tf_add('):tf.index('\n}\n', tf.index('void tf_add('))]
+add = tf[tf.index('void tf_add_unlogged('):tf.index('\n}\n', tf.index('void tf_add_unlogged('))]
 assert 'modern_ui_bitmap_text(str,' in add
 assert 'tig_font_write(entry->video_buffer, text != NULL ? text : str,' in add
 assert add.index('modern_ui_bitmap_text(') < add.index('modern_ui_floating_text(') < add.index('tig_font_write(')

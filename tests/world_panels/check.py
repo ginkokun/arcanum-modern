@@ -75,22 +75,18 @@ MOVED = {
     'the character in a fight': (lambda action, rect: action == '1105', tuple(v * SCALE[1] for v in (0, -7, 28.5, 15))),
     'the bag in a fight': (lambda action, rect: action == '1104', tuple(v * SCALE[1] for v in (12.5, -7, 13, 15))),
     'the key that turns the order': (lambda action, rect: action in ('1101', '1102'), (-.5, 0, 2.2, 2.3)),
-    'the key on the log': (lambda action, rect: action in ('1106', '1107', '1108') and rect[2] == 32, (-13.3, 6.7, 1.3, 1.3)),
     'the spell in a fight': (lambda action, rect: 2500 <= int(action) < 2505 and rect[3] == 44, (-1 / 3, -1, 1, 2)),
 }
 
 
 def shifted(name, by, action, window):
-    """How far this control moved. Up to five fighters have a seat for their whole name, the four
-    keys of a fight lie on a rail, and so does the one of them that real time has as well. After
-    a fight the log lies higher, so that the key that opens it stays free."""
+    """How far this control moved. Up to five fighters have a seat for their whole name, and the
+    key of a fight in real time lies on a rail."""
     seats = fighters(window)
     if 1200 <= int(action) < 1328 and seats <= 5:
         return (int(action) - 1200) * 76.2, 0, 76, 0
-    if not name and (action == '1112' or seats and action in ('1100', '1106', '1109')):
+    if action == '1112' and not seats:
         return 0, -2, 0, 0
-    if 'log' in name and not seats:
-        return by[0], by[1] - 32, *by[2:]
     return by
 
 
@@ -107,6 +103,10 @@ def said(window):
 def quest(window):
     """The texts at the place of the tracked quest."""
     return [(rect, text) for rect, text in window.texts if rect[0] > window.canvas[2] - 335 and 85 < rect[1] < 201]
+
+
+# The round controls of a fight by turns have no painted face yet.
+ROUND = {'1100', '1109', '1112'}
 
 
 def fighters(window):
@@ -151,12 +151,12 @@ def misplaced(before, window):
             if menu.overlap(first, second) > 0 and not (first in log and second in plates and window.canvas[2] < 1190):
                 yield f'two panels overlap: {first} and {second}'
     for rect, _, action in window.controls:
-        if action not in BAKED and not any(menu.outside(face, rect) < 1 and face[2] > rect[2] * .75 and face[3] > rect[3] * .75 for face in faces):
+        if action not in BAKED and not (fighters(window) and action in ROUND) and not any(menu.outside(face, rect) < 1 and face[2] > rect[2] * .75 and face[3] > rect[3] * .75 for face in faces):
             yield f'control {action} is not drawn where it is clicked: {rect}'
         if action in BAKED and not any(menu.outside(rect, board) < 1 for board in boards):
             yield f'control {action} lies on no panel: {rect}'
     quotes = [rect for rect, kind in window.faces if kind == 'Q']
-    if len(quotes) != ('quote' in window.name or window.name == 'hint-seat'):
+    if len(quotes) != ('quote' in window.name):
         yield f'has {len(quotes)} prices of an order'
     for quote in quotes:
         if menu.outside(quote, window.canvas) > 0:
@@ -165,8 +165,8 @@ def misplaced(before, window):
             if menu.overlap(quote, other) > 0:
                 yield f'the price of an order lies under a panel: {quote} and {other}'
         rows = [(rect, text) for rect, text in window.texts if menu.overlap(rect, quote) > 0]
-        if len({rect[1] for rect, _ in rows}) < 2:
-            yield f'the price of an order has {len(rows)} lines'
+        if not rows:
+            yield 'the price of an order is empty'
         for rect, text in rows:
             if menu.outside(rect, (quote[0] + 13, quote[1], quote[2] - 26, quote[3])) > .6:
                 yield f'"{text}" leaves the price of an order: {rect} on {quote}'

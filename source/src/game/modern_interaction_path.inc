@@ -151,6 +151,13 @@ bool anim_preview_interaction_path(int64_t actor, int64_t target, AnimPath* path
         && anim_plan_interaction(actor, target, anim_interaction_range(target), path, true);
 }
 
+/* The same answer for a quote refreshed while the pointer rests: nothing is logged. */
+bool anim_quote_interaction_path(int64_t actor, int64_t target, AnimPath* path)
+{
+    memset(path, 0, sizeof(*path));
+    return anim_plan_interaction(actor, target, anim_interaction_range(target), path, false);
+}
+
 static bool anim_move_to_interaction(AnimRunInfo* run, int range)
 {
     bool found = anim_plan_interaction(run->params[0].obj, run->params[1].obj, range, &run->path, true);

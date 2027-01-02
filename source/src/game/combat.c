@@ -951,7 +951,7 @@ static void combat_report_attack(CombatContext* combat, int chance, int roll,
     snprintf(diagnostic, sizeof(diagnostic), "chance=%d roll=%d armor=%d dodge_chance=%d dodge_roll=%d dodged=%d aptitude_penalty=%d",
         chance, roll, armor_penalty, dodge_chance, dodge_roll, dodged, aptitude_penalty);
     combat_diagnostic_event("attack", combat, diagnostic, NULL, NULL);
-    if (!combat_turn_based_is_active()) return;
+    if (!combat_turn_based_is_active() && !combat_realtime_active()) return;
     MesFileEntry outcome;
     mes_file_handle_t messages = MES_FILE_HANDLE_INVALID;
     bool hit = (combat->flags & CF_HIT) != 0;
@@ -2123,9 +2123,11 @@ static void combat_dmg_impl(CombatContext* combat)
             }
         }
 
-        if (tf_level_get() != TF_LEVEL_VERBOSE) modern_combat_log(combat->target_obj, str);
+        modern_combat_damage(combat->target_obj, dam,
+            (critter_flags & OCF_FATIGUE_IMMUNE) == 0 ? combat->dam[DAMAGE_TYPE_FATIGUE] : 0,
+            combat->dam[DAMAGE_TYPE_POISON]);
         if (tf_level_get() == TF_LEVEL_VERBOSE && str[0] != '\0') {
-            tf_add(combat->target_obj, tf_type, str);
+            tf_add_unlogged(combat->target_obj, tf_type, str);
         }
 
         int poison = stat_base_get(combat->target_obj, STAT_POISON_LEVEL) + combat->dam[DAMAGE_TYPE_POISON];
@@ -2141,7 +2143,7 @@ static void combat_dmg_impl(CombatContext* combat)
                 "%s %+d",
                 mes_file_entry.str,
                 combat->dam[DAMAGE_TYPE_POISON]);
-            tf_add(combat->target_obj, TF_TYPE_GREEN, str);
+            tf_add_unlogged(combat->target_obj, TF_TYPE_GREEN, str);
         }
 
         if (!modern_compat_get()->no_xp_per_hit
@@ -2223,12 +2225,13 @@ static void combat_dmg_impl(CombatContext* combat)
         }
         object_hp_damage_set(combat->target_obj, hp_dam);
 
+        modern_combat_damage(combat->target_obj, dam, 0, 0);
         if (tf_level_get() == TF_LEVEL_VERBOSE) {
             mes_file_entry.num = 1; // "HT"
             mes_get_msg(combat_mes_file, &mes_file_entry);
 
             snprintf(str, sizeof(str), "%s %d", mes_file_entry.str, dam);
-            tf_add(combat->target_obj, TF_TYPE_WHITE, str);
+            tf_add_unlogged(combat->target_obj, TF_TYPE_WHITE, str);
         }
 
         if (object_hp_current(combat->target_obj) > 0) {
@@ -2373,7 +2376,10 @@ void combat_apply_weapon_wear(CombatContext* combat)
                 mes_file_entry.num = 1; // "HT"
                 mes_get_msg(combat_mes_file, &mes_file_entry);
                 snprintf(str, sizeof(str), "%d %s", dam, mes_file_entry.str);
+                tf_add_unlogged(combat->attacker_obj, TF_TYPE_RED, str);
+                str[0] = '\0';
             }
+            modern_combat_damage(combat->attacker_obj, dam, 0, 0);
 
             // Apply damage to the target.
             object_hp_damage_set(combat->attacker_obj,

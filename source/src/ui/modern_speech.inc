@@ -64,7 +64,8 @@ static int speech_taken(SDL_FRect* taken)
             if (party_menu_obj) taken[count++] = party_menu_rect();
         }
         if (quest_tracker_shown()) taken[count++] = quest_tracker_rect();
-        if (tactical_log_open && !native_panel()) taken[count++] = tactical_log_rect();
+        if (tactical_log_open && !native_panel()) taken[count++] = fight_log_rect();
+        if (combat_points_rect().w > 0) taken[count++] = combat_points_rect();
         if (maintained_rect.w > 0) taken[count++] = maintained_rect;
     }
     if (pad_tips_over.w > 0) taken[count++] = pad_tips_over;
@@ -192,7 +193,7 @@ static void draw_speech(const ModernBubble* bubbles, int count, const SDL_Color*
     const float size = text_scale / 100.0f, sx = canvas_w / hrp_iso_window_width_get(), sy = canvas_h / hrp_iso_window_height_get();
     /* Also while a conversation stops the world. */
     float now = SDL_GetTicks() / 1000.0f, glide = 1 - expf(-20 * fmaxf(0, fminf(.1f, now - last)));
-    SDL_FRect taken[24]; /* eleven of the panels and the plates */
+    SDL_FRect taken[24]; /* twelve of the panels and the plates */
     Speech speech[8];
     last = now;
     for (int i = 0; i < count; i++) {

@@ -42,6 +42,16 @@ int64_t modern_portrait_target(void)
     return obj && portrait_target_hostile(obj,portrait_target_viewer()) && health_actor_revealed(obj)?obj:OBJ_HANDLE_NULL;
 }
 
+/* A portrait, or the target locked with the controller. */
+int64_t modern_combat_subject(void)
+{
+    int64_t portrait=modern_portrait_target();
+    if(portrait || !combat_panel_active())return portrait;
+    int64_t locked=pad_locked_portrait();
+    /* A companion whose portrait a spell or an item is aimed at. */
+    return locked?locked:tactical_aimed;
+}
+
 static bool portrait_settling(void)
 {
     return SDL_GetTicks()<portrait_hover.settled;

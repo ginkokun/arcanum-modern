@@ -195,6 +195,7 @@ code += '\n' + function(written, 'written_ui_parse_classic_page') + '\n'
 
 code += r'''
 #include "game/modern_progression.h"
+static int log_width, log_height;
 static int text_scale,button_scale;
 static bool map_exits_visible;
 static int hd_presets_offered; enum { MODERN_HD_PRESETS = 3 };

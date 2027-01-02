@@ -187,6 +187,7 @@ static void sub_553A70(TigMessage* msg);
 static void intgame_examine_critter(int64_t pc_obj, int64_t critter_obj, char* str);
 static void intgame_message_window_draw_image(tig_window_handle_t window_handle, int num);
 static void sub_554640(int a1, int a2, TigRect* rect, int value);
+static int intgame_hit_chance(int64_t a1, int64_t a2, int64_t weapon_obj, SkillInvocation* skill_invocation, int* interference);
 static void sub_554830(int64_t a1, int64_t a2);
 static void sub_554B00(tig_window_handle_t window_handle, int art_num, int x, int y);
 static int intgame_item_icon_get(int64_t item_obj);
@@ -3157,11 +3158,14 @@ void sub_54EA80(TargetDescriptor* td)
         v1.field_0 = pc_obj;
         v1.field_8 = pc_obj;
         v1.td = td;
+        target_last_rejection_clear();
 
         switch (intgame_mode_get()) {
         case INTGAME_MODE_SPELL:
             if (sub_4F2680(&v1)) {
                 spell_ui_apply(td);
+            } else if (target_last_rejection_get() == 0x100000) {
+                spell_ui_error_target_not_damaged();
             }
             break;
         case INTGAME_MODE_SKILL:
@@ -3172,6 +3176,8 @@ void sub_54EA80(TargetDescriptor* td)
         case INTGAME_MODE_ITEM:
             if (sub_4F2680(&v1)) {
                 item_ui_apply(td);
+            } else if (target_last_rejection_get() == 0x100000) {
+                spell_ui_error_target_not_damaged();
             }
             break;
         default:
@@ -3311,13 +3317,14 @@ static bool intgame_fixed_object_attack_mode(int64_t actor)
     return tig_kb_get_modifier(SDL_KMOD_ALT) && intgame_attack_mode(actor);
 }
 
-/* Original held-key targeting, shared by commands, cursor and hit previews. */
-static int intgame_called_shot(void)
+/* Original held-key targeting, then the choice made in the panel. Shared by
+ * commands, cursor and hit previews. */
+static int intgame_called_shot(int64_t target)
 {
     if (tig_kb_is_key_pressed(SDL_SCANCODE_COMMA)) return HIT_LOC_HEAD;
     if (tig_kb_is_key_pressed(SDL_SCANCODE_PERIOD)) return HIT_LOC_ARM;
     if (tig_kb_is_key_pressed(SDL_SCANCODE_SLASH)) return HIT_LOC_LEG;
-    return HIT_LOC_TORSO;
+    return modern_aim_choice(target);
 }
 
 // 0x54ED30
@@ -3574,7 +3581,7 @@ void sub_54ED30(TargetDescriptor* td)
     }
 
     if (anim == AG_ATTACK || anim == AG_ATTEMPT_ATTACK) {
-        goal_data.params[AGDATA_SCRATCH_VAL3].data = intgame_called_shot();
+        goal_data.params[AGDATA_SCRATCH_VAL3].data = intgame_called_shot(td->obj);
 
         int64_t weapon_obj = item_wield_get(pc_obj, ITEM_INV_LOC_WEAPON);
         if (!modern_weapon_usable(pc_obj, weapon_obj)) {
@@ -3582,7 +3589,6 @@ void sub_54ED30(TargetDescriptor* td)
             if (intgame_firearms_requirement(pc_obj, weapon_obj, text, sizeof(text))) {
                 UiMessage message = { .type = UI_MSG_TYPE_FEEDBACK, .str = text };
                 intgame_message_window_display_msg(&message);
-                modern_combat_event(pc_obj, td->obj, text);
             }
             return;
         }
@@ -4165,7 +4171,7 @@ void intgame_message_window_display_msg(UiMessage* ui_message)
     if (ui_message->type >= UI_MSG_TYPE_POISON
         && ui_message->type <= UI_MSG_TYPE_FEEDBACK) {
         if(!modern_details_capture)modern_ui_message(ui_message->str);
-        if ((ui_message->type == UI_MSG_TYPE_FEEDBACK || ui_message->type == UI_MSG_TYPE_EXCLAMATION) && combat_turn_based_is_active())
+        if ((ui_message->type == UI_MSG_TYPE_FEEDBACK || ui_message->type == UI_MSG_TYPE_EXCLAMATION))
             modern_combat_log(combat_input_actor(), ui_message->str);
     }
     sub_552770(ui_message);
@@ -5302,6 +5308,20 @@ bool sub_552050(int x, int y, TargetDescriptor* td)
     return target_pick_at_screen_xy(x, y, td, intgame_fullscreen);
 }
 
+/* The character a click here would reach, by the rules of that click: during a
+ * fight neither the party nor the dead stop it on its way to the ground. */
+int64_t modern_click_character(int x, int y)
+{
+    TargetDescriptor td;
+
+    if (map_is_clearing_objects() || !sub_5518C0(x, y)) return OBJ_HANDLE_NULL;
+    sub_551F80();
+    if (!target_pick_at_screen_xy_ex(x, y, &td, qword_5C7280, intgame_fullscreen)
+        || td.is_loc
+        || !obj_type_is_critter(obj_field_int32_get(td.obj, OBJ_F_TYPE))) return OBJ_HANDLE_NULL;
+    return td.obj;
+}
+
 // 0x552070
 RotatingWindowType iso_interface_window_get(void)
 {
@@ -6325,7 +6345,7 @@ static void intgame_refresh_cursor_internal(bool force)
         art_num = intgame_mode_cursors[intgame_mode_get()];
         if (art_num == -1) {
             if (have_weapon || (pc_obj != OBJ_HANDLE_NULL && intgame_attack_mode(pc_obj))) {
-                switch (intgame_called_shot()) {
+                switch (intgame_called_shot(modern_hover_target())) {
                 case HIT_LOC_HEAD: art_num = 818; break; // Cursor-Called-Head.ART
                 case HIT_LOC_ARM: art_num = 819; break; // Cursor-Called-Arm.ART
                 case HIT_LOC_LEG: art_num = 820; break; // Cursor-Called-Leg.ART
@@ -6577,7 +6597,17 @@ void intgame_examine_critter(int64_t pc_obj, int64_t critter_obj, char* str)
         && pc_obj != critter_obj
         && combat_critter_is_combat_mode_active(pc_obj)
         && !critter_is_dead(critter_obj)) {
+        /* The modern panel draws its own bullseye from live values: keep these
+         * out of the snapshot, which outlives the fight, and store the portrait. */
+        ModernDetails* capture = modern_details_capture;
+        modern_details_capture = NULL;
         sub_554830(pc_obj, critter_obj);
+        modern_details_capture = capture;
+        if (capture != NULL) {
+            int portrait;
+            if (intgame_examine_portrait(pc_obj, critter_obj, &portrait)) capture->portrait = portrait;
+            else capture->icon = portrait;
+        }
     } else {
         if (is_detecting_alignment) {
             int step = (stat_level_max(critter_obj, STAT_ALIGNMENT) - stat_level_min(critter_obj, STAT_ALIGNMENT)) / 6;
@@ -6867,15 +6897,72 @@ void sub_554640(int a1, int a2, TigRect* rect, int value)
     }
 }
 
+SDL_COMPILE_TIME_ASSERT(modern_hit_kinds, MODERN_HIT_COUNT == (int)INTGAME_PENALTY_COUNT);
+
+/* A grenade lands on the tile: no part of the body is aimed at. */
+static bool intgame_weapon_aims(int64_t weapon)
+{
+    return weapon == OBJ_HANDLE_NULL
+        || obj_field_int32_get(weapon, OBJ_F_TYPE) != OBJ_TYPE_WEAPON
+        || (obj_field_int32_get(weapon, OBJ_F_WEAPON_FLAGS) & OWF_DEFAULT_THROWS) == 0
+        || modern_equipped_throw(weapon)
+        || item_check_remove(weapon);
+}
+
+/* The figure and conditions of the native bullseye. Read-only: no roll, no order.
+ * `interference` receives the points lost to opposed magick and technology. */
+static int intgame_hit_chance(int64_t a1, int64_t a2, int64_t weapon_obj, SkillInvocation* skill_invocation, int* interference)
+{
+    int skill;
+    int effectiveness;
+    int v3;
+
+    *interference = 0;
+
+    skill = item_weapon_skill(weapon_obj);
+    if (IS_TECH_SKILL(skill)) {
+        effectiveness = tech_skill_effectiveness(a1, GET_TECH_SKILL(skill), a2);
+    } else {
+        effectiveness = basic_skill_effectiveness(a1, GET_BASIC_SKILL(skill), a2);
+    }
+
+    skill_invocation_init(skill_invocation);
+    sub_4440E0(a1, &(skill_invocation->source));
+    sub_4440E0(a2, &(skill_invocation->target));
+    sub_4440E0(weapon_obj, &(skill_invocation->item));
+    skill_invocation->skill = skill;
+    skill_invocation->hit_loc = intgame_weapon_aims(weapon_obj) ? intgame_called_shot(a2) : HIT_LOC_TORSO;
+    if (skill_invocation->hit_loc != HIT_LOC_TORSO) skill_invocation->flags |= SKILL_INVOCATION_AIM;
+
+    effectiveness -= skill_invocation_difficulty(skill_invocation);
+
+    if (weapon_obj != OBJ_HANDLE_NULL
+        && skill != SKILL_THROWING) {
+        v3 = sub_461620(weapon_obj, a1, a2);
+        if (v3 > 0) {
+            if (v3 > 20) {
+                skill_invocation->flags |= SKILL_INVOCATION_MAGIC_TECH_PENALTY;
+            }
+            *interference = effectiveness * v3 / 100;
+            effectiveness -= *interference;
+        }
+    }
+
+    if (effectiveness < 0 || (skill_invocation->flags & (SKILL_INVOCATION_BLOCKED_SHOT | SKILL_INVOCATION_PENALTY_RANGE)) != 0) {
+        effectiveness = 0;
+    }
+
+    return effectiveness;
+}
+
 // 0x554830
 void sub_554830(int64_t a1, int64_t a2)
 {
     tig_window_handle_t window_handle;
     int64_t weapon_obj;
-    int skill;
     int effectiveness;
     SkillInvocation skill_invocation;
-    int v3;
+    int interference;
     TigRect rect;
     char str[20];
     int penalty;
@@ -6898,37 +6985,7 @@ void sub_554830(int64_t a1, int64_t a2)
         }
         return;
     }
-    skill = item_weapon_skill(weapon_obj);
-    if (IS_TECH_SKILL(skill)) {
-        effectiveness = tech_skill_effectiveness(a1, GET_TECH_SKILL(skill), a2);
-    } else {
-        effectiveness = basic_skill_effectiveness(a1, GET_BASIC_SKILL(skill), a2);
-    }
-
-    skill_invocation_init(&skill_invocation);
-    sub_4440E0(a1, &(skill_invocation.source));
-    sub_4440E0(a2, &(skill_invocation.target));
-    sub_4440E0(weapon_obj, &(skill_invocation.item));
-    skill_invocation.skill = skill;
-    skill_invocation.hit_loc = intgame_called_shot();
-    if (skill_invocation.hit_loc != HIT_LOC_TORSO) skill_invocation.flags |= SKILL_INVOCATION_AIM;
-
-    effectiveness -= skill_invocation_difficulty(&skill_invocation);
-
-    if (weapon_obj != OBJ_HANDLE_NULL
-        && skill != SKILL_THROWING) {
-        v3 = sub_461620(weapon_obj, a1, a2);
-        if (v3 > 0) {
-            if (v3 > 20) {
-                skill_invocation.flags |= SKILL_INVOCATION_MAGIC_TECH_PENALTY;
-            }
-            effectiveness -= effectiveness * v3 / 100;
-        }
-    }
-
-    if (effectiveness < 0 || (skill_invocation.flags & (SKILL_INVOCATION_BLOCKED_SHOT | SKILL_INVOCATION_PENALTY_RANGE)) != 0) {
-        effectiveness = 0;
-    }
+    effectiveness = intgame_hit_chance(a1, a2, weapon_obj, &skill_invocation, &interference);
 
     if ((skill_invocation.flags & SKILL_INVOCATION_PENALTY_MASK) != 0) {
         rect.x = 215;
@@ -6985,11 +7042,6 @@ void sub_554830(int64_t a1, int64_t a2)
 // 0x554B00
 void sub_554B00(tig_window_handle_t window_handle, int art_num, int x, int y)
 {
-    if(modern_details_capture) {
-        if(art_num!=582 && modern_details_capture->extra_count<4)
-            modern_details_capture->extra_icons[modern_details_capture->extra_count++]=art_num;
-        if(!modern_details_passthrough)return;
-    }
     tig_art_id_t art_id;
     TigArtFrameData art_frame_data;
     TigArtBlitInfo blit_info;
@@ -9179,6 +9231,7 @@ void modern_inventory_details(int64_t pc,int64_t object,int kind,ModernDetails* 
     }
 }
 
+#include "modern_hit_details.inc"
 #include "modern_combat_hover.inc"
 
 const ModernDetails* modern_hover_details(void)
@@ -9250,6 +9303,13 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
         if (!sub_5518C0(x,y)) return false;
         if (!intgame_combat_pick(x,y,&td,TGT_OBJECT|TGT_OBJ_NO_T_WALL|TGT_TILE)) return false;
     }
+    /* An order passes through the party and the dead to what is behind them. */
+    bool through = !target && !td.is_loc && intgame_mode_get() == INTGAME_MODE_MAIN && !tig_kb_get_modifier(SDL_KMOD_ALT)
+        && combat_critter_is_combat_mode_active(player_get_local_pc_obj())
+        && obj_type_is_critter(obj_field_int32_get(td.obj, OBJ_F_TYPE))
+        && (td.obj == p->actor || critter_is_dead(td.obj) || player_is_local_pc_obj(td.obj)
+            || player_is_local_pc_obj(critter_pc_leader_get(td.obj)));
+    if (through && !target_pick_at_screen_xy_ex(x, y, &td, INTGAME_ATTACK_TGT | TGT_TILE, intgame_fullscreen)) return false;
     p->target = td.is_loc ? OBJ_HANDLE_NULL : td.obj;
     if (p->target == p->actor && intgame_mode_get() == INTGAME_MODE_MAIN) return false;
     if (p->target && intgame_mode_get() == INTGAME_MODE_MAIN && !tig_kb_get_modifier(SDL_KMOD_ALT)
@@ -9297,11 +9357,13 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
         p->range = range;
         needs_path = range <= 1 && location_dist(from, p->location) > 1;
         p->in_range = range <= 1 || location_dist(from, p->location) <= range;
+        /* The click's own answer: heavy cover refuses an attack as an obstacle does. */
+        bool refused = !needs_path && p->in_range && !attack_in_range(p->actor, p->target);
         if (obj_type_is_critter(target_type)) {
             SkillInvocation si; skill_invocation_init(&si);
             sub_4440E0(p->actor, &si.source); sub_4440E0(p->target, &si.target); sub_4440E0(weapon, &si.item);
             si.skill = item_weapon_skill(weapon);
-            si.hit_loc = intgame_called_shot();
+            si.hit_loc = intgame_weapon_aims(weapon) ? intgame_called_shot(p->target) : HIT_LOC_TORSO;
             if (si.hit_loc != HIT_LOC_TORSO) si.flags |= SKILL_INVOCATION_AIM;
             int effectiveness = IS_TECH_SKILL(si.skill) ? tech_skill_effectiveness(p->actor, GET_TECH_SKILL(si.skill), p->target)
                 : basic_skill_effectiveness(p->actor, GET_BASIC_SKILL(si.skill), p->target);
@@ -9310,22 +9372,26 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
                 int penalty = sub_461620(weapon, p->actor, p->target);
                 if (penalty > 0) effectiveness -= effectiveness * penalty / 100;
             }
-            p->blocked = (si.flags & SKILL_INVOCATION_BLOCKED_SHOT) != 0;
+            p->blocked = refused || (si.flags & SKILL_INVOCATION_BLOCKED_SHOT) != 0;
             /* The current-position hit chance is only meaningful once in range. */
             if (!needs_path) p->chance = effectiveness < 0 || !p->in_range || p->blocked ? 0 : effectiveness;
-        } else if (range > 1) {
-            int64_t blocking_obj;
-            sub_4ADE00(p->actor, p->location, &blocking_obj);
-            p->blocked = blocking_obj != OBJ_HANDLE_NULL && blocking_obj != p->target;
-        }
+        } else p->blocked = refused;
         p->reachable = p->in_range && !p->blocked;
+    } else if (p->target) {
+        /* Using or picking up: the approach is spent too. */
+        bool item = obj_type_is_item(target_type);
+        if (tig_kb_get_modifier(SDL_KMOD_ALT) || (!item && !anim_has_interaction_path(p->target))) return false;
+        p->kind = 3; p->cost = item ? 1 : 2; p->reachable = true; needs_path = !item || from != p->location;
     } else {
-        if (p->target) return false;
         p->kind = 0; p->reachable = true; needs_path = from != p->location;
     }
     if (needs_path) {
         AnimPath path;
-        p->reachable = anim_preview_full_path(p->actor, p->location, p->target, &path);
+        if (p->kind == 3 && anim_has_interaction_path(p->target))
+            p->reachable = anim_quote_interaction_path(p->actor, p->target, &path);
+        /* An item is picked up from its own tile, not from beside it. */
+        else if (p->kind == 3) p->reachable = anim_preview_full_path(p->actor, p->location, OBJ_HANDLE_NULL, &path);
+        else p->reachable = anim_preview_full_path(p->actor, p->location, p->target, &path);
         if (p->reachable) {
             p->path[p->count++] = from;
             int64_t loc = from;
@@ -9336,6 +9402,7 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
             p->cost += path.max * p->step_cost;
         }
     }
+    if (through && p->location == from) return false;
     int steps = p->count > 0 ? p->count - 1 : 0;
     int action_cost = p->cost - steps * p->step_cost;
     p->fatigue = false;

@@ -2262,6 +2262,12 @@ int skill_difficulty_at(SkillInvocation* skill_invocation, int64_t from)
     // Initialize difficulty with the base modifier from the skill invocation.
     difficulty = skill_invocation->modifier;
 
+    skill_invocation->strength_penalty = 0;
+    skill_invocation->distance_penalty = 0;
+    skill_invocation->cover_penalty = 0;
+    skill_invocation->light_penalty = 0;
+    skill_invocation->injury_penalty = 0;
+
     // Set the target location if a target object is provided.
     if (target_obj != OBJ_HANDLE_NULL) {
         skill_invocation->target_loc = obj_field_int64_get(target_obj, OBJ_F_LOCATION);
@@ -2290,6 +2296,7 @@ int skill_difficulty_at(SkillInvocation* skill_invocation, int64_t from)
         strength_difference = stat_level_get(source_obj, STAT_STRENGTH) - item_weapon_min_strength(item_obj, source_obj);
         if (strength_difference < 0) {
             difficulty += -strength_difference * 5;
+            skill_invocation->strength_penalty = -strength_difference * 5;
             skill_invocation->flags |= SKILL_INVOCATION_PENALTY_MSR;
         }
     }
@@ -2393,6 +2400,7 @@ int skill_difficulty_at(SkillInvocation* skill_invocation, int64_t from)
             int extra_dist = (int)dist - stat_level_get(source_obj, STAT_PERCEPTION) / 2;
             if (extra_dist > 0) {
                 difficulty += 5 * extra_dist;
+                skill_invocation->distance_penalty = 5 * extra_dist;
                 skill_invocation->flags |= SKILL_INVOCATION_PENALTY_PERCEPTION;
             }
         }
@@ -2408,6 +2416,7 @@ int skill_difficulty_at(SkillInvocation* skill_invocation, int64_t from)
         } else if (v2 > 0) {
             // TODO: Unclear.
             difficulty += v2;
+            skill_invocation->cover_penalty = v2;
             skill_invocation->flags |= SKILL_INVOCATION_PENALTY_COVER;
         }
     }
@@ -2472,6 +2481,7 @@ int skill_difficulty_at(SkillInvocation* skill_invocation, int64_t from)
 
             if (penalty > 0) {
                 difficulty += penalty;
+                skill_invocation->light_penalty = penalty;
                 skill_invocation->flags |= SKILL_INVOCATION_PENALTY_LIGHT;
             }
         }
@@ -2481,6 +2491,7 @@ int skill_difficulty_at(SkillInvocation* skill_invocation, int64_t from)
     if ((skill_flags[skill] & SKILL_USE_EYES) != 0
         && (critter_flags & OCF_BLINDED) != 0) {
         difficulty += 30;
+        skill_invocation->injury_penalty += 30;
         skill_invocation->flags |= SKILL_INVOCATION_PENALTY_INJURY;
     }
 
@@ -2488,9 +2499,11 @@ int skill_difficulty_at(SkillInvocation* skill_invocation, int64_t from)
     if ((skill_flags[skill] & SKILL_USE_ARMS) != 0) {
         if ((critter_flags & OCF_CRIPPLED_ARMS_BOTH) != 0) {
             difficulty += 50;
+            skill_invocation->injury_penalty += 50;
             skill_invocation->flags |= SKILL_INVOCATION_PENALTY_INJURY;
         } else if ((critter_flags & OCF_CRIPPLED_ARMS_ONE) != 0) {
             difficulty += 20;
+            skill_invocation->injury_penalty += 20;
             skill_invocation->flags |= SKILL_INVOCATION_PENALTY_INJURY;
         }
     }
@@ -2499,6 +2512,7 @@ int skill_difficulty_at(SkillInvocation* skill_invocation, int64_t from)
     if ((skill_flags[skill] & SKILL_USE_LEGS) != 0) {
         if ((critter_flags & OCF_CRIPPLED_LEGS_BOTH) != 0) {
             difficulty += 30;
+            skill_invocation->injury_penalty += 30;
             skill_invocation->flags |= SKILL_INVOCATION_PENALTY_INJURY;
         }
     }
