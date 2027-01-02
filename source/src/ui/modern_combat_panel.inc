@@ -87,16 +87,16 @@ static const char* combat_reason(void)
     return line;
 }
 
-/* Green stays after the action, orange is its cost, red is missing. The cost
+/* Green stays after the action, orange is what it takes, red is missing. The cost
  * of a refused action is only outlined: nothing will be spent. */
-static void draw_combat_cells(SDL_FRect r,int points,int maximum,int cost,bool refused,bool mine)
+static void draw_combat_cells(SDL_FRect r,int points,int maximum,int cost,int left,bool refused,bool mine)
 {
-    int spent=refused?0:cost,missing=SDL_max(0,spent-points),total=SDL_max(maximum,points+missing);
+    int missing=refused?0:SDL_max(0,cost-points),total=SDL_max(maximum,points+missing);
     int cells=SDL_clamp(total,1,40);
     float w=r.w/cells,gap=cells>24?2:3;
     for(int i=0;i<cells;i++) {
         float point=(i+.5f)*total/cells;
-        SDL_Color color=point<points-spent?POINTS_LEFT:point<points?POINTS_SPENT:point<points+missing?POINTS_MISSING:POINTS_EMPTY;
+        SDL_Color color=point<left?POINTS_LEFT:point<points?POINTS_SPENT:point<points+missing?POINTS_MISSING:POINTS_EMPTY;
         if(!mine && point<points)color=POINTS_WAITING;
         SDL_FRect cell={r.x+i*w,r.y,w-gap,r.h};
         fill(cell,(SDL_Color){8,7,5,255});
@@ -114,6 +114,8 @@ static void draw_combat_points(int64_t actor,bool ready)
     if(r.w<=0)return;
     bool quoted=combat_quoted(actor) && combat_cost_known(),refused=quoted && combat_refused(),mine=combat_player_controls(actor);
     int points=combat_action_points_get(),cost=quoted?tactical_preview.cost:0;
+    CombatSpending spending={points,0,0,0,true};
+    if(quoted)spending=combat_spending(&tactical_preview,refused);
     char text[64];
     hud_frame(r,false);
     fill((SDL_FRect){r.x+16,r.y+5,r.w-32,r.h-10},(SDL_Color){10,8,6,255});
@@ -121,7 +123,7 @@ static void draw_combat_points(int64_t actor,bool ready)
     combat_text(0,tactical_text(TC_AP),(SDL_FRect){r.x+46,r.y+7,28,24},2,MUTED,1);
     snprintf(text,sizeof(text),"%d",points);
     combat_text(2,text,(SDL_FRect){r.x+78,r.y+6,42,26},0,mine?PANEL_LIGHT:MUTED,1.1f);
-    draw_combat_cells((SDL_FRect){r.x+126,r.y+11,r.w-306,16},points,SDL_max(5,stat_level_get(actor,STAT_SPEED)),cost,refused,mine);
+    draw_combat_cells((SDL_FRect){r.x+126,r.y+11,r.w-306,16},points,SDL_max(5,stat_level_get(actor,STAT_SPEED)),cost,spending.left,refused,mine);
     SDL_FRect right={r.x+r.w-174,r.y+6,116,26};
     if(refused) {
         snprintf(text,sizeof(text),"(%d)",cost);
@@ -130,9 +132,9 @@ static void draw_combat_points(int64_t actor,bool ready)
         bool over=cost>points;
         snprintf(text,sizeof(text),"−%d",cost);
         combat_text(2,text,(SDL_FRect){right.x,right.y,46,right.h},2,over?POINTS_MISSING:POINTS_SPENT,1);
-        /* Nothing is left, or spent, when the points do not suffice. */
-        snprintf(text,sizeof(text),tr("reste %d","%d left"),SDL_max(0,points-cost));
-        if(!over || tactical_preview.affordable)combat_text(0,text,(SDL_FRect){right.x+54,right.y,62,right.h},0,over?POINTS_MISSING:POINTS_LEFT,1);
+        /* Nothing is left to tell when nothing will be spent. */
+        snprintf(text,sizeof(text),tr("reste %d","%d left"),spending.left);
+        if(!spending.none)combat_text(0,text,(SDL_FRect){right.x+54,right.y,62,right.h},0,over?POINTS_MISSING:POINTS_LEFT,1);
     }
     draw_end_turn_button(combat_end_turn_rect(),ready);
 }

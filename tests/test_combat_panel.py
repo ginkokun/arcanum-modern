@@ -99,7 +99,7 @@ for name in ["int modern_aim_choice(int64_t target)", "static void combat_aim_se
              "static bool combat_points_region(float x,float y)", "static int64_t combat_panel_held(void)",
              "static bool combat_panel_escape(const SDL_Event* event)", "static bool combat_refused(void)",
              "static bool combat_cost_known(void)", "static const char* combat_refusal_shown(int64_t actor)", "static const char* combat_reason(void)",
-             "static void draw_combat_cells(SDL_FRect r,int points,int maximum,int cost,bool refused,bool mine)",
+             "static void draw_combat_cells(SDL_FRect r,int points,int maximum,int cost,int left,bool refused,bool mine)",
              "static void draw_combat_cost(const ModernCombatPreview* p)"]:
     code += function(held if "\n" + name + "\n{" in held else panel, name)
 code += "static void combat_aim_clear(void)" + held.split("static void combat_aim_clear(void)")[1].split("\n")[0] + "\n"
@@ -114,7 +114,7 @@ static void fill(SDL_FRect r,SDL_Color c)
 static void drawn(int have,int most,int cost,bool refused,bool mine,int green,int orange,int red,int grey,int empty,int lines)
 {
     memset(cells,0,sizeof(cells));outlined=0;
-    draw_combat_cells((SDL_FRect){0,0,400,16},have,most,cost,refused,mine);
+    draw_combat_cells((SDL_FRect){0,0,400,16},have,most,cost,refused?have:SDL_max(0,have-cost),refused,mine);
     assert(cells[GREEN]==green && cells[ORANGE]==orange && cells[RED]==red && cells[GREY]==grey && cells[EMPTY]==empty && outlined==lines);
 }
 static ModernCombatPreview fine(void)
@@ -224,6 +224,11 @@ with tempfile.TemporaryDirectory(prefix="arcanum-combat-panel-") as directory:
 preview = function(combat, "static void draw_tactical_preview(void)")
 assert "hud_panel" not in preview and "text_" not in preview and "draw_combat_cost(p);" in preview
 assert "hud_panel" not in panel and panel.count("draw_hit_hint(") == 1
+# The painted row stands instead of the former one, never beside it, and counts like it.
+content = function(panel, "static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect content)")
+assert "if(world_sheet)draw_combat_row(actor,ready);\n    else {\n        draw_combat_points(actor,ready);\n        draw_combat_toggles(content);\n    }" in content
+row = read("modern_combat_scale.inc")
+assert "combat_spending(p, refused)" in row and "SDL_max(5, stat_level_get(actor, STAT_SPEED))" in row and "SDL_max(5,stat_level_get(actor,STAT_SPEED))" in panel
 # Outside fights the original description box stays.
 assert "hover_hold" not in read("modern_bottom_bar.inc") and "bullseye" not in read("modern_bottom_bar.inc")
 # Every order, the cursor and the chance use the same answer.

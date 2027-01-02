@@ -1,30 +1,6 @@
 /* The points of whoever acts, as a thermometer that lies on the board above the quick slots, and
  * the keys of a fight beside it. Nothing here is drawn without world_sheet. */
 
-/* What an order leaves of the points, as the engine will spend them. */
-typedef struct CombatSpending {
-    int left, taken, missing;
-    bool none; /* nothing will be spent */
-} CombatSpending;
-
-/* An attack or a spell that cannot be paid is refused as a whole. A walk, and the way to a thing,
- * is paid tile by tile, and who cannot pay for the next tile stops and keeps the rest. Who has
- * reached the thing and cannot pay for it loses what was left. Fatigue pays one step more than the
- * points do, for the player's own character only. */
-static CombatSpending combat_spending(const ModernCombatPreview* p, int points, bool refused, bool fatigue)
-{
-    CombatSpending result = { points, 0, 0, true };
-    if (refused || p->cost <= 0) return result;
-    result.none = false;
-    if (p->cost <= points) result.left = points - p->cost;
-    else if (p->affordable || (p->kind == 3 && (p->count - 1) * p->step_cost <= points)) result.left = 0;
-    else if (p->kind == 0 || p->kind == 3) result.left = fatigue || p->step_cost < 1 ? 0 : points % p->step_cost;
-    else result.none = true;
-    result.taken = points - result.left;
-    result.missing = SDL_max(0, p->cost - points);
-    return result;
-}
-
 /* Two marks that meet, one of the plate and one of the liquid, lie on the same pixel. */
 static float combat_scale_pixel(float value)
 {
@@ -230,8 +206,8 @@ static void draw_combat_row(int64_t actor, bool ready)
     bool mine = combat_player_controls(actor), quoted = mine && combat_quoted(actor) && combat_cost_known(), refused = quoted && combat_refused();
     const ModernCombatPreview* p = &tactical_preview;
     int points = combat_action_points_get(), maximum = SDL_max(5, stat_level_get(actor, STAT_SPEED));
-    CombatSpending spending = { points, 0, 0, true };
-    if (quoted) spending = combat_spending(p, points, refused, player_is_local_pc_obj(actor) && critter_fatigue_current(actor) > 1);
+    CombatSpending spending = { points, 0, 0, 0, true };
+    if (quoted) spending = combat_spending(p, refused);
     CombatKeys keys = combat_keys();
     world_strip(r);
     world_piece(PANEL_EYE, (SDL_FRect) { r.x + 24.8f, r.y + 3.3f, 25.4f, 31.4f });

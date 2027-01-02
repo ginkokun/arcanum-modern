@@ -404,6 +404,39 @@ static void draw_tactical_name(void)
 }
 
 static void draw_combat_cost(const ModernCombatPreview* p);
+static bool combat_refused(void);
+/* What an order really costs, for the cells, the text and the route alike. */
+typedef struct CombatSpending {
+    int left, taken, missing;
+    int steps; /* tiles of the route that will be walked */
+    bool none; /* nothing will be spent */
+} CombatSpending;
+
+/* An attack or a spell that cannot be paid is refused as a whole. A walk, and the way to a thing, is
+ * paid tile by tile, and who cannot pay for the next tile stops and keeps the rest. Who has reached
+ * the thing and cannot pay for it loses what was left. Whether fatigue pays for one tile more is
+ * asked of the engine: it does so for the player's own character only, and only for the last point. */
+static CombatSpending combat_spending(const ModernCombatPreview* p,bool refused)
+{
+    int points=combat_action_points_get(),route=SDL_max(0,p->count-1);
+    CombatSpending result={points,0,0,0,true};
+    if(refused || p->cost<=0)return result;
+    result.missing=SDL_max(0,p->cost-points);
+    if(p->cost<=points || p->affordable) {
+        result.steps=route;
+        result.left=SDL_max(0,points-p->cost);
+    } else if(p->kind==0 || p->kind==3) {
+        int steps=p->step_cost>0?SDL_min(route,points/p->step_cost):0;
+        result.left=points-steps*p->step_cost;
+        if(steps<route && combat_plan_affordable(p->actor,steps+1,p->step_cost,0,NULL)){steps++;result.left=0;}
+        if(p->kind==3 && steps==route)result.left=0;
+        result.steps=steps;
+    } else return result;
+    result.none=false;
+    result.taken=points-result.left;
+    return result;
+}
+
 static void draw_tactical_preview(void)
 {
     draw_portrait_target();
@@ -412,9 +445,10 @@ static void draw_tactical_preview(void)
     ModernCombatPreview* p=&tactical_preview;
     if(!p->actor || !obj_handle_is_valid(p->actor) || p->actor!=combat_input_actor())return;
     SDL_Color green={129,212,153,220},red={236,128,95,220};
+    int steps=combat_spending(p,combat_refused()).steps;
     for(int i=1;i<p->count;i++){
         SDL_FPoint a=tactical_point(p->path[i-1]),b=tactical_point(p->path[i]);
-        SDL_Color c=i*p->step_cost<=combat_action_points_get()?green:red;
+        SDL_Color c=i<=steps?green:red;
         SDL_SetRenderDrawColor(renderer,c.r,c.g,c.b,c.a);
         SDL_RenderLine(renderer,a.x,a.y,b.x,b.y);ellipse(b.x,b.y,3,2,c);
     }
