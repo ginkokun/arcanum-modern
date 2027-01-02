@@ -28,8 +28,10 @@ static void modern_hit_details(int64_t viewer,int64_t target,ModernDetails* deta
     hit->minimum_strength=item_weapon_min_strength(weapon,actor);
     hit->distance=(int)SDL_min(location_dist(obj_field_int64_get(actor,OBJ_F_LOCATION),obj_field_int64_get(target,OBJ_F_LOCATION)),9999);
     hit->range=!weapon?1:shot.skill==SKILL_THROWING?item_throwing_distance(weapon,actor):item_weapon_range(weapon,actor);
-    /* Heavy cover refuses the attack as an obstacle does, whatever the roll could be. */
-    if(hit->distance<=hit->range && !attack_in_range(actor,target))hit->chance=0;
+    /* Heavy cover refuses the attack as an obstacle does, whatever the roll could be. With Shift nobody
+     * walks up during turns, so out of reach there is no blow either. Nothing refuses a grenade. */
+    bool stays=tig_kb_get_modifier(SDL_KMOD_SHIFT) && combat_turn_based_is_active();
+    if(hit->aims && (stays || hit->distance<=hit->range) && !attack_in_range(actor,target))hit->chance=0;
     hit->clear_distance=stat_level_get(actor,STAT_PERCEPTION)/2;
     hit->dark_sight=critter_has_dark_sight(actor);
     hit->injuries=obj_field_int32_get(actor,OBJ_F_CRITTER_FLAGS) & (OCF_BLINDED|OCF_CRIPPLED_ARMS_ONE|OCF_CRIPPLED_ARMS_BOTH);

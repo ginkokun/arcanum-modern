@@ -75,11 +75,11 @@ compile_and_run("one calculation, eight exact conditions, party and mode rules",
     + "enum { " + ", ".join(f"{f}=1<<{i}" for i, f in enumerate(flags)) + " };\n" + r"""
 #define SDL_min(a,b) ((a)<(b)?(a):(b))
 #define SDL_max(a,b) ((a)>(b)?(a):(b))
-enum { HERO=1, ALLY, WOLF, WEAPON, WALL, OBJECTS, SDL_KMOD_ALT=1 };
+enum { HERO=1, ALLY, WOLF, WEAPON, WALL, OBJECTS, SDL_KMOD_ALT=1, SDL_KMOD_SHIFT };
 static int64_t field[OBJECTS][FIELD_COUNT];
 static int stats[OBJECTS][64], effectiveness, training, weapon_skill, reach, ac, minimum, cover, lum, opposed, called, mode;
 static int64_t input, wielded, blocker;
-static bool dark, usable, alt, dead, writes, dagger, stuck;
+static bool shift, in_turns; static bool dark, usable, alt, dead, writes, dagger, stuck;
 #define ASSERT(x) assert(x)
 static bool modern_equipped_throw(int64_t w){(void)w;return dagger;}
 static bool item_check_remove(int64_t w){(void)w;return stuck;}
@@ -120,7 +120,8 @@ static int skill_invocation_difficulty(SkillInvocation* s);
 static int64_t combat_input_actor(void){return input;}
 static int intgame_mode_get(void){return mode;}
 static bool critter_is_dead(int64_t o){(void)o;return dead;}
-static bool tig_kb_get_modifier(int m){assert(m==SDL_KMOD_ALT);return alt;}
+static bool tig_kb_get_modifier(int m){assert(m==SDL_KMOD_ALT || m==SDL_KMOD_SHIFT);return m==SDL_KMOD_ALT?alt:shift;}
+static bool combat_turn_based_is_active(void){return in_turns;}
 static bool modern_alt_key(bool companion){assert(!companion);return alt;}
 static bool player_is_local_pc_obj(int64_t o){return o==HERO;}
 static int64_t critter_pc_leader_get(int64_t o){return o==ALLY?HERO:0;}
@@ -164,6 +165,11 @@ int main(void)
     cover=26;only(MODERN_HIT_COVER,26,0);
     /* Out of reach the walk comes first, and the cover there is unknown. */
     reach=1;weapon_skill=SKILL_MELEE;cover=40;look(WOLF);assert(d.hit.distance>d.hit.range);
+    /* With Shift nobody walks during turns: out of reach the chance is none, within reach it is what it was. */
+    reset();reach=1;weapon_skill=SKILL_MELEE;look(WOLF);int walked=d.hit.chance;assert(walked>0);
+    shift=true;look(WOLF);assert(d.hit.chance==walked);in_turns=true;look(WOLF);assert(d.hit.shown && !d.hit.chance);
+    field[WOLF][OBJ_F_LOCATION]=field[HERO][OBJ_F_LOCATION]+1;look(WOLF);assert(d.hit.chance==walked);
+    shift=in_turns=false;
     reset();lum=0;only(MODERN_HIT_LIGHT,30,60);assert(!d.hit.dark_sight);
     dark=true;look(WOLF);assert(!d.hit.count);lum=255;only(MODERN_HIT_LIGHT,30,60);assert(d.hit.dark_sight);
     reset();field[HERO][OBJ_F_CRITTER_FLAGS]=OCF_BLINDED;only(MODERN_HIT_INJURY,30,60);
@@ -197,6 +203,7 @@ int main(void)
     /* A grenade is thrown at the ground: no part to aim at and no penalty for it. */
     reset();assert((look(WOLF),d.hit.aims));field[WEAPON][OBJ_F_WEAPON_FLAGS]=OWF_DEFAULT_THROWS;called=1;
     look(WOLF);assert(!d.hit.aims && !d.hit.aim && d.hit.chance==90);
+    cover=40;look(WOLF);assert(d.hit.chance==50);cover=0; /* Cover makes a throw harder, it does not refuse it. */
     dagger=true;look(WOLF);assert(d.hit.aims && d.hit.aim==50);dagger=false;
     stuck=true;look(WOLF);assert(d.hit.aims);stuck=false;
     /* Only for somebody a click would attack with the weapon. */
