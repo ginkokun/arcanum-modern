@@ -12,7 +12,7 @@ intgame = (ui / "intgame.c").read_text(encoding="utf-8")
 panel = (ui / "modern_combat_panel.inc").read_text(encoding="utf-8")
 
 start = intgame.index("bool modern_combat_preview_at(")
-begin = intgame.index("        p->reachable = p->in_range && !p->blocked;\n    } else", intgame.index("p->kind = 1;", start))
+begin = intgame.index("        p->reachable = thrown || (p->in_range && !p->blocked);\n    } else", intgame.index("p->kind = 1;", start))
 begin = intgame.index("    } else", begin)
 quote = "    if (attack) {\n" + intgame[begin:intgame.index("    int steps = p->count", begin)]
 
