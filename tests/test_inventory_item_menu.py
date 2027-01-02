@@ -94,11 +94,22 @@ static void modern_inventory_drop(int64_t i){dropped=i;}
 static void SDL_GetWindowSize(int64_t* w,int* x,int* y){assert(w);*x=canvas_w/2;*y=canvas_h/2;}
 static void fill(SDL_FRect r,SDL_Color c){(void)r;(void)c;}
 static void outline(SDL_FRect r,SDL_Color c){(void)r;(void)c;}
-static void hud_panel(SDL_FRect r){assert(r.x>=0 && r.y>=0 && r.x+r.w<=canvas_w && r.y+r.h<=canvas_h);}
-static void tactical_portrait(int64_t o,SDL_FRect r){assert(o && r.w>0);}
+static void* slip_sheet;
+static void hud_slip(SDL_FRect r){assert(r.x>=0 && r.y>=0 && r.x+r.w<=canvas_w && r.y+r.h<=canvas_h);}
+static SDL_FRect face;
+static void tactical_portrait(int64_t o,SDL_FRect r){face=r;assert(o && r.w>0);}
 static void draw_item_mark(int m,float x,float y,float s){assert(m==FIT_UNUSABLE && x && y && s);strcat(drawn,"!");}
 static bool control_symbol(SDL_FRect r,const char* s,bool a,bool h){(void)r;(void)a;(void)h;strcat(drawn,s);return true;}
 static bool button_label(int font,const char* t,SDL_FRect r,bool c,SDL_Color k){(void)font;(void)c;(void)k;assert(r.w>0);strcat(drawn,t);strcat(drawn,"|");return false;}
+/* The look of the painted inventory: the same rows, on a slip of wood. */
+enum {PIECE_SMALL_FACE=1};
+static const SDL_Color GAME_CHOSEN={4,4,4,255};
+static bool drawing_game_window;
+static float face_mark_side(float face){assert(face>0);return face*.42f;}
+static int lit;
+static void hud_slip_line(float x,float y,float w){assert(slip_sheet && x>0 && y>0 && w>0);}
+static void game_row_light(SDL_FRect r){assert(slip_sheet && r.w>0 && r.h>0);lit++;}
+static void game_piece(int piece,SDL_FRect r){assert(piece==PIECE_SMALL_FACE && r.w>0 && r.h>0);}
 ''' + menu + r'''
 static void clear(void)
 {
@@ -238,6 +249,13 @@ int main(void)
     gamepad.active=false;assert(!item_menu_valid());item_menu_tick();assert(!item_menu.item && !item_menu_open_pad(SWORD,true));
     clear();gamepad.active=true;inv_mode=INVEN_UI_MODE_LOOT;assert(!item_menu_open_pad(SWORD,true));clear();gamepad.active=true;held=1;assert(!item_menu_open_pad(SWORD,true));
     clear();gamepad.active=true;assert(!item_menu_open_pad(0,true));owner=9;assert(!item_menu_open_pad(SWORD,true));
+    /* On the slip it has the same words and rows, and one lit row. */
+    clear();heavy=3;open_at(700,300);char plain[sizeof(drawn)];snprintf(plain,sizeof(plain),"%s",draw());
+    ItemMenuLayout before=item_menu_layout();
+    face=(SDL_FRect){0};drawing_game_window=true;slip_sheet=&slip_sheet;lit=0;assert(!strcmp(draw(),plain) && lit==1);
+    assert(face.w==29 && face.h==29);
+    ItemMenuLayout after=item_menu_layout();assert(!memcmp(&before.box,&after.box,sizeof(before.box)) && before.row_count==after.row_count);
+    drawing_game_window=false;slip_sheet=NULL;
     puts("PASS: item menu contents, first option, place on screen, pages, clicks, closing, controller and unchanged right clicks");
 }
 '''

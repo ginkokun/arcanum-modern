@@ -171,6 +171,8 @@ void modern_fate_sync(bool native);
 typedef struct ModernBubble {
     const char* text;
     int type,x,y,width,height;
+    int64_t speaker;
+    int head_x,head_y; /* where a line over the speaker ends; the feet are 100 lower */
 } ModernBubble;
 int modern_bubbles(ModernBubble* bubbles,int capacity);
 void modern_bubbles_sync(bool native);
@@ -257,6 +259,8 @@ void modern_quantity_action(int value,bool accept);
 void modern_sleep_sync(bool native);
 int modern_sleep_count(void);
 const char* modern_sleep_text(int option);
+/* How long the option lasts, 0 when only healing ends it. */
+int modern_sleep_hours(int option);
 void modern_sleep_choose(int option);
 typedef struct ModernExpertise {
     int discipline, minimum, current;

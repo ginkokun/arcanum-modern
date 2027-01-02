@@ -3,7 +3,7 @@
  *
  * probe SCREEN...   SCREEN is WIDTHxHEIGHT:TEXT_SCALE:BUTTON_SCALE
  *
- * PROBE_WITHOUT names a picture that this installation lacks. PROBE_FRENCH is
+ * PROBE_WITHOUT names the pictures that this installation lacks. PROBE_FRENCH is
  * set for a French game. check.py adds the four probe_* calls to the drawing code.
  *
  * One line per item, in the units of the 900 lines high canvas:
@@ -14,7 +14,7 @@
  *   B x y w h enabled action              a control and its hit area
  *   T x y w h text                        the letters of a text
  *   C x y w h rows text                   a paragraph that lacks rows
- *   S text                                a label that was shortened
+ *   S x y w h text                        a label that was shortened
  */
 #undef NDEBUG
 #include <SDL3/SDL.h>
@@ -25,7 +25,7 @@
 
 static void probe_text(int font, const char* text, float x, float y, float scale);
 static void probe_paragraph(SDL_FRect rect, int missing, const char* text);
-static void probe_shortened(const char* text);
+static void probe_shortened(SDL_FRect rect, const char* text);
 static void probe_face(SDL_FRect rect, char kind);
 #include "modern_ui.c"
 
@@ -67,7 +67,7 @@ SDL_Surface* SDL_LoadPNG(const char* file)
 {
     unsigned char head[24];
     const char* without = getenv("PROBE_WITHOUT");
-    if (without && !strcmp(file, without)) return NULL;
+    if (without && strstr(without, file)) return NULL;
     FILE* f = fopen(file, "rb");
     if (!f) return NULL;
     bool ok = fread(head, 1, sizeof(head), f) == sizeof(head);
@@ -354,10 +354,8 @@ bool SDL_GetWindowSize(SDL_Window* w, int* width, int* height)
 
 /* ---- A computer with a mouse far away and no controller ------------------ */
 
-Uint64 SDL_GetTicks(void)
-{
-    return 100000;
-}
+static Uint64 probe_ticks = 100000;
+Uint64 SDL_GetTicks(void) { return probe_ticks; }
 
 SDL_MouseButtonFlags SDL_GetMouseState(float* x, float* y)
 {
@@ -488,6 +486,20 @@ size_t SDL_strlcpy(char* to, const char* from, size_t size)
     return length;
 }
 
+bool SDL_HasRectIntersectionFloat(const SDL_FRect* a, const SDL_FRect* b)
+{
+    return a->x <= b->x + b->w && b->x <= a->x + a->w && a->y <= b->y + b->h && b->y <= a->y + a->h;
+}
+
+char* SDL_UCS4ToUTF8(Uint32 c, char* to)
+{
+    const int more = c < 0x80 ? 0 : c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+    static const int first[] = { 0, 0xC0, 0xE0, 0xF0 };
+    *to++ = (char)(first[more] | c >> 6 * more);
+    for (int i = more - 1; i >= 0; i--) *to++ = (char)(0x80 | (c >> 6 * i & 0x3F));
+    return to;
+}
+
 size_t SDL_strlcat(char* to, const char* from, size_t size)
 {
     size_t used = strlen(to);
@@ -550,9 +562,9 @@ static void probe_paragraph(SDL_FRect rect, int missing, const char* text)
     probe_words(text);
 }
 
-static void probe_shortened(const char* text)
+static void probe_shortened(SDL_FRect rect, const char* text)
 {
-    printf("S\t");
+    probe_line('S', rect);
     probe_words(text);
 }
 
@@ -608,11 +620,33 @@ static int tab_shown;
 static GameSaveInfo saved = { .version = 25, .pc_level = 24, .pc_name = "Lorem Ipsum" };
 static ModernHdDownload download;
 
+/* tests/game_windows has a world of its own. */
+#ifndef PROBE_WORLD
 bool mainmenu_ui_is_active(void) { return true; }
 MainMenuWindowType mainmenu_ui_window_type_get(void) { return shown; }
+IntgameMode intgame_mode_get(void) { return 0; }
+void object_examine_display(int64_t object, int64_t pc, char* text, size_t size)
+{
+    (void)object;
+    (void)pc;
+    snprintf(text, size, "Lorem Ipsum");
+}
+
+int stat_level_get(int64_t object, int stat)
+{
+    (void)object;
+    return 8 + stat % 13;
+}
+
+int obj_field_int32_get(int64_t object, int field)
+{
+    (void)field;
+    return (int)object;
+}
+#endif
+
 mes_file_handle_t mainmenu_ui_mes_file(void) { return 1; }
 bool slide_ui_is_active(void) { return false; }
-IntgameMode intgame_mode_get(void) { return 0; }
 int tig_button_is_hidden(tig_button_handle_t handle, bool* hidden)
 {
     (void)handle;
@@ -649,10 +683,17 @@ bool mes_search(mes_file_handle_t file, MesFileEntry* entry)
 const char* modern_intgame_text(int number)
 {
     if (!number) return getenv("PROBE_FRENCH") ? "Niveau" : "Level";
-    return words(number, 14);
+    /* The name of the log book is short enough for its largest letters, which the painted one must keep. */
+    return words(number, number == 1004 ? 8 : 14);
 }
 
-const char* modern_charedit_text(int number) { return words(10000 + number, number == 5 ? 10 : 17); }
+const char* modern_charedit_text(int number)
+{
+    static char helps[15][1100]; /* what the derived stats and the resistances are: long, and each between its numbers */
+    if (number < 117 || number > 131) return words(10000 + number, number == 5 ? 10 : 17);
+    snprintf(helps[number - 117], sizeof(helps[0]), "%d %s %s %s %d", number, story, story, story, number);
+    return helps[number - 117];
+}
 void tig_debug_printf(const char* format, ...) { (void)format; }
 bool gamelib_in_load(void) { return false; }
 bool gamelib_in_reset(void) { return false; }
@@ -722,13 +763,6 @@ void datetime_format_time(DateTime* time, char* text, size_t size)
 }
 
 int64_t player_get_local_pc_obj(void) { return 1; }
-void object_examine_display(int64_t object, int64_t pc, char* text, size_t size)
-{
-    (void)object;
-    (void)pc;
-    snprintf(text, size, "Lorem Ipsum");
-}
-
 int tig_video_buffer_data(TigVideoBuffer* buffer, TigVideoBufferData* data)
 {
     (void)buffer;
@@ -810,12 +844,6 @@ void objid_id_to_str(char* text, ObjectID id)
     strcpy(text, "none");
 }
 
-int stat_level_get(int64_t object, int stat)
-{
-    (void)object;
-    return 8 + stat % 13;
-}
-
 int stat_base_get(int64_t object, int stat)
 {
     (void)object;
@@ -843,12 +871,6 @@ char* tech_skill_name(int skill) { return words(80 + skill, 14); }
 char* tech_discipline_name_get(int discipline) { return words(90 + discipline, 16); }
 bool item_is_item(int64_t object) { return object != 0; }
 int64_t sub_4685A0(int number) { return number; }
-int obj_field_int32_get(int64_t object, int field)
-{
-    (void)field;
-    return (int)object;
-}
-
 const char* description_get(int number) { return words(number, 10 + number % 14); }
 bool background_rules_validate(const char* text, char* error, size_t size)
 {

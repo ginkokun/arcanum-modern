@@ -7,6 +7,8 @@ static int64_t sheet_scheme_object;
  * replace just the skill panel. The engine includes the stock textures. */
 static SDL_Texture *sheet_texture,*sheet_panels,*sheet_lens;
 static SDL_FRect panel_lens;
+/* The pieces of modern_sheet_window.inc. Without them the sheet keeps its former look. */
+static SDL_Texture* game_hero_sheet;
 
 static SDL_Texture* panel_texture_load(const char* path,int width,int height,
     const unsigned char* png,size_t size)
@@ -60,7 +62,7 @@ static SDL_Color sheet_stat_color(int64_t obj,int stat)
     int adjusted=effect_adjust_stat_level_no_innate(obj,stat,base);
     if(adjusted>base)return (SDL_Color){124,194,94,255};
     if(adjusted<base)return (SDL_Color){236,128,95,255};
-    return GOLD;
+    return drawing_game_window?GAME_GOLD:GOLD;
 }
 
 static void sheet_tab(SDL_FRect rect,int action,const char* text,bool active)
@@ -269,11 +271,8 @@ static void sheet_icon(SDL_FRect r,int action,int number,const char* label,bool 
 
 /* Only the glass inside the brass rim looks onto the world. Sample the
  * inspected character's surroundings before the HUD is composited. */
-static bool sheet_draw_lens(int64_t obj,SDL_FRect board)
+static bool sheet_draw_glass(int64_t obj,SDL_FRect glass)
 {
-    /* Both in-game panels use this lens. Include the brass rim even when
-     * the live view is unavailable and the actor sprite is drawn instead. */
-    panel_lens=sheet_centered(board,56,53,96,96);
     enum { diameter=178 };
     TigRect actor;
     object_get_rect(obj,0,&actor);
@@ -309,20 +308,21 @@ static bool sheet_draw_lens(int64_t obj,SDL_FRect board)
         SDL_UnlockTexture(sheet_lens);
     }
     tig_video_buffer_unlock(world);
-    SDL_FRect glass=sheet_centered(board,56,53,88,88);
     return ready && SDL_RenderTexture(renderer,sheet_lens,NULL,&glass);
 }
 
-static bool sheet_face_switches(void);
-static void sheet_identity(int64_t obj,SDL_FRect board,bool playing)
+static bool sheet_draw_lens(int64_t obj,SDL_FRect board)
 {
-    tig_art_id_t actor=obj_field_int32_get(obj,OBJ_F_CURRENT_AID);
-    if((!playing || !sheet_draw_lens(obj,board)) && tig_art_type(actor)==TIG_ART_TYPE_CRITTER) {
-        actor=tig_art_id_frame_set(tig_art_id_rotation_set(actor,4),0);
-        draw_art_id(actor,sheet_rect(board,26,12,61,78),true);
-    }
-    SDL_FRect portrait=sheet_rect(board,140,17,68,68);
-    draw_portrait(portrait_get(obj),portrait);
+    /* Both in-game panels use this lens. Include the brass rim even when
+     * the live view is unavailable and the actor sprite is drawn instead. */
+    panel_lens=sheet_centered(board,56,53,96,96);
+    return sheet_draw_glass(obj,sheet_centered(board,56,53,88,88));
+}
+
+static bool sheet_face_switches(void);
+/* A click on the face shows the next member of the party, or changes the face. */
+static void sheet_portrait_controls(int64_t obj,SDL_FRect portrait,bool playing)
+{
     bool switches=playing && sheet_face_switches();
     if(switches) {
         sheet_region(portrait,2420);
@@ -338,21 +338,40 @@ static void sheet_identity(int64_t obj,SDL_FRect board,bool playing)
         } else sheet_region(change,3000);
         sheet_hint(change,tr("Changer de portrait","Change portrait"));
     }
+}
+
+/* Level, points to spend, experience; race, gender, age. */
+static void sheet_identity_line(int64_t obj,int i,char* line,size_t size)
+{
+    const int fields[]={1,0,2,4,5,6};
+    char number[32];
+    const char* value=number;
+    switch(fields[i]) {
+    case 0:snprintf(number,sizeof(number),"%d",stat_level_get(obj,STAT_UNSPENT_POINTS));break;
+    case 1:snprintf(number,sizeof(number),"%d",stat_level_get(obj,STAT_LEVEL));break;
+    case 2:snprintf(number,sizeof(number),"%d",level_experience_points_to_next_level(obj));break;
+    case 4:value=sheet_race_name(obj);break;
+    case 5:value=game_text(gender_name(stat_level_get(obj,STAT_GENDER)));break;
+    case 6:snprintf(number,sizeof(number),"%d",stat_level_get(obj,STAT_AGE));break;
+    }
+    snprintf(line,size,"%s : %s",character_text(fields[i]),value);
+}
+
+static void sheet_identity(int64_t obj,SDL_FRect board,bool playing)
+{
+    tig_art_id_t actor=obj_field_int32_get(obj,OBJ_F_CURRENT_AID);
+    if((!playing || !sheet_draw_lens(obj,board)) && tig_art_type(actor)==TIG_ART_TYPE_CRITTER) {
+        actor=tig_art_id_frame_set(tig_art_id_rotation_set(actor,4),0);
+        draw_art_id(actor,sheet_rect(board,26,12,61,78),true);
+    }
+    SDL_FRect portrait=sheet_rect(board,140,17,68,68);
+    draw_portrait(portrait_get(obj),portrait);
+    sheet_portrait_controls(obj,portrait,playing);
     char name[MAX_STRING];sub_57CD60(player_get_local_pc_obj(),obj,name);
     sheet_readout(3,game_text(name),sheet_rect(board,214,13,239,20),false,SHEET_GOLD);
-    const int fields[]={1,0,2,4,5,6};
     for(int i=0;i<6;i++) {
-        char number[32],line[512];
-        const char* value=number;
-        switch(fields[i]) {
-        case 0:snprintf(number,sizeof(number),"%d",stat_level_get(obj,STAT_UNSPENT_POINTS));break;
-        case 1:snprintf(number,sizeof(number),"%d",stat_level_get(obj,STAT_LEVEL));break;
-        case 2:snprintf(number,sizeof(number),"%d",level_experience_points_to_next_level(obj));break;
-        case 4:value=sheet_race_name(obj);break;
-        case 5:value=game_text(gender_name(stat_level_get(obj,STAT_GENDER)));break;
-        case 6:snprintf(number,sizeof(number),"%d",stat_level_get(obj,STAT_AGE));break;
-        }
-        snprintf(line,sizeof(line),"%s : %s",character_text(fields[i]),value);
+        char line[512];
+        sheet_identity_line(obj,i,line,sizeof(line));
         sheet_readout(2,line,sheet_rect(board,i<3?214:340,35+18*(i%3),i<3?122:116,17),false,
             i==1 && stat_level_get(obj,STAT_UNSPENT_POINTS)>0?SHEET_GOLD:SHEET_IVORY);
     }
@@ -560,12 +579,18 @@ static void sheet_skill_detail(int64_t obj,int index,const char* label,const cha
     snprintf(detail,size,"%s%s%s\n%s\n%s%s%s",warning,*warning?"\n":"",label,summary,next,*next?"\n":"",description);
 }
 
-static void sheet_requirement(int64_t obj,int stat,int minimum,SDL_FRect rect)
+/* What a skill, a degree or a spell asks of the hero: red while it is not there. */
+static SDL_Color sheet_requirement_text(int64_t obj,int stat,int minimum,char* text,size_t size)
 {
     const char* name=stat_short_name(stat);
+    snprintf(text,size,"%s %d",game_text(name && *name?name:stat_name(stat)),minimum);
+    return stat_level_get(obj,stat)<minimum?(SDL_Color){255,137,108,255}:SHEET_GOLD;
+}
+
+static void sheet_requirement(int64_t obj,int stat,int minimum,SDL_FRect rect)
+{
     char text[128];
-    snprintf(text,sizeof(text),"%s %d",game_text(name && *name?name:stat_name(stat)),minimum);
-    SDL_Color color=stat_level_get(obj,stat)<minimum?(SDL_Color){255,137,108,255}:SHEET_GOLD;
+    SDL_Color color=sheet_requirement_text(obj,stat,minimum,text,sizeof(text));
     sheet_readout(0,text,rect,true,color);
 }
 
@@ -623,15 +648,16 @@ static void sheet_skills_panel(int64_t obj,SDL_FRect board)
     }
 }
 
+/* Centers relative to the HD pane. Its staggered rows have uneven spacing. */
+static const float tech_center[]={22.75f,49,76.5f,103.5f,131.25f,157.5f,186.25f,213};
+static const float college_center[]={24.5f,49.5f,74.5f,99.5f,124.5f,149.25f,173.75f,198.5f,
+    36,61.25f,86.25f,111.25f,135.5f,160.75f,186,210.75f};
+
 static void sheet_degrees(int64_t obj,SDL_FRect board)
 {
     bool tech=sheet_category==2;
     const int tech_x[]={8,34,61,88,116,142,171,198};
     const int college_x[]={13,38,63,88,113,138,162,187,25,50,75,100,124,149,174,199};
-    /* Centers relative to the HD pane. Its staggered rows have uneven spacing. */
-    const float tech_center[]={22.75f,49,76.5f,103.5f,131.25f,157.5f,186.25f,213};
-    const float college_center[]={24.5f,49.5f,74.5f,99.5f,124.5f,149.25f,173.75f,198.5f,
-        36,61.25f,86.25f,111.25f,135.5f,160.75f,186,210.75f};
     for(int i=0;i<(tech?8:16);i++) {
         SDL_FRect icon;
         if(sheet_texture) {
@@ -701,6 +727,30 @@ static void sheet_degrees(int64_t obj,SDL_FRect board)
     }
 }
 
+/* What the lower field says of the chosen attribute, skill, discipline or college. */
+static void sheet_detail_text(int64_t obj,SheetDetail shown,char* detail,size_t size)
+{
+    const char *label,*description;int value;
+    sheet_item(obj,shown.category,shown.index,&label,&description,&value);
+    if(shown.degree>=0 && shown.category==2) {
+        label=game_text(schematic_ui_learned_schematic_product_name(shown.index,shown.degree+1));
+        description=game_text(tech_degree_description_get(shown.degree+1,shown.index));
+    } else if(shown.degree>=0 && shown.category==3) {
+        label=game_text(spell_name(shown.index*5+shown.degree));
+        description=game_text(spell_description(shown.index*5+shown.degree));
+    }
+    if(shown.category==0)SDL_strlcpy(detail,description,size);
+    else if(shown.category==1)sheet_skill_detail(obj,shown.index,label,description,detail,size);
+    else if(shown.category==2 && shown.degree>=0) {
+        char item1[2048]={0},item2[2048]={0};
+        schematic_ui_learned_schematic_component_names(shown.index,shown.degree+1,item1,item2);
+        snprintf(detail,size,"%s\n%s + %s\n%s",label,game_text(item1),game_text(item2),description);
+    } else snprintf(detail,size,"%s\n%s",label,description);
+}
+
+static void draw_sheet_window(int64_t obj,bool playing);
+static SDL_FRect sheet_hint_anchor(void);
+static void draw_sheet_board(int64_t obj,bool playing);
 static void draw_character_sheet(void)
 {
     bool playing=play_sheet();
@@ -712,6 +762,17 @@ static void draw_character_sheet(void)
         portrait_editor_close();
     }
     if(sheet_category<1 || sheet_category>4)sheet_category=1;
+    if(game_hero_sheet)draw_sheet_window(obj,playing);
+    else draw_sheet_board(obj,playing);
+    if(*button_overflow_hint && text_measure(0,button_overflow_hint)<500) {
+        SDL_FRect anchor=game_hero_sheet?sheet_hint_anchor():(SDL_FRect){mouse_x,mouse_y-20,1,44};
+        hud_control_hint(button_overflow_hint,anchor,anchor.x,540);
+        button_overflow_hint[0]=0;
+    }
+}
+
+static void draw_sheet_board(int64_t obj,bool playing)
+{
     /* Leave room for messages without moving the controls while spending points. */
     float scale=fminf((canvas_w-44)/800,(canvas_h-240)/400);
     scale=fminf(scale,gamepad.active?1.5f:1.5f+.003f*SDL_max(0,text_scale-100));
@@ -748,23 +809,8 @@ static void draw_character_sheet(void)
         button_label(2,character_text(140),(SDL_FRect){footer.x+20,fy+17,footer.w-40,40},false,SHEET_GOLD);
         button_label(1,scheme?game_text(scheme):"",(SDL_FRect){footer.x+20,fy+60,footer.w-40,52},false,SHEET_IVORY);
     } else {
-        const char *label,*description;int value;
-        sheet_item(obj,shown.category,shown.index,&label,&description,&value);
         char detail[8192];
-        if(shown.degree>=0 && shown.category==2) {
-            label=game_text(schematic_ui_learned_schematic_product_name(shown.index,shown.degree+1));
-            description=game_text(tech_degree_description_get(shown.degree+1,shown.index));
-        } else if(shown.degree>=0 && shown.category==3) {
-            label=game_text(spell_name(shown.index*5+shown.degree));
-            description=game_text(spell_description(shown.index*5+shown.degree));
-        }
-        if(shown.category==0)SDL_strlcpy(detail,description,sizeof(detail));
-        else if(shown.category==1)sheet_skill_detail(obj,shown.index,label,description,detail,sizeof(detail));
-        else if(shown.category==2 && shown.degree>=0) {
-            char item1[2048]={0},item2[2048]={0};
-            schematic_ui_learned_schematic_component_names(shown.index,shown.degree+1,item1,item2);
-            snprintf(detail,sizeof(detail),"%s\n%s + %s\n%s",label,game_text(item1),game_text(item2),description);
-        } else snprintf(detail,sizeof(detail),"%s\n%s",label,description);
+        sheet_detail_text(obj,shown,detail,sizeof(detail));
         description_panel(detail,footer);
     }
     if(feedback) {
@@ -775,8 +821,4 @@ static void draw_character_sheet(void)
     float bx=board.x+width-201;
     if(!playing)menu_button((SDL_FRect){bx,fy+18,198,54},501,menu_text(7002),true);
     menu_button((SDL_FRect){bx,fy+(playing?49:80),198,54},playing?720:500,menu_text(playing?260:7003),true);
-    if(*button_overflow_hint && text_measure(0,button_overflow_hint)<500) {
-        hud_control_hint(button_overflow_hint,(SDL_FRect){mouse_x,mouse_y-20,1,44},mouse_x,540);
-        button_overflow_hint[0]=0;
-    }
 }

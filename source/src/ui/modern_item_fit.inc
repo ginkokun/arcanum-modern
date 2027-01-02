@@ -124,11 +124,13 @@ static void item_fit_text(int64_t item,const ItemFit* fit,char* text,size_t capa
 }
 
 /* A triangle warns of a penalty, a barred disc means unusable: the shapes
- * differ, not only the colors. */
+ * differ, not only the colors. In a painted window they are cast in brass. */
 static void draw_item_mark(ItemFitMark mark,float x,float y,float size)
 {
     float cx=x+size/2,cy=y+size/2,r=size/2;
-    if(mark==FIT_PENALTY) {
+    if(drawing_game_window) {
+        if(mark)game_piece(mark==FIT_PENALTY?PIECE_MARK_LOW:PIECE_MARK_NO,(SDL_FRect){x,y,size,size});
+    } else if(mark==FIT_PENALTY) {
         const SDL_Color dark={24,14,6,255},amber={240,172,44,255};
         for(int layer=0;layer<2;layer++) {
             float inset=layer?size*.12f:0;
@@ -153,11 +155,25 @@ static void draw_item_mark(ItemFitMark mark,float x,float y,float size)
     }
 }
 
+/* The marks of one thing are alike in size. In a painted window two of them stand side by
+ * side even in one cell. */
+static float item_mark_side(SDL_FRect area)
+{
+    float least=fminf(area.w,area.h),side=SDL_clamp(least*.42f,14.f,22.f);
+    return drawing_game_window?fmaxf(side,fminf(18,area.w/2-1)):side;
+}
+
+/* On the picture of a person. */
+static float face_mark_side(float face)
+{
+    return drawing_game_window?fmaxf(18,face*.42f):face*.42f;
+}
+
 /* Upper left: the count is below and the merchant's mark on the right. */
 static void draw_item_fit(int64_t item,int64_t viewer,SDL_FRect area)
 {
     ItemFitMark mark=item_fit_mark(item,viewer);
-    if(mark)draw_item_mark(mark,area.x+1,area.y+1,SDL_clamp(fminf(area.w,area.h)*.42f,14.f,22.f));
+    if(mark)draw_item_mark(mark,area.x+1,area.y+1,item_mark_side(area));
 }
 
 /* The reason opens the description and scrolls with it. Returns its rows. */
@@ -227,7 +243,7 @@ static void draw_item_refusal(void)
     float y=item_refusal.y>canvas_h/2?item_refusal.y-height-24:item_refusal.y+34;
     SDL_FRect box={SDL_clamp(item_refusal.x-width/2,16.f,canvas_w-width-16),
         SDL_clamp(y,8.f,fmaxf(8,canvas_h-height-8)),width,height};
-    hud_panel(box);
+    hud_slip(box);
     draw_item_mark(FIT_UNUSABLE,box.x+14,box.y+12+(line-side)/2,side);
-    menu_paragraph(item_refusal.text,(SDL_FRect){box.x+side+24,box.y+12,text_width,height-24},0,GOLD);
+    menu_paragraph(item_refusal.text,(SDL_FRect){box.x+side+24,box.y+12,text_width,height-24},0,slip_sheet?GAME_TEXT:GOLD);
 }

@@ -119,7 +119,7 @@ if 'static SDL_FRect tactical_inspection_content(SDL_FRect content)' in combat_s
     else:
         combat_helpers += layout_function(combat_source,'static SDL_FRect tactical_quote_position(SDL_FRect quote,SDL_FRect inspection)')
 combat_start = combat_source.index('    float step=text_line_height();',combat_source.index('static void draw_tactical_preview(void)'))
-combat_end = combat_source.index('    fill((SDL_FRect){x,y,width,height}',combat_start)
+combat_end = combat_source.index('    SDL_Color first=',combat_start)
 quote = 'static SDL_FRect quote_geometry(const ModernCombatPreview* p){\n char detail[]="chance"; char line[]="AP"; char health[1]="";\n' + combat_source[combat_start:combat_end] + ' return (SDL_FRect){x,y,width,height};\n}\n'
 
 layout_code = r'''
@@ -143,6 +143,9 @@ static struct {bool active;} gamepad;
 static ModernDetails detail;
 static SDL_FRect world_hover_rect,painted;
 static TigRect target_rect;
+/* The painted look, and where it shows the maintained spells. */
+static void *slip_sheet,*world_sheet;
+static SDL_FRect maintained_rect;
 static int native_panel(void){return panel;}
 static bool hud_region(float x,float y){(void)x;(void)y; return over_hud;}
 static int64_t modern_portrait_target(void){return portrait;}
@@ -154,7 +157,7 @@ static bool pad_target_locked(void){return locked;}
 static void object_get_rect(int64_t target,int flags,TigRect* rect){(void)target;(void)flags;*rect=target_rect;}
 static int hrp_iso_window_width_get(void){return (int)(canvas_w*world_factor);}
 static int hrp_iso_window_height_get(void){return (int)(canvas_h*world_factor);}
-static void hud_panel(SDL_FRect r){painted=r;}
+static void hud_slip(SDL_FRect r){painted=r;}
 ''' + base_geometry + bottom_helpers + inspection + combat_helpers + quote + r'''
 static bool overlap(SDL_FRect a,SDL_FRect b){
     return a.w>0 && a.h>0 && b.w>0 && b.h>0
@@ -205,7 +208,9 @@ static SDL_FRect run_case(void){
     return q;
 }
 
-int main(void){
+static void look(void){
+    canvas_w=1440;canvas_h=900;reading_scale=100;quote_text_width=378;world_factor=1;
+    hud_hidden=over_hud=locked=gamepad.active=false;has_detail=true;portrait=0;
     /* Even with turn controls the gauges must not create a floating card. */
     mouse_x=720;mouse_y=630;detail=(ModernDetails){.bar_count=1};
     target_rect=(TigRect){700,600,40,50};
@@ -267,6 +272,13 @@ int main(void){
     target_rect=(TigRect){1060,120,40,80};
     run_case();assert(last_feasible);
     printf("PASS: %d tactical quote/inspection/target layout cases, including explicit impossible fallback\n",cases+8);
+}
+int main(void){
+    look();
+    slip_sheet=world_sheet=&detail;maintained_rect=(SDL_FRect){580,82,280,64};look();
+    /* The name of the fighter has its place between the spells and the quote. */
+    canvas_w=1440;canvas_h=900;world_factor=1;portrait=2;target_rect=(TigRect){100,500,40,50};
+    SDL_FRect q=run_case();assert(q.y>=maintained_rect.y+maintained_rect.h+text_line_height()+16);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-combat-overlay-') as directory:

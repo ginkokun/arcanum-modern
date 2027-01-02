@@ -178,6 +178,7 @@ static void text_draw(int font,const char* text,float x,float y,SDL_Color color)
 
 }
 '''
+code += '\n' + function(modern, 'text_line_end')
 code += '\n' + function(modern, 'text_paragraph')
 code += '\n' + function(mes, 'mes_load_written_document')
 names_start=written.index('static const char* written_ui_mes_file_names')
@@ -222,13 +223,19 @@ static void menu_button(SDL_FRect r,int action,const char* label,bool enabled) {
     (void)r;(void)action;(void)label;(void)enabled;
 }
 static const char* menu_text(int n) {(void)n;return "Close";}
+/* The painted windows have a test of their own: tests/work_windows. */
+static void* game_papers_sheet;
+static void draw_written_window(void) {assert(false);}
+static void written_ornament(SDL_FRect r) {(void)r;assert(false);}
 '''
+style_start = panels.index('typedef struct WrittenStyle')
+code += '\n' + panels[style_start:panels.index('} WrittenStyle;', style_start) + len('} WrittenStyle;')] + '\n'
 code += '\n' + legacy_setting_source(SRC / 'ui')
 code += '\n' + '\n'.join(function(modern, name) for name in (
     'load_settings', 'menu_paragraph_aligned', 'menu_paragraph',
 ))
 code += '\n' + '\n'.join(function(panels, name) for name in (
-    'written_utf8_body', 'written_document_page', 'written_book_page', 'draw_written_book', 'draw_written_document', 'draw_written',
+    'written_utf8_body', 'written_text_follows', 'written_document_page', 'written_book_page', 'draw_written_book', 'draw_written_document', 'draw_written',
 ))
 
 rumor = source('game/rumor.c')

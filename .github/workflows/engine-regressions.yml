@@ -53,6 +53,7 @@ jobs:
             /game/modern-ui/death-scene.png
             /game/modern-ui/death-front.png
             /game/modern-ui/Heading.ttf
+            /game/modern-ui/game-slip.png
             /game/modern-ui/menu-board-middle.png
             /game/modern-ui/menu-board-middle-shade.png
             /game/modern-ui/menu-board-wide.png
@@ -60,6 +61,14 @@ jobs:
             /game/modern-ui/menu-divider.png
             /game/modern-ui/menu-plaques.png
             /game/modern-ui/menu-logo.png
+            /game/modern-ui/game-board.png
+            /game/modern-ui/game-pieces.png
+            /game/modern-ui/world-panels.png
+            /game/modern-ui/game-fittings.png
+            /game/modern-ui/game-papers.png
+            /game/modern-ui/game-hero.png
+            /game/modern-ui/game-book.png
+            /game/modern-ui/game-signs.png
             /game/modern-ui/subtitles/
             /resources/aid/
             /resources/tutorial/
@@ -116,6 +125,9 @@ jobs:
       - name: Check that the middle button slides the world view and the maps
         if: ${{ !cancelled() }}
         run: python3 tests/test_view_slide.py
+      - name: Check that a question over the world needs a plain yes
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_world_question.py
       - name: Check edge scrolling speed, limits and persistence
         if: ${{ !cancelled() }}
         run: python3 tests/test_edge_scroll_speed.py
@@ -280,6 +292,9 @@ jobs:
       - name: Check that every menu window stays on its board and its controls where they are seen
         if: ${{ !cancelled() }}
         run: python3 tests/menu_windows/check.py build/sdl/include
+      - name: Check the hour that the clock of the sleep window promises
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_sleep_hours.py
       - name: Check the menu's clockwork, watch and light
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_motion.py
@@ -407,3 +422,64 @@ jobs:
           python3 tests/test_map_lighting.py
           rustc --edition=2021 --test -O source/src/ui/map_tiles.rs -o "$RUNNER_TEMP/test-map-tiles"
           "$RUNNER_TEMP/test-map-tiles"
+
+  # Each painted window is drawn a thousand times beside the one it replaces. Together they take longer
+  # than all the checks above, so that each has a machine of its own.
+  painted:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: the windows of the game keep every control, place and text
+            check: game_windows
+          - name: the panels over the world keep every control, word and figure
+            check: world_panels
+          - name: the spells, skills, schematics, sleep, fate and amounts keep theirs, clear of the brass
+            check: work_windows
+          - name: the character sheet keeps every control, word and way of the direction pad
+            check: sheet_window
+          - name: the log book keeps every entry, control and mark of the former one
+            check: book_window
+          - name: the finish for magick and technology changes only the look of the panels
+            check: aptitude_look
+            languages: English
+          - name: the finish for magick and technology changes only the look of the panels
+            check: aptitude_look
+            languages: French long
+          - name: the finish for magick and technology changes only the look of the character sheet
+            check: aptitude_sheet
+          - name: the finish for magick and technology changes only the look of the windows
+            check: aptitude_windows
+    name: painted (${{ matrix.check }}${{ matrix.languages && format(', {0}', matrix.languages) }})
+    env:
+      CC: gcc -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /source/src/
+            /shared/
+            /source/first_party/tig/include/
+            /source/third_party/stb/
+            /game/modern-ui/Book.ttf
+            /game/modern-ui/Heading.ttf
+            /game/modern-ui/menu-*.png
+            /game/modern-ui/game-*.png
+            /game/modern-ui/world-*.png
+            /game/modern-ui/aptitude-*.png
+            /tests/
+      # The headers alone: the same version that source/first_party/tig builds the game with.
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: libsdl-org/SDL
+          ref: release-3.4.8
+          path: build/sdl
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /include/SDL3/
+      - name: Check that ${{ matrix.name }}
+        run: python3 tests/${{ matrix.check }}/check.py build/sdl/include ${{ matrix.languages }}

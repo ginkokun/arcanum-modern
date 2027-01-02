@@ -42,6 +42,21 @@ static bool tutorial_needs_player(enum TutorialStep step)
         || step==TUTORIAL_SPELLS || step==TUTORIAL_ROUTE;
 }
 
+/* Where a lesson over the world begins: below the top panel, the tips of the controller and,
+ * if it is wide enough to meet it, the tracked quest. */
+static float tutorial_note_top(float width)
+{
+    float top=112;
+    // A connected controller can still show its HUD during keyboard lessons.
+    if(tutorial_gamepad || (gamepad.active && gamepad.enabled && gamepad.device))top=tactical_active()?240:top_bar_rect(0,0,0,TOP_BAR_SOURCE_HEIGHT).h+92;
+    if(pad_tips_over.w>0)top=fmaxf(top,pad_tips_over.y+pad_tips_over.h+8);
+    if(quest_tracker_shown()){
+        SDL_FRect quest=quest_tracker_rect();
+        if((canvas_w+width)/2>quest.x)top=fmaxf(top,quest.y+quest.h+4);
+    }
+    return top;
+}
+
 static void tutorial_draw_lesson(void)
 {
     static int previous=-1;
@@ -50,7 +65,9 @@ static void tutorial_draw_lesson(void)
     static unsigned initial_slot;
     static float initial_zoom;
     static bool initial_toggle,portrait_seen,search_seen;
-    tutorial_next_rect=(SDL_FRect){0};
+    tutorial_next_rect=tutorial_note=tutorial_over=(SDL_FRect){0};
+    float note_height=tutorial_note_height;
+    tutorial_note_height=0;
     if(!tutorial_available || tutorial_starting || !visible())return;
     int64_t pc=player_get_local_pc_obj();
     int64_t guide=tutorial_actor("G_9446D492_810B_D640_A404_25CBFAC90F01");
@@ -411,6 +428,7 @@ static void tutorial_draw_lesson(void)
         if(defeated)quest_state_set(pc,1980,QUEST_STATE_COMPLETED,guide);
         if(defeated)tutorial_save_marker("completed-v1");
         tutorial_skip=false;
+        tutorial_note_height=note_height; /* the next note follows in the next frame */
         return;
     }
     tutorial_skip=false;
@@ -436,7 +454,6 @@ static void tutorial_draw_lesson(void)
         for(int k=0;k<3;k++){outline(r,glow);r.x--;r.y--;r.w+=2;r.h+=2;}
         break;
     }
-    float width=fminf(tutorial_gamepad && journal?1240:1050,canvas_w-32);
     char hint[768];int binding=target>=0?key_for_action(target):-1;
     if(tutorial_gamepad)pad_format_prompt(hint,sizeof(hint),line);
     else if(binding>=0)snprintf(hint,sizeof(hint),"%s  [%s]",line,key_name(binding));
@@ -448,26 +465,35 @@ static void tutorial_draw_lesson(void)
         skip_label=skip_icons;
     }
     float skip_width=fmaxf(106,text_measure(1,skip_label)+34);
-    float text_width=width-(optional?skip_width+39:24);
+    float beside=optional?skip_width+39:24;
+    /* On the slip it has the margins of a short hint, like hud_tip(): more wood beside the
+     * words, and a lower strip that leaves more of the window under it in sight. */
+    float side=slip_sheet?14.2f:12,above=slip_sheet?2.35f:8;
+    bool painted=panel==2 && game_sheet;
+    float width=painted?game_lesson_width(hint,beside):fminf(tutorial_gamepad && journal?1240:1050,canvas_w-32);
+    float text_width=width-beside;
+    if(!optional)width+=2*(side-12);
     int rows=menu_paragraph(hint,(SDL_FRect){0,0,text_width,0},0,GOLD);
-    float height=fmaxf(60.0f,rows*text_line_height()+16.0f);
-    float top=112;
-    // A connected controller can still show its HUD during keyboard lessons.
-    if(tutorial_gamepad || (gamepad.active && gamepad.enabled && gamepad.device))top=tactical_active()?240:top_bar_rect(0,0,0,TOP_BAR_SOURCE_HEIGHT).h+92;
+    float height=fmaxf(60.0f,rows*text_line_height()+2*above);
     /* Journal filters sit below the book. Other panels put their controls
      * at the bottom of the screen, including the map's route button. */
-    float footer=tutorial_gamepad && panel && !journal?128:5;
+    float footer=work_window_shown()?work_lesson_footer(height):tutorial_gamepad && panel && !journal?128:5;
     /* Leave the quick slots and the inventory confirmation button accessible. */
     if(panel==2 && !journal && binding_dock.w>0)
-        footer=fmaxf(5,canvas_h-binding_dock.y+8);
-    SDL_FRect note={(canvas_w-width)/2,panel||journal?canvas_h-height-footer:top,width,height};
+        footer=fmaxf(5,canvas_h-binding_dock.y+(painted?4:8));
+    SDL_FRect note={(canvas_w-width)/2,panel||journal?canvas_h-height-footer:tutorial_note_top(width),width,height};
     tutorial_pad_visible=tutorial_gamepad;
-    if(tutorial_gamepad)hud_panel(note);
+    if(panel==2)tutorial_note=note;
+    if(!panel && !journal)tutorial_over=note;
+    tutorial_note_height=height;
+    if(slip_sheet || tutorial_gamepad)hud_slip(note);
     else {fill(note,(SDL_Color){28,21,15,245});outline(note,GOLD);}
-    menu_paragraph(hint,(SDL_FRect){note.x+12,note.y+(height-rows*text_line_height())/2,text_width,rows*text_line_height()},0,GOLD);
+    menu_paragraph(hint,(SDL_FRect){note.x+side,note.y+(height-rows*text_line_height())/2+(slip_sheet?.65f:0),text_width,rows*text_line_height()},0,slip_sheet?GAME_TEXT:GOLD);
     if(optional){
         tutorial_next_rect=(SDL_FRect){note.x+note.w-skip_width-11,note.y+(height-42)/2,skip_width,42};
-        menu_plaque(tutorial_next_rect,true,false);
-        button_label(1,skip_label,tutorial_next_rect,true,GOLD);
+        bool key=slip_sheet && game_sheet,hover=key && !pad_focus_shown() && inside(tutorial_next_rect,mouse_x,mouse_y);
+        if(key)game_button_surface(tutorial_next_rect,false,true,hover,false);
+        else menu_plaque(tutorial_next_rect,true,false);
+        button_label(1,skip_label,tutorial_next_rect,true,key?game_control_color(false,hover,true):GOLD);
     }
 }

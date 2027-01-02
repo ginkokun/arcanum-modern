@@ -19,8 +19,13 @@ ASSETS = ('Book.ttf', 'Heading.ttf', 'FONT-LICENSE.txt', 'menu-background.png', 
           'menu-clockwork.png', 'menu-lamp.png', 'menu-orb.png',
           'menu-board-middle.png', 'menu-board-middle-shade.png', 'menu-board-wide.png', 'menu-board-wide-shade.png',
           'menu-divider.png', 'menu-plaques.png', 'menu-logo.png',
+          'game-board.png', 'game-pieces.png', 'world-panels.png',
+          'game-fittings.png', 'game-papers.png', 'game-hero.png', 'game-book.png', 'game-signs.png',
+          'aptitude-technology-still.png', 'aptitude-technology-live.png', 'aptitude-magick-still.png', 'aptitude-magick-live.png',
+          'aptitude-technology-hero.png', 'aptitude-technology-board.png', 'aptitude-technology-sheet.png', 'aptitude-technology-windows.png',
+          'aptitude-magick-hero.png', 'aptitude-magick-board.png', 'aptitude-magick-sheet.png', 'aptitude-magick-windows.png',
           'death-background.png', 'death-sky.png', 'death-leaves.png', 'death-scene.png', 'death-front.png',
-          'skill-icons.png', 'hud-atlas.png', 'top-bar.png', 'bottom-bar.png', 'play-panel.png',
+          'skill-icons.png', 'hud-atlas.png', 'top-bar.png', 'bottom-bar.png', 'play-panel.png', 'game-slip.png',
           'control-icons.png', 'splash/splash1.png', 'splash/splash2.png', 'splash/splash3.png') + tuple(
     # English captions for cinematics and ending slides; language packs add the others.
     sorted(path.relative_to(ROOT/'game/modern-ui').as_posix() for path in (ROOT/'game/modern-ui/subtitles').rglob('*.srt')))

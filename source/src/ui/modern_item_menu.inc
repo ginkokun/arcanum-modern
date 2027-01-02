@@ -118,6 +118,14 @@ static void item_menu_row(ItemMenuLayout* menu, SDL_FRect rect, int choice, bool
     menu->rows[menu->row_count++] = (ItemMenuRow) { rect, choice, enabled };
 }
 
+static SDL_FRect game_tips;
+
+/* The controller's menu ends over the tips on the wood of the window. */
+static float item_menu_floor(void)
+{
+    return item_menu.pad && game_tips.w > 0 && game_tips.y > canvas_h / 2 ? game_tips.y - 4 : canvas_h;
+}
+
 /* The first option lies under the pointer that opened the menu. Near the
  * bottom the menu is reversed, so this holds there too. Without one, no other
  * option takes its place: a second click must never give or drop the item. */
@@ -137,7 +145,7 @@ static ItemMenuLayout item_menu_layout(void)
     float fixed = 2 * pad + (menu.action ? row : 0) + (item_menu.assign ? row : 0) + header + separator + row;
     float below = canvas_h - 8 - (item_menu.y - pad - row / 2), above = item_menu.y + pad + row / 2 - 8;
     /* The controller has its own highlight, so its menu keeps one order and may move. */
-    if (item_menu.pad) below = canvas_h - 16;
+    if (item_menu.pad) below = item_menu_floor() - 16;
     bool reversed = !item_menu.pad && above > below && fixed + SDL_min(menu.count, ITEM_MENU_ROWS) * row > below;
     int per_page = SDL_clamp((int)(((reversed ? above : below) - fixed) / row), 2, ITEM_MENU_ROWS);
     menu.pages = 1;
@@ -184,7 +192,7 @@ static ItemMenuLayout item_menu_layout(void)
     float x = SDL_clamp(item_menu.x - 22, 8.f, fmaxf(8, canvas_w - width - 8));
     float y = item_menu.y - pad - lead / 2;
     if (reversed) y = item_menu.y + pad + lead / 2 - height;
-    y = SDL_clamp(y, 8.f, fmaxf(8, canvas_h - height - 8));
+    y = SDL_clamp(y, 8.f, fmaxf(8, item_menu_floor() - height - 8));
     menu.box = (SDL_FRect) { x, y, width, height };
 
     float inner = width - 2 * pad, at = y + pad;
@@ -384,10 +392,12 @@ static void item_menu_tick(void)
 
 static void item_menu_portrait(int64_t to, SDL_FRect rect, bool available)
 {
-    fill(rect, (SDL_Color) { 12, 9, 6, 255 });
-    tactical_portrait(to, (SDL_FRect) { rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2 });
+    if (drawing_game_window) game_piece(PIECE_SMALL_FACE, rect);
+    else fill(rect, (SDL_Color) { 12, 9, 6, 255 });
+    const float inset = 1;
+    tactical_portrait(to, (SDL_FRect) { rect.x + inset, rect.y + inset, rect.w - 2 * inset, rect.h - 2 * inset });
     if (!available) fill(rect, (SDL_Color) { 12, 9, 6, 150 });
-    outline(rect, MUTED);
+    if (!drawing_game_window) outline(rect, MUTED);
 }
 
 static void item_menu_reason(int reason, int64_t to, SDL_FRect area)
@@ -398,14 +408,20 @@ static void item_menu_reason(int reason, int64_t to, SDL_FRect area)
     button_label(0, text, (SDL_FRect) { area.x + area.w - width, area.y, width, area.h }, false, (SDL_Color) { 214, 96, 74, 255 });
 }
 
+static void item_menu_line(SDL_FRect line)
+{
+    if (slip_sheet) hud_slip_line(line.x, line.y, line.w);
+    else fill(line, (SDL_Color) { 122, 92, 48, 255 });
+}
+
 static void draw_item_menu(void)
 {
     ItemMenuLayout menu = item_menu_layout();
     const SDL_Color ivory = MENU_IVORY, faded = { 128, 114, 88, 255 };
     /* The wood alone would let the item grid show through. */
-    fill(menu.box, (SDL_Color) { 14, 9, 6, 255 });
-    hud_panel(menu.box);
-    if (menu.line.w > 0) fill(menu.line, (SDL_Color) { 122, 92, 48, 255 });
+    if (!slip_sheet) fill(menu.box, (SDL_Color) { 14, 9, 6, 255 });
+    hud_slip(menu.box);
+    if (menu.line.w > 0) item_menu_line(menu.line);
     if (menu.count) {
         const char* title = tr("Envoyer à", "Send to");
         SDL_FRect head = menu.header;
@@ -413,19 +429,22 @@ static void draw_item_menu(void)
         button_label(0, title, (SDL_FRect) { head.x, head.y, width, head.h }, false, MUTED);
         SDL_FRect rest = { head.x + width + 12, head.y, head.w - width - 12, head.h };
         if (menu.blocked) item_menu_reason(menu.blocked, item_menu.actor, rest);
-        else fill((SDL_FRect) { rest.x, rest.y + rest.h / 2, rest.w, 2 }, (SDL_Color) { 122, 92, 48, 255 });
+        else item_menu_line((SDL_FRect) { rest.x, rest.y + rest.h / 2, rest.w, 2 });
     }
     int member = 0;
     for (int i = 0; i < menu.row_count; i++) {
         const ItemMenuRow* row = &menu.rows[i];
         SDL_FRect r = row->rect;
         bool over = item_menu.pad ? row->choice == item_menu.focus : row->enabled && inside(r, mouse_x, mouse_y);
-        if (over) {
+        bool turn = row->choice == ITEM_MENU_PREVIOUS || row->choice == ITEM_MENU_NEXT;
+        /* Red light from thread to thread, as on the slip of any menu. */
+        if (over && slip_sheet && row->enabled) game_row_light(turn ? r : (SDL_FRect) { menu.box.x + 4, r.y, menu.box.w - 8, r.h });
+        else if (over) {
             fill(r, row->enabled ? (SDL_Color) { 112, 24, 18, 235 } : (SDL_Color) { 46, 34, 24, 235 });
             outline(r, row->enabled ? UI_RED : MUTED);
         }
-        SDL_Color color = row->enabled ? ivory : faded;
-        if (row->choice == ITEM_MENU_PREVIOUS || row->choice == ITEM_MENU_NEXT) {
+        SDL_Color color = row->enabled ? slip_sheet && over ? GAME_CHOSEN : ivory : faded;
+        if (turn) {
             control_symbol(r, row->choice == ITEM_MENU_NEXT ? ">" : "<", row->enabled, over);
             continue;
         }
@@ -442,7 +461,7 @@ static void draw_item_menu(void)
             member++;
             SDL_FRect portrait = { r.x + 4, r.y + 3, side, side };
             item_menu_portrait(who, portrait, row->enabled);
-            if (!row->enabled) draw_item_mark(FIT_UNUSABLE, portrait.x + side - side * .4f, portrait.y - 1, side * .42f);
+            if (!row->enabled) draw_item_mark(FIT_UNUSABLE, portrait.x + side - side * .4f, portrait.y - 1, face_mark_side(side));
             SDL_strlcpy(name, actor_name(who), sizeof(name));
             text = name;
         } else if (row->choice == ITEM_MENU_DROP) {

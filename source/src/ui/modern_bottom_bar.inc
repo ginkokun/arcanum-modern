@@ -68,23 +68,49 @@ static void bottom_bar_number(const char* label,SDL_FRect r)
     SDL_SetRenderScale(renderer,sx,sy);
 }
 
+/* The liquid is a picture of a full flask, of which the lower part is shown; over it lie
+ * its surface and the glass with the lamp in it. */
+static void bottom_bar_flask(float amount,bool fatigue)
+{
+    SDL_FRect r=bottom_bar_rect(fatigue?1963:41,82,72.2f,246.2f);
+    if(amount>0) {
+        float level=r.y+r.h*(1-amount);
+        world_part(fatigue?PANEL_LIQUID_FATIGUE:PANEL_LIQUID_HEALTH,r,0,1-amount,1,1,WORLD_LIGHT);
+        /* Five small bubbles rise through it in about half a minute. */
+        for(int i=0;i<5;i++) {
+            const float across[]={.30f,.64f,.42f,.72f,.52f},size[]={2,3,2.5f,1.8f,2.8f},speed[]={.034f,.052f,.041f,.029f,.047f};
+            float high=fmodf(world_seconds()*speed[i]+i*.23f+(fatigue?.11f:0),1);
+            if(high<amount-.03f)world_bubble(r.x+r.w*across[i]+sinf(high*22+i)*.7f,r.y+r.h*(1-high),size[i]);
+        }
+        /* Nearly full or nearly empty the surface still stays within the glass. */
+        if(amount<1)world_piece(fatigue?PANEL_SURFACE_FATIGUE:PANEL_SURFACE_HEALTH,
+            (SDL_FRect){r.x,fmaxf(r.y,fminf(r.y+r.h-5,level-2.5f)),r.w,5});
+    }
+    world_piece(PANEL_GLASS,r);
+}
+
 static void bottom_bar_resource(int value,int maximum,bool fatigue)
 {
     SDL_FRect glass=bottom_bar_rect(fatigue?1957:47,90,72,238);
     float amount=fmaxf(0,fminf(1,maximum>0?(float)value/maximum:0));
-    float liquid=glass.y+glass.h*(1-amount);
-    /* Keep the generated dark glass visible above the liquid. */
-    if(amount>0) {
-        SDL_FRect filled={glass.x,liquid,glass.w,glass.h*amount};
-        if(bottom_bar_liquid[fatigue])SDL_RenderTexture(renderer,bottom_bar_liquid[fatigue],NULL,&filled);
-        else fill(filled,fatigue?(SDL_Color){31,98,200,255}:(SDL_Color){190,36,42,255});
-    }
-    if(amount>0)ellipse(glass.x+glass.w/2,liquid,glass.w/2,1,
-        fatigue?(SDL_Color){96,164,226,255}:(SDL_Color){227,100,97,255});
-    fill((SDL_FRect){glass.x+4,glass.y+2,1.5f,glass.h-4},(SDL_Color){237,241,230,80});
-    SDL_FRect plaque=bottom_bar_rect(fatigue?1951:37,371,92,43);
     char number[64];snprintf(number,sizeof(number),"%d / %d",value,maximum);
-    bottom_bar_number(number,plaque);
+    if(world_sheet) {
+        bottom_bar_flask(amount,fatigue);
+        world_number(0,number,bottom_bar_rect(fatigue?1943:21,366,112,43),GAME_GOLD);
+    } else {
+        float liquid=glass.y+glass.h*(1-amount);
+        /* Keep the generated dark glass visible above the liquid. */
+        if(amount>0) {
+            SDL_FRect filled={glass.x,liquid,glass.w,glass.h*amount};
+            if(bottom_bar_liquid[fatigue])SDL_RenderTexture(renderer,bottom_bar_liquid[fatigue],NULL,&filled);
+            else fill(filled,fatigue?(SDL_Color){31,98,200,255}:(SDL_Color){190,36,42,255});
+        }
+        if(amount>0)ellipse(glass.x+glass.w/2,liquid,glass.w/2,1,
+            fatigue?(SDL_Color){96,164,226,255}:(SDL_Color){227,100,97,255});
+        fill((SDL_FRect){glass.x+4,glass.y+2,1.5f,glass.h-4},(SDL_Color){237,241,230,80});
+        SDL_FRect plaque=bottom_bar_rect(fatigue?1951:37,371,92,43);
+        bottom_bar_number(number,plaque);
+    }
     SDL_FRect hover=bottom_bar_rect(fatigue?1928:14,12,142,412);
     if(inside(hover,mouse_x,mouse_y)) {
         char hint[256];snprintf(hint,sizeof(hint),"%s : %d / %d",character_text(fatigue?107:106),value,maximum);
@@ -165,6 +191,30 @@ static SDL_FRect bottom_hover_overflow(SDL_FRect content,const ModernDetails* de
     return (SDL_FRect){content.x-12,content.y-10,content.w+24,content.h+20};
 }
 
+/* Whoever is looked at has the frame and the gauges of the fighter whose turn it is, who
+ * stands at the same place of the same window. */
+static void bottom_hover_portrait(int number,SDL_FRect content)
+{
+    if(!world_sheet){draw_portrait(number,(SDL_FRect){content.x,content.y+2,48,fminf(57,content.h-2)});return;}
+    aptitude_frame((SDL_FRect){content.x+.1f,content.y+2.2f,45,54.4f});
+    portrait_laid(number,(SDL_FRect){content.x+2.3f,content.y+4.4f,40.6f,50},true);
+}
+
+/* The liquid is as long as in the former bar and a little higher. Between
+ * large letters a bar may have no room for two ends of brass. */
+static void bottom_hover_gauge(SDL_FRect bar,int kind,float fraction,SDL_Color color)
+{
+    if(!world_sheet || bar.w<13){
+        fill(bar, (SDL_Color) { 35, 30, 25, 255 });
+        fill((SDL_FRect){bar.x+1,bar.y+1,(bar.w-2)*fraction,bar.h-2},color);
+        outline(bar, MUTED);
+        return;
+    }
+    world_length(PANEL_TROUGH,(SDL_FRect){bar.x-1.2f,bar.y+bar.h/2-6.3f,bar.w+2.4f,12.6f},WORLD_LIGHT);
+    if(fraction>0)world_piece(kind==1?PANEL_TUBE_FATIGUE:kind==2?PANEL_TUBE_POISON:PANEL_TUBE_HEALTH,
+        (SDL_FRect){bar.x+1,bar.y+bar.h/2-4,fmaxf(2,(bar.w-2)*fraction),8});
+}
+
 static bool draw_bottom_hover(SDL_FRect content)
 {
     const ModernDetails* detail=bottom_hover_detail();if(!detail)return false;
@@ -175,11 +225,12 @@ static bool draw_bottom_hover(SDL_FRect content)
     float bar_height=detail->bar_count?line_height:0,extra_height=detail->extra_count && !compact?24:0;
     SDL_FRect overflow=bottom_hover_overflow(content,detail);
     if(overflow.h>0) {
-        hud_panel(overflow);
+        hud_slip(overflow);
         content=(SDL_FRect){overflow.x+12,overflow.y+10,overflow.w-24,overflow.h-20};
     }
     bool picture=detail->portrait>=0 || detail->icon>=0;
-    if(detail->portrait>=0)draw_portrait(detail->portrait,(SDL_FRect){content.x,content.y+2,48,fminf(57,content.h-2)});
+    aptitude_hint=overflow.h>0;
+    if(detail->portrait>=0)bottom_hover_portrait(detail->portrait,content);
     else if(detail->icon>=0)draw_art(detail->icon,(SDL_FRect){content.x,content.y+2,48,48},true);
     if(picture){content.x+=58;content.w-=58;}
     char description[40100]="";size_t used=0;
@@ -219,10 +270,7 @@ static bool draw_bottom_hover(SDL_FRect content)
         const char* value=game_text(detail->lines[i]);float value_width=ceilf(button_text_bounds(0,value).w)+4;
         float x=content.x+j*(column+gap);
         SDL_FRect bar={x,y+(bar_height-9)/2,fmaxf(4,column-value_width-6),9};
-        fill(bar, (SDL_Color) { 35, 30, 25, 255 });
-        float fraction=fmaxf(0,fminf(1,detail->bar_values[j]/100.f));
-        fill((SDL_FRect){bar.x+1,bar.y+1,(bar.w-2)*fraction,bar.h-2},color);
-        outline(bar, MUTED);
+        bottom_hover_gauge(bar,kind,fmaxf(0,fminf(1,detail->bar_values[j]/100.f)),color);
         button_label(0,value,(SDL_FRect){x+bar.w+6,y,column-bar.w-6,bar_height},true,color);
     }
     float icons_x=compact?text.x+text.w:content.x;
@@ -235,12 +283,64 @@ static bool draw_bottom_hover(SDL_FRect content)
 static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect content);
 static void draw_combat_mode_button(SDL_FRect content,bool turn_based);
 
+/* A round button. x and y are the middle of its rim. */
+static void bottom_bar_round(int piece,float x,float y,SDL_FRect zone,int action,bool available)
+{
+    world_button(piece,bottom_bar_rect(x-61,y-61,122,122),zone,action,available,255);
+}
+
+/* A sign of the game beside a figure. It brings a black field of its own, which would
+ * show as a patch in the window, so only its light is added to what lies there. */
+static void world_icon(int number, SDL_FRect r)
+{
+    tig_art_id_t id;
+    if (tig_art_interface_id_create(number, 0, 0, 0, &id) != TIG_OK) return;
+    ArtTexture* art = art_get(id);
+    if (!art || !art->texture) return;
+    SDL_BlendMode blend;
+    SDL_GetTextureBlendMode(art->texture, &blend);
+    SDL_SetTextureBlendMode(art->texture, SDL_BLENDMODE_ADD);
+    draw_art_id(id, r, true);
+    SDL_SetTextureBlendMode(art->texture, blend);
+}
+
+/* The buttons of the bottom panel, the money and the ammunition. A fight closes the last
+ * round button with a cover and has two keys at the left. */
+static void draw_bottom_bar_pieces(int64_t pc,bool available,bool combat,int ammo_type)
+{
+    bottom_bar_round(PANEL_FACE_FIGHT,293,98.8f,bottom_bar_rect(226,36,134,136),combat?1103:7,available);
+    bottom_bar_round(PANEL_FACE_SKILLS,1847,97.6f,bottom_bar_rect(1774,36,134,136),5,available);
+    bottom_bar_round(PANEL_FACE_SPELLS,1729.6f,200.6f,bottom_bar_rect(1657,138,134,136),6,available);
+    if(combat) {
+        world_piece(PANEL_FACE_COVER,bottom_bar_rect(1785.4f,261.4f,122,122));
+        world_piece(PANEL_FRAME_KEYS,bottom_bar_rect(189,287,206.9f,111.4f));
+        top_bar_key(0,bottom_bar_rect(200,298,90.2f,90.2f),bottom_bar_rect(174,287,118.5f,111),1105,available);
+        top_bar_key(1,bottom_bar_rect(294.8f,298,90.2f,90.2f),bottom_bar_rect(292.5f,287,103,111),1104,available);
+    } else bottom_bar_round(PANEL_FACE_SCHEMATICS,1846.4f,322.4f,bottom_bar_rect(1774,258,134,136),8,available);
+
+    /* With a weapon that needs ammunition: a second window in peace, one for both in a fight. */
+    bool ammo=ammo_type>=0;
+    if(ammo)world_piece(combat?PANEL_PURSE_TALL:PANEL_PURSE,combat?bottom_bar_rect(153,176,279,102):bottom_bar_rect(153,271,279,77));
+    char value[32];snprintf(value,sizeof(value),"%d",item_gold_get(pc));
+    world_piece(PANEL_COINS,bottom_bar_rect(165,combat && ammo?184:195,76.4f,44.6f));
+    world_number(0,value,combat && ammo?bottom_bar_rect(245,187,175,49):bottom_bar_rect(245,195,175,51),GAME_GOLD);
+    if(!ammo)return;
+    snprintf(value,sizeof(value),"%d",item_ammo_quantity_get(pc,ammo_type));
+    world_icon(250+ammo_type,combat?bottom_bar_rect(179,237,42,30):bottom_bar_rect(172,290,56,40));
+    world_number(0,value,combat?bottom_bar_rect(245,234,175,30):bottom_bar_rect(245,284,175,51),GAME_GOLD);
+}
+
 static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals)
 {
-    if(bottom_bar_texture) {
+    int64_t weapon=item_wield_get(pc,ITEM_INV_LOC_WEAPON);
+    int ammo_type=weapon!=OBJ_HANDLE_NULL?item_weapon_ammo_type(weapon):-1;
+    if(ammo_type>=TIG_ART_AMMO_TYPE_COUNT)ammo_type=-1;
+    if(world_sheet)world_piece(PANEL_BOTTOM,bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT));
+    else if(bottom_bar_texture) {
         SDL_FRect dst=bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT);
         SDL_RenderTexture(renderer,bottom_bar_texture,NULL,&dst);
     } else hud_frame(bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT),true);
+    draw_aptitude_bar(bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT),vitals);
 
     const float slots[]={536,641,746,850,951,1048,1146,1248,1354,1458};
     const float widths[]={94,94,94,93,91,91,91,94,94,93};
@@ -256,27 +356,31 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals
         face.y=floorf(face.y);
         Hotkey* hk=!combat || combat_player_controls(pc)?modern_hotkey_get(hotbar_offset()+i):NULL;
         draw_quickslot_item(hk,face);
-        top_bar_control(r,300+hotbar_offset()+i,available);
+        top_bar_control(r,300+hotbar_offset()+i,available,world_sheet?face:r);
         char key[8];snprintf(key,sizeof(key),"%s%d",hotbar_offset()?"+":"",(i+1)%10);
         float yy=face.y+face.h-2-number_ink.y-number_ink.h;
         /* A dark outline keeps the key readable over bright item/spell art. */
         text_draw(BUTTON_FONT,key,face.x+4,yy+1,(SDL_Color){0,0,0,255});
         text_draw(BUTTON_FONT,key,face.x+3,yy,GOLD);
     }
-    top_bar_native_button(bottom_bar_rect(226,36,134,136),combat?1103:7,470,true,available);
-    top_bar_native_button(bottom_bar_rect(1774,36,134,136),5,472,true,available);
-    top_bar_native_button(bottom_bar_rect(1657,138,134,136),6,473,true,available);
-    if(combat) {
-        /* The unused recess is decorative; keep both character panels together. */
-        SDL_FRect circle=bottom_bar_rect(1791,275,100,102);
-        ellipse(circle.x+circle.w/2,circle.y+circle.h/2,circle.w/2,circle.h/2,(SDL_Color){10,9,7,255});
-        top_bar_native_button(bottom_bar_rect(174,294,90,96),1105,modern_intgame_icon(0),false,available);
-        top_bar_native_button(bottom_bar_rect(280,294,90,96),1104,modern_intgame_icon(1),false,available);
-    } else top_bar_native_button(bottom_bar_rect(1774,258,134,136),8,471,true,available);
+    if(world_sheet)draw_bottom_bar_pieces(pc,available,combat,ammo_type);
+    else {
+        top_bar_native_button(bottom_bar_rect(226,36,134,136),combat?1103:7,470,true,available);
+        top_bar_native_button(bottom_bar_rect(1774,36,134,136),5,472,true,available);
+        top_bar_native_button(bottom_bar_rect(1657,138,134,136),6,473,true,available);
+        if(combat) {
+            /* The unused recess is decorative; keep both character panels together. */
+            SDL_FRect circle=bottom_bar_rect(1791,275,100,102);
+            ellipse(circle.x+circle.w/2,circle.y+circle.h/2,circle.w/2,circle.h/2,(SDL_Color){10,9,7,255});
+            top_bar_native_button(bottom_bar_rect(174,294,90,96),1105,modern_intgame_icon(0),false,available);
+            top_bar_native_button(bottom_bar_rect(280,294,90,96),1104,modern_intgame_icon(1),false,available);
+        } else top_bar_native_button(bottom_bar_rect(1774,258,134,136),8,471,true,available);
 
-    draw_art(474,bottom_bar_rect(163,193,82,62),true);
-    char gold[32];snprintf(gold,sizeof(gold),"%d",item_gold_get(pc));
-    bottom_bar_number(gold,bottom_bar_rect(245,198,175,51));
+        draw_art(474,bottom_bar_rect(163,193,82,62),true);
+        char gold[32];snprintf(gold,sizeof(gold),"%d",item_gold_get(pc));
+        bottom_bar_number(gold,bottom_bar_rect(245,198,175,51));
+    }
+    draw_aptitude_faces(vitals,combat);
 
     SDL_FRect content=bottom_bar_message_rect();
     if(!combat && combat_realtime_active()){
@@ -298,11 +402,9 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals
         button_label(0,status,content,true,MUTED);
     }
     /* Ammunition stays visible even while a game message occupies the panel. */
-    int64_t weapon=item_wield_get(pc,ITEM_INV_LOC_WEAPON);
-    if(weapon!=OBJ_HANDLE_NULL && item_weapon_ammo_type(weapon)!=10000) {
-        int type=item_weapon_ammo_type(weapon);
-        if(type>=0 && type<TIG_ART_AMMO_TYPE_COUNT)draw_art(250+type,bottom_bar_rect(170,combat?258:285,combat?42:56,combat?28:40),true);
-        char ammo[32];snprintf(ammo,sizeof(ammo),"%d",item_ammo_quantity_get(pc,type));
+    if(!world_sheet && ammo_type>=0) {
+        draw_art(250+ammo_type,bottom_bar_rect(170,combat?258:285,combat?42:56,combat?28:40),true);
+        char ammo[32];snprintf(ammo,sizeof(ammo),"%d",item_ammo_quantity_get(pc,ammo_type));
         bottom_bar_number(ammo,bottom_bar_rect(230,combat?258:280,185,combat?28:51));
     }
     draw_experience_gauge(pc,bottom_bar_rect(547,116,1023,25));

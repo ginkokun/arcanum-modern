@@ -142,6 +142,7 @@ static float mouse_x,mouse_y;
 static bool mainmenu_ui_is_active(void){return menu_active;}
 static int mainmenu_ui_window_type_get(void){return MM_WINDOW_OPTIONS;}
 static bool pad_sheet(void){return false;}
+static SDL_FRect pad_focus_place(PadFocus node){return node.rect;}
 static int intgame_mode_get(void){return 0;}
 static bool pad_action_available(int action){(void)action;return option_available;}
 static int pad_screen(void){return 0;}
@@ -149,6 +150,8 @@ static void modern_pad_log(const char* action,int a,int b){(void)action;(void)a;
 static int native_panel(void){return 0;}
 static bool inventory_stock_step(int* slot,int dy){(void)slot;(void)dy;assert(false);return false;}
 static bool native_menu(void){return menu_active;}
+static bool journal_painted(void){return false;}
+static bool pad_journal_past(int action,int candidate){(void)action;(void)candidate;return false;}
 static int modern_pad_focus(SDL_FRect* r,int count,int index,int x,int y)
 {(void)r;(void)count;(void)index;(void)x;(void)y;return 1;}
 static void panel_mouse_queue(int a,int x,int y,int event){(void)a;(void)x;(void)y;(void)event;}

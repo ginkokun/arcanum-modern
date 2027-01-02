@@ -47,7 +47,7 @@ enum { SDL_BUTTON_LEFT = 1, SDL_BUTTON_MIDDLE, SDL_BUTTON_RIGHT, SDL_BUTTON_X1, 
 #define SDL_BUTTON_MMASK SDL_BUTTON_MASK(SDL_BUTTON_MIDDLE)
 typedef struct { int type; struct { float x, y; } motion; struct { int button; float x, y; } button;
     struct { int type, mod; SDL_Scancode scancode; } key; } SDL_Event;
-static bool hud = true, follow_camera, allowed = true, menu, menu_suspended, slides, blocked, view_sliding, captured;
+static bool hud = true, follow_camera, allowed = true, menu, menu_suspended, asking_world, slides, blocked, view_sliding, captured;
 static int panel, window, renderer, width = 800, height = 450, command, commands, over = -1;
 static float canvas_w = 1600, canvas_h = 900, zoom = 1, mx, my;
 static Uint32 buttons;
@@ -122,6 +122,7 @@ int main(void)
     follow_camera = true; refused(); follow_camera = false; allowed = false; refused(); allowed = true;
     menu = true; refused(); menu = false; panel = 5; refused(); panel = 0; blocked = true; refused(); blocked = false;
     slides = true; refused(); slides = false; hud = false; refused(); hud = true; menu_suspended = true; refused(); menu_suspended = false;
+    asking_world = true; refused(); asking_world = false;
     interrupted(&menu, true); interrupted(&blocked, true); interrupted(&allowed, false); interrupted(&follow_camera, true);
     /* Other buttons do nothing during a slide, even when released after it. */
     reset(); move(400, 200); down(); move(450, 200);

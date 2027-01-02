@@ -45,12 +45,22 @@ enum { TIG_OK, ART_DRAW_SUBMITTED, MAX_BUTTONS=10, OBJ_F_TYPE, OBJ_TYPE_WEAPON,
 #define modern_inventory_at(x,y) (slots[next++])
 #define button(rect,id,...) (buttons[button_count++]=(Button){rect,id,true})
 #define button_label(font,value,...) (values[labels++]=atoi(value))
+#define inventory_item(art,rect) draw_art_id(art,rect,true)
+#define inventory_item_light(...) ((void)0)
+#define item_aura(...) (assert(!draws),lights++)
+#define game_doll(...) (dolls++)
+#define game_casting(slot,...) (castings|=1<<(slot))
+#define game_total(bounds,stat,on_rack,row,value,action) do { game_rects[row]=(stat); game_values[row]=atoi(value); \
+    assert((action)==(actor_seen==2?2410:738)+(row)); } while(0)
 #define inventory_detail_update(pc,obj,k) do { assert((pc)==(obj)); actor_seen=(obj); kind=(k); } while(0)
 
 static Button buttons[MAX_BUTTONS];
 static int slots[9], next, dragged, inventory_hover, button_count, values[2], labels;
 static int inventory_rack=1, ids[11], draws, failed, logs, actor_seen, kind;
 static float hover_x=-1,stat_size;
+static bool drawing_game_window;
+static int dolls, castings, lights, game_values[2];
+static SDL_FRect game_rects[2];
 
 static int tig_art_interface_id_create(int n,int a,int b,int c,int *id){
     assert(!a && !b && !c); *id=n; return TIG_OK;
@@ -84,6 +94,7 @@ int main(void){
     slots[6]=dragged=OBJ_TYPE_ARMOR;
     equipment_slots(r,1,1,2);
     assert(draws==11 && ids[4]==800 && ids[6]==244);
+    assert(lights==1); /* before all pictures, and none for what is being dragged */
     assert(button_count==2 && buttons[0].action==2410 && buttons[1].action==2411);
     assert(values[0]==21 && values[1]==22 && actor_seen==2 && kind==2);
 
@@ -92,6 +103,18 @@ int main(void){
     assert(!draws && !button_count);
     inventory_totals((SDL_FRect){0,0,98,36},1,false,false);
     assert(button_count==2 && buttons[1].rect.y==37 && values[0]==11 && values[1]==12);
+
+    /* On the walnut case an empty place shows its casting, and the totals keep their figures. */
+    drawing_game_window=true;hover_x=-1;actor_seen=0;
+    next=draws=button_count=labels=0;
+    equipment_slots(r,0,INVEN_UI_MODE_INVENTORY,1);
+    assert(dolls==1 && castings==(0x1ff&~(1<<4)) && draws==1 && ids[0]==800);
+    assert(game_values[0]==11 && game_values[1]==12 && !button_count);
+    assert(game_rects[0].x>=r.x && game_rects[0].x+game_rects[0].w<game_rects[1].x && game_rects[1].x+game_rects[1].w<=r.x+r.w);
+    inventory_totals((SDL_FRect){0,0,98,46},1,false,false);
+    assert(!game_rects[0].y && game_rects[1].y==46);
+    drawing_game_window=false;
+
     failed=1;
     for(int i=0;i<3;i++){inventory_stat_icon(241,r);inventory_stat_icon(676,r);}
     assert(logs==2);

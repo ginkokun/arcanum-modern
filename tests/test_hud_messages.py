@@ -6,7 +6,7 @@ import os, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]
 ui=(root/'source/src/ui/modern_ui.c').read_text()
 bottom=(root/'source/src/ui/modern_bottom_bar.inc').read_text()
-wrap=ui[ui.index('/* Wrap at Unicode character boundaries'):ui.index('\nstatic void description_panel(')]
+wrap=ui[ui.index('/* Where the line that starts here ends'):ui.index('\nstatic void description_panel(')]
 bar=(bottom[bottom.index('#define BOTTOM_BAR_WIDTH'):bottom.index('\nstatic void bottom_bar_load(')]
     +bottom[bottom.index('\nstatic SDL_FRect bottom_bar_rect('):bottom.index('\n/* Counters must never truncate')])
 message=ui[ui.index('static bool hud_message_visible('):ui.index('#include "modern_top_bar.inc"')]
@@ -39,7 +39,7 @@ static SDL_FRect box;
 static uint64_t SDL_GetTicks(void){return now;}
 static void fill(SDL_FRect r,SDL_Color c){(void)c;box=r;}
 static void outline(SDL_FRect r,SDL_Color c){(void)r;(void)c;}
-static void hud_panel(SDL_FRect r){fill(r,MUTED);outline(r,MUTED);}
+static void hud_slip(SDL_FRect r){fill(r,MUTED);outline(r,MUTED);}
 ''' + line_height + '\n' + wrap + bar + message + r'''
 
 static void compact(const char* src,char* dst){while(*src){if(*src!=' '&&*src!='\n')*dst++=*src;src++;}*dst=0;}

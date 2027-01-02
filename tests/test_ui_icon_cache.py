@@ -16,7 +16,7 @@ def between(start, end):
     return SOURCE[first:SOURCE.index(end, first)]
 
 
-struct = between("typedef struct ArtTexture {", "typedef struct Button {")
+struct = between("enum { ART_SHAPE =", "typedef struct Button {")
 state = between("static ArtTexture arts[", "static SDL_Texture *wood_texture")
 cache = between("static bool art_can_use_inventory_png(", "typedef enum {\n    ART_DRAW_SUBMITTED")
 leaving = between("void modern_ui_exit(void)\n{", "    SDL_DestroyTexture(wood_texture)")
@@ -36,6 +36,7 @@ code = r'''
 
 typedef uint64_t Uint64;
 typedef uint32_t Uint32;
+typedef uint8_t Uint8;
 typedef unsigned tig_art_id_t;
 typedef struct SDL_Texture { int w, h; bool hd, queued; Uint32 mark; } SDL_Texture;
 typedef struct { int w, h; Uint32 mark; } SDL_Surface;
@@ -57,6 +58,7 @@ enum { SDL_PATHTYPE_FILE = 1, SDL_PIXELFORMAT_RGBA32, SDL_BLENDMODE_BLEND, SDL_S
 #define SDL_tolower tolower
 #define SDL_memcmp memcmp
 #define SDL_free free
+#define SDL_max(a, b) ((a) > (b) ? (a) : (b))
 int strcasecmp(const char*, const char*);
 
 /* Item icons are INVENTORY + n; plain interface art is n. */
@@ -115,7 +117,7 @@ static unsigned char* stbi_load_from_memory(const void* bytes, int size, int* w,
     memcpy(&number, (const char*)bytes + 8, 4);
     decodes++;
     if (number == CORRUPT) return NULL;
-    Uint32* pixels = malloc((size_t)*w * *h * wanted);
+    Uint32* pixels = calloc((size_t)*w * *h, wanted);
     assert(pixels);
     pixels[0] = INVENTORY + number;
     return (unsigned char*)pixels;
@@ -199,6 +201,7 @@ static int tig_art_blit(TigArtBlitInfo* info)
     info->dst_video_buffer->pixels[0] = info->art_id;
     return TIG_OK;
 }
+static void item_auras_release(void) { }
 static SDL_Texture* rgba_texture(int w, int h, Uint32* pixels)
 {
     return texture_create(w, h, false, pixels[0] & 0xFFFFFF);
@@ -217,6 +220,8 @@ static bool draw(tig_art_id_t id)
     assert(art && art->texture && art->id == id);
     assert(art->width == art->texture->w && art->height == art->texture->h);
     assert((art->texture->mark & 0xFFFFFF) == (id & 0xFFFFFF));
+    /* The outline belongs to this very picture: the first corner is fully covered in the original art only. */
+    assert(art->shape[0] == (id < INVENTORY ? 0 : !art->texture->hd ? 255 : art->width == 256 ? 0x50 / 25 : 0x50 / 4));
     art->texture->queued = true;
     queue[queued++] = art->texture;
     assert(live <= 512 && live_hd <= BUDGET && live_hd == art_png_bytes);

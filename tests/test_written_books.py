@@ -4,7 +4,7 @@ from pathlib import Path
 import os, shlex, subprocess, tempfile
 
 source=(Path(__file__).resolve().parents[1]/'source/src/ui/modern_panels.inc').read_text()
-start=source.index('static int written_document_page(')
+start=source.index('typedef struct WrittenStyle')
 function=source[start:source.index('static void draw_written_document(',start)]
 code=r'''
 #include <assert.h>
@@ -13,11 +13,11 @@ code=r'''
 #include <stddef.h>
 #include <string.h>
 typedef struct {float x,y,w,h;} SDL_FRect;
-typedef int SDL_Color;
+typedef struct {unsigned char r,g,b,a;} SDL_Color;
 enum { MODERN_WRITTEN_TELEGRAM_BODY = 11 };
 static float text_line_height(void){return 27.0f;}
 static int modern_written_paragraph_count(void){return 10;}
-#define INK 0
+static const SDL_Color INK={0,0,0,255};
 static int seen[256];
 static const char* paragraphs[]={"A","BCDEF","GHIJ","KL","M"};
 static const char* modern_written_book_paragraph(int i,bool* center,int* font){
@@ -25,19 +25,17 @@ static const char* modern_written_book_paragraph(int i,bool* center,int* font){
 }
 static const char* game_text(const char* s){return s;}
 /* One test character represents a wrapped production line. */
-static int menu_paragraph(const char* s,SDL_FRect r,int offset,int color){
-    (void)color;int rows=strlen(s),count=r.h/27;
+static int text_paragraph(int font,float line,const char* s,SDL_FRect r,int offset,SDL_Color color,bool center){
+    (void)font;(void)color;(void)center;int rows=strlen(s),count=r.h/line;
     for(int i=offset;i<rows && i<offset+count;i++)seen[(unsigned char)s[i]]++;
     return rows;
 }
-static int menu_paragraph_aligned(const char* s,SDL_FRect r,int offset,int color,bool center){
-    (void)center;return menu_paragraph(s,r,offset,color);
-}
 static void written_book_picture(const char* s,SDL_FRect r,int offset,int font){
-    (void)font;
-    (void)s;menu_paragraph("MNOPQR",r,offset,INK);
+    (void)s;text_paragraph(font,27,"MNOPQR",r,offset,INK,false);
 }
 '''+function+r'''
+/* The former look has no ornaments. */
+static void written_ornament(SDL_FRect row){(void)row;assert(false);}
 int main(void){
     for(int page_rows=1;page_rows<=7;page_rows++){
         memset(seen,0,sizeof(seen));

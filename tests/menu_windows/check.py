@@ -52,10 +52,10 @@ def hooked(name, *changes):
     return text
 
 
-def source_files(folder):
+def source_files(folder, more):
     """The drawing code, with calls that report texts, plaques and what did not fit."""
     folder.mkdir()
-    for name, changes in {
+    here = {
         'modern_ui.c': (
             ('    if (!font->texture) return;\n    SDL_SetTextureColorMod(font->texture,',
              '    if (!font->texture) return;\n    probe_text(font_id, text, x, y, scale);\n    SDL_SetTextureColorMod(font->texture,'),
@@ -68,28 +68,28 @@ def source_files(folder):
             ('static void hud_button_texture(SDL_FRect rect)\n{\n',
              "static void hud_button_texture(SDL_FRect rect)\n{\n    probe_face(rect, 'P');\n")),
         'modern_button_text.inc': (
-            ('    if(layout.shortened && inside(', '    if(layout.shortened)probe_shortened(text);\n    if(layout.shortened && inside('),),
+            ('    if(layout.shortened && inside(', '    if(layout.shortened)probe_shortened(rect,text);\n    if(layout.shortened && inside('),),
         'modern_menu_windows.inc': (
             ('static void menu_window_plaque(SDL_FRect rect, bool lit)\n{\n',
              "static void menu_window_plaque(SDL_FRect rect, bool lit)\n{\n    probe_face(rect, 'P');\n"),
             ('static void menu_well(SDL_FRect rect)\n{\n', "static void menu_well(SDL_FRect rect)\n{\n    probe_face(rect, 'L');\n"),
             ('static void menu_list_row(SDL_FRect rect, int action, const char* label, bool selected)\n{\n',
              'static void menu_list_row(SDL_FRect rect, int action, const char* label, bool selected)\n{\n'
-             "    probe_face(rect, 'R');\n")),
-    }.items():
-        (folder / name).write_text(hooked(name, *changes), encoding='utf-8', newline='\n')
+             "    probe_face(rect, 'R');\n"))}
+    for name in {**here, **more}:
+        (folder / name).write_text(hooked(name, *here.get(name, ()), *more.get(name, ())), encoding='utf-8', newline='\n')
     (folder / 'zlib.h').touch()  # tig.h includes it for the archives of the game
 
 
-def build(folder, sdl):
+def build(folder, sdl, name='menu_windows', more={}):
     """The probe defines what the windows ask the engine for. Everything else in the
     interface code gets an empty function that reports a window which calls it."""
-    source_files(folder / 'hooked')
+    source_files(folder / 'hooked', more)
     cc = shlex.split(os.environ.get('CC', 'cc'))
     includes = [folder / 'hooked', UI, ROOT / 'source/src', ROOT / 'source/first_party/tig/include', ROOT / 'source/third_party/stb', sdl]
     code = folder / 'probe.o'
     subprocess.run([*cc, '-std=gnu11', '-O1', '-g1', '-fno-strict-aliasing', '-fmax-errors=0', '-ffunction-sections', '-fdata-sections',
-                    *(f'-I{path}' for path in includes), '-c', str(ROOT / 'tests/menu_windows/probe.c'), '-o', str(code)], check=True)
+                    *(f'-I{path}' for path in includes), '-c', str(ROOT / 'tests' / name / 'probe.c'), '-o', str(code)], check=True)
     undefined = subprocess.run(['nm', '-u', str(code)], check=True, capture_output=True, text=True).stdout.split()
     libraries = [ctypes.CDLL(name) for name in ('libc.so.6', 'libm.so.6')]
     unknown = [name for name in undefined
@@ -149,6 +149,7 @@ class Window:
 
     def clear(self):
         self.pictures, self.faces, self.controls, self.texts, self.cut, self.short = [], [], [], [], [], []
+        self.places = []
 
 
 def windows(output):
@@ -163,11 +164,9 @@ def windows(output):
             unknown[f'{window.name} calls {values[0]}, which the probe does not have'] += 1
         elif kind == 'R':
             window.clear()
-        elif kind == 'S':
-            window.short.append(values[0])
         else:
             rect = tuple(map(float, values[:4]))
-            {'D': window.pictures, 'F': window.faces, 'B': window.controls, 'T': window.texts, 'C': window.cut}[kind].append(
+            {'D': window.pictures, 'F': window.faces, 'B': window.controls, 'T': window.texts, 'C': window.cut, 'S': window.short, 'H': window.places}[kind].append(
                 (rect, *values[4:]))
     return found, unknown
 
@@ -206,7 +205,7 @@ def problems(window, sizes, complete):
         area = sum(rect[2] * rect[3] for rect in pieces if outside(rect, face) < 2)
         if kind == 'P' and pieces and not game and not .9 < area / (face[2] * face[3]) < 1.1:
             yield f'has a plaque with gaps: {face}'
-    for label in window.short:
+    for _, label in window.short:
         yield f'shortens "{label}"'
     for rect, rows, text in window.cut:
         area = (rect[0], rect[1] - 20, rect[2] + 60, rect[3] + 40)

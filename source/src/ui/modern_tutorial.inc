@@ -15,11 +15,13 @@ enum TutorialStep {
 static enum TutorialStep tutorial_step;
 static bool tutorial_checked, tutorial_invite, tutorial_starting;
 static bool tutorial_choosing, tutorial_gamepad, tutorial_pad_visible;
+static SDL_FRect tutorial_note; /* the box of the lesson over the inventory, or empty */
 static int tutorial_key_choice;
 static int tutorial_last_menu = -1;
 static int64_t tutorial_origin;
 static bool tutorial_departure, tutorial_skip, tutorial_new_session;
 static SDL_FRect tutorial_next_rect;
+static float tutorial_note_height; /* 0 without a note on the screen */
 static bool tutorial_camera_options_seen,tutorial_route_started;
 static tig_sound_handle_t tutorial_voice=TIG_SOUND_HANDLE_INVALID;
 static const char* tutorial_voice_id;
