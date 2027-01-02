@@ -83,9 +83,11 @@ static int draw_combat_target(const struct ModernHit* hit, float x, float y)
     char text[16];
     snprintf(text, sizeof(text), "%d%%", hit->chance);
     world_piece(PANEL_TARGET, r);
-    float size = 33.3f, wide = combat_scale_width(3, text, size);
-    if (wide > 59.5f) size *= 59.5f / wide, wide = 59.5f;
-    combat_scale_word(3, text, mx - wide / 2, my + 8.2f, wide + 1, size, GAME_CHOSEN);
+    /* Larger letters may reach the rim while no sign sits at the sides. */
+    float size = fmaxf(33.3f, 26.4f * text_scale / 100), wide = combat_scale_width(3, text, size);
+    float most = text_scale > 100 && hit->count <= 4 ? 76 : 59.5f;
+    if (wide > most) size *= most / wide, wide = most;
+    combat_scale_word(3, text, mx - wide / 2, my + fmaxf(8.2f, 8.2f * size / 33.3f), wide + 1, size, GAME_CHOSEN);
     for (int i = 0; i < hit->count && i < 8; i++) {
         float at = mx + cosf(turn[i]) * 42.2f, on = my + sinf(turn[i]) * 42.2f, away = hypotf(mouse_x - at, mouse_y - on);
         draw_combat_sign(hit->penalties[i].icon, at, on);
@@ -128,7 +130,10 @@ static void draw_combat_aims(const struct ModernHit* hit, SDL_FRect r)
         ink[i] = button_text_bounds(BUTTON_FONT, text[i]).w;
         all += ink[i];
     }
-    float letters = fminf(.985f, (room - 4 * COMBAT_SIDE_AIR) / fmaxf(1, all)), even = (room - .6f * all * letters) / 4;
+    /* They follow the size of the buttons, and that of the text when it is larger. */
+    float most = fonts[0].size / fmaxf(1, fonts[BUTTON_FONT].size);
+    if (text_scale <= 100 && most <= 1) most = .985f;
+    float letters = fminf(fmaxf(most, .985f), (room - 4 * COMBAT_SIDE_AIR) / fmaxf(1, all)), even = (room - .6f * all * letters) / 4;
     bool tight = false;
     for (int i = 0; i < 4; i++) if (even + .6f * ink[i] * letters < ink[i] * letters + COMBAT_SIDE_AIR) tight = true;
     float air = (room - all * letters) / 4;
@@ -174,7 +179,7 @@ static void draw_combat_painted(const ModernDetails* details, const char* reason
         combat_target_line(reason ? reason : facts, x, r.y + 38 + 2 * spread, width, size, reason ? GAME_BAD : GAME_QUIET);
     } else {
         /* Items and long descriptions fill their rows and cycle, like everywhere else. */
-        float row = details->bar_count ? 22 : r.h / 4, k = fminf(1, row / text_line_height()), sx, sy;
+        float row = details->bar_count ? 24 : r.h / 4, k = fminf(1, row / text_line_height()), sx, sy;
         SDL_GetRenderScale(renderer, &sx, &sy);
         SDL_SetRenderScale(renderer, sx * k, sy * k);
         draw_panel_text(details, (SDL_FRect) { x / k, r.y / k, width / k, (details->bar_count ? 2 : 4) * row / k }, row / k);

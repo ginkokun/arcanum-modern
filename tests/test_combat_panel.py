@@ -232,7 +232,7 @@ assert "if(world_sheet)draw_combat_row(actor,ready);\n    else {\n        draw_c
 row = read("modern_combat_scale.inc")
 assert "combat_spending(p, refused)" in row and "SDL_max(5, stat_level_get(actor, STAT_SPEED))" in row and "SDL_max(5,stat_level_get(actor,STAT_SPEED))" in panel
 assert "if(world_sheet)draw_combat_painted(details,reason,info);\n        else draw_combat_subject(details,reason,info);" in content
-assert "if(world_sheet)draw_combat_painted_actor(" in content and content.count("hover_panel_drawn(info,details->hit.shown);") == 1
+assert "if(world_sheet)draw_combat_painted_actor(" in content and "info,details->hit.shown);" in content and content.count("hover_panel_drawn(") == 1
 # Outside fights the original description box stays.
 assert "hover_hold" not in read("modern_bottom_bar.inc") and "bullseye" not in read("modern_bottom_bar.inc")
 # Every order, the cursor and the chance use the same answer.

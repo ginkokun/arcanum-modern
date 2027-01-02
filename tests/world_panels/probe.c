@@ -129,6 +129,9 @@ const ModernDetails* modern_hover_details(void)
         .title = "Magnus", .lines = { "Magnus", "Level: 9", "34 / 61", "9 / 44" } };
     who.bar_kinds[0] = has(POISON) ? 2 : 0;
     who.bar_kinds[1] = 1;
+    /* In a fight the target with its chance, two signs and the four aims. */
+    who.hit = (struct ModernHit) { .shown = has(FIGHT), .aims = has(FIGHT), .actor = HERO, .chance = 45, .count = 2,
+        .penalties = { { .icon = 583 }, { .icon = 584, .kind = 1 } } };
     return has(LOOK) ? &who : NULL;
 }
 

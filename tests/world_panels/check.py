@@ -110,6 +110,8 @@ def quest(window):
 
 # The round controls of a fight by turns became keys above the bottom panel: lower, much wider, with more to hit.
 KEYS = '1100', '1109', '1112'
+# So did the four aims beside the target.
+AIMS = '1120', '1121', '1122', '1123'
 
 
 def fighters(window):
@@ -118,12 +120,13 @@ def fighters(window):
 
 def moved(before, after):
     """Controls that do not answer where they did, but for those of the list."""
-    row = [rect for rect, _, action in after.controls if fighters(after) and action in KEYS]
-    for first, second in zip(row, row[1:]):
-        if first[1] != second[1] or first[3] != second[3] or second[0] < first[0] + first[2]:
-            yield f'the keys of a fight stand in no row: {first} and {second}'
+    for keys in KEYS, AIMS:
+        row = [rect for rect, _, action in after.controls if fighters(after) and action in keys]
+        for first, second in zip(row, row[1:]):
+            if first[1] != second[1] or first[3] != second[3] or second[0] < first[0] + first[2]:
+                yield f'the keys of a fight stand in no row: {first} and {second}'
     for (old, _, action), (new, _, other) in zip(before.controls, after.controls):
-        if action == other and action in KEYS and fighters(before):
+        if action == other and action in KEYS + AIMS and fighters(before):
             if new[2] * new[3] < old[2] * old[3]:
                 yield f'control {action} has less to hit: {new} instead of {old}'
             if new[3] < 29.9:
@@ -268,7 +271,7 @@ def main():
             assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
             for old, new in zip(before, after):
                 faults = ['has pieces of the new look without its picture'] if any(SHEET in name or WINDOWS in name for _, name in old.pictures) else []
-                faults += [text for text in game.lost(old, new) if not (fighters(old) and text.startswith(tuple(f'has a smaller control {key}:' for key in KEYS)))]
+                faults += [text for text in game.lost(old, new) if not (fighters(old) and text.startswith(tuple(f'has a smaller control {key}:' for key in KEYS + AIMS)))]
                 faults += [*moved(old, new), *misplaced(old, new)]
                 faults += [f'does not say "{word}" any more' for word in said(old) - said(new)]
                 faulty += [f'{language}, {new.screen}: {new.name} {text}' for text in dict.fromkeys(faults)]

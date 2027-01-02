@@ -68,7 +68,8 @@ static void combat_text(int font,const char* text,SDL_FRect r,int align,SDL_Colo
     SDL_SetRenderScale(renderer,sx,sy);
 }
 
-/* Whether what can be done of an order that is too long costs fatigue as well: the last tile, or getting up. */
+/* Whether what can be done of an order that is too long costs fatigue as well: the last tile, or getting up.
+ * Only what fatigue pays for missing points. That long runs tire is not told, here as in every other order. */
 static bool combat_tires(const ModernCombatPreview* p)
 {
     CombatSpending spending=combat_spending(p,false);
@@ -376,7 +377,8 @@ static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect cont
     if(details) {
         if(world_sheet)draw_combat_painted(details,reason,info);
         else draw_combat_subject(details,reason,info);
-        hover_panel_drawn(info,details->hit.shown);
+        /* The signs on the rim of the painted target reach beyond the text. */
+        hover_panel_drawn(world_sheet?(SDL_FRect){info.x-11,info.y-4,info.w+11,info.h+9}:info,details->hit.shown);
     } else {
         const char* status=ready?tr("À vous de jouer","Your turn")
             :!combat_player_controls(actor) && player_is_local_pc_obj(critter_pc_leader_get(actor))?tr("Tour du compagnon","Companion turn")
