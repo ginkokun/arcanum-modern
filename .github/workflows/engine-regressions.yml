@@ -218,6 +218,7 @@ jobs:
           python3 tests/test_combat_bar.py
           python3 tests/test_label_fit.py
           python3 tests/test_combat_panel.py
+          python3 tests/test_combat_spending.py
       - name: Check the combat mode toggles and End turn button
         if: ${{ !cancelled() }}
         run: |

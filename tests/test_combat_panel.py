@@ -95,7 +95,7 @@ for name in ["int modern_aim_choice(int64_t target)", "static void combat_aim_se
              "static bool combat_points_region(float x,float y)", "static int64_t combat_panel_held(void)",
              "static bool combat_panel_escape(const SDL_Event* event)", "static bool combat_refused(void)",
              "static bool combat_cost_known(void)", "static const char* combat_refusal_shown(int64_t actor)", "static const char* combat_reason(void)",
-             "static void draw_combat_cells(SDL_FRect r,int points,int maximum,int cost,bool refused,bool mine)",
+             "static void draw_combat_cells(SDL_FRect r,int points,int maximum,int cost,int left,bool refused,bool mine)",
              "static void draw_combat_cost(const ModernCombatPreview* p)"]:
     code += function(held if "\n" + name + "\n{" in held else panel, name)
 code += "static void combat_aim_clear(void)" + held.split("static void combat_aim_clear(void)")[1].split("\n")[0] + "\n"
@@ -110,7 +110,7 @@ static void fill(SDL_FRect r,SDL_Color c)
 static void drawn(int have,int most,int cost,bool refused,bool mine,int green,int orange,int red,int grey,int empty,int lines)
 {
     memset(cells,0,sizeof(cells));outlined=0;
-    draw_combat_cells((SDL_FRect){0,0,400,16},have,most,cost,refused,mine);
+    draw_combat_cells((SDL_FRect){0,0,400,16},have,most,cost,refused?have:SDL_max(0,have-cost),refused,mine);
     assert(cells[GREEN]==green && cells[ORANGE]==orange && cells[RED]==red && cells[GREY]==grey && cells[EMPTY]==empty && outlined==lines);
 }
 static ModernCombatPreview fine(void)
