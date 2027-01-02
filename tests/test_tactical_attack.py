@@ -69,6 +69,7 @@ static bool weapon_blocked;
 #define modern_weapon_usable(a,w) (!weapon_blocked)
 #define modern_weapon_choice_interrupts(a,t) false
 #define item_weapon_range(w,a) weapon_range
+#define item_throwing_distance(w,a) weapon_range
 #define combat_attack_cost(a) 4
 typedef struct {int flags,dam[1];} CombatContext;
 #define DAMAGE_TYPE_FATIGUE 0
@@ -149,7 +150,7 @@ static int skill_invocation_difficulty(SkillInvocation* si){
 static bool decide(Decision* p,bool* route){
     bool needs_path=false;int64_t from=100,weapon=10;int target_type=0;(void)target_type;
 '''
-start = ui.index('        int range = weapon ? item_weapon_range(weapon, p->actor) : 1;', ui.index('bool modern_combat_preview_at('))
+start = ui.index('        bool thrown = !intgame_weapon_aims(weapon);', ui.index('bool modern_combat_preview_at('))
 code += ui[start:ui.index('    } else if (p->target) {\n', start)]
 code += r'''    *route=needs_path;return p->reachable;
 }
@@ -192,6 +193,11 @@ static void agree(void){
         setup(actor,ap,9);weapon_range=actor==1?1:5;wall=true;
         d=(Decision){.actor=actor,.target=9,.location=100+distance,.cost=7};
         assert(decide(&d,&route) && !route && d.cost==(actor==1?0:SDL_min(2,ap)));
+        assert(!d.in_range && !d.chance); /* but it says why nobody will be hit */
+        /* Cover that refuses a blow says nothing about a throw. */
+        setup(actor,ap,9);weapon_range=12;wall=false;cover=60;
+        d=(Decision){.actor=actor,.target=9,.location=100+distance,.cost=7};
+        assert(decide(&d,&route) && d.in_range && !d.blocked);
     }
     grenade=false;wall=false;
     cover=0;weapon_range=1;

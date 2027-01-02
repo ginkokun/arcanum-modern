@@ -31,8 +31,9 @@ typedef struct { int max; unsigned char rotations[200]; } AnimPath;
 typedef struct { int64_t actor, target, location, path[201]; int kind, cost, count, step_cost, range, rise; bool reachable, resources, skill_blocked; } ModernCombatPreview;
 static bool alt, open = true, tactical_has_preview = true, panel, over_hud;
 static ModernCombatPreview tactical_preview;
-enum { SDL_KMOD_ALT = 1 };
-static bool tig_kb_get_modifier(int m) { assert(m == SDL_KMOD_ALT); return alt; }
+enum { SDL_KMOD_ALT = 1, SDL_KMOD_SHIFT };
+static bool shift;
+static bool tig_kb_get_modifier(int m) { assert(m == SDL_KMOD_ALT || m == SDL_KMOD_SHIFT); return m == SDL_KMOD_ALT ? alt : shift; }
 static bool modern_alt_key(bool companion) { assert(!companion); return alt; }
 static bool obj_type_is_item(int type) { return type == ITEM; }
 static bool anim_has_interaction_path(int64_t o) { return o == DOOR; }
@@ -81,6 +82,9 @@ int main(void)
     assert(quote(&p, GROUND, 103, 1, true) && p.rise == 5 && p.cost == 5 + 3);
     assert(quote(&p, ITEM, 100, 2, false) && !p.rise && p.cost == 1);
     attack = 1; assert(quote(&p, WALL, 101, 2, false) && p.rise == 5 && p.cost == 12);
+    /* With Shift the blow lands from the ground; a way to the enemy still begins on one's feet. */
+    shift = true; assert(quote(&p, WALL, 101, 2, false) && !p.rise && p.cost == 7);
+    attack = 0; assert(quote(&p, GROUND, 103, 2, true) && p.rise == 5 && p.cost == 5 + 6); attack = 1; shift = false;
     aims = false; assert(quote(&p, WALL, 101, 2, false) && !p.rise && p.cost == 7); aims = true;
     dagger = true; assert(quote(&p, WALL, 101, 2, false) && !p.rise && p.cost == 7); dagger = false;
     attack = 2; assert(quote(&p, WALL, 101, 2, false) && p.rise == 5 && p.cost == 12);

@@ -9353,16 +9353,16 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
             p->skill_blocked = true;
             return true;
         }
-        int range = weapon ? item_weapon_range(weapon, p->actor) : 1;
-        p->range = range;
         /* A grenade is thrown from where one stands, whatever is in the way. It costs nothing of
          * the player's own character and the last two points of a companion (sub_433270 in anim.c). */
         bool thrown = !intgame_weapon_aims(weapon);
+        int range = !weapon ? 1 : thrown ? item_throwing_distance(weapon, p->actor) : item_weapon_range(weapon, p->actor);
+        p->range = range;
         if (thrown) p->cost = player_is_local_pc_obj(p->actor) ? 0 : SDL_min(2, combat_action_points_get());
         needs_path = !thrown && range <= 1 && location_dist(from, p->location) > 1;
-        p->in_range = range <= 1 || location_dist(from, p->location) <= range;
+        p->in_range = (range <= 1 && !thrown) || location_dist(from, p->location) <= range;
         /* The click's own answer: heavy cover refuses an attack as an obstacle does. */
-        bool refused = !needs_path && p->in_range && !attack_in_range(p->actor, p->target);
+        bool refused = !thrown && !needs_path && p->in_range && !attack_in_range(p->actor, p->target);
         if (obj_type_is_critter(target_type)) {
             SkillInvocation si; skill_invocation_init(&si);
             sub_4440E0(p->actor, &si.source); sub_4440E0(p->target, &si.target); sub_4440E0(weapon, &si.item);
@@ -9407,11 +9407,13 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
         }
     }
     if (through && p->location == from) return false;
-    /* Getting up (AGbeginGetUpAnim) comes before a walk, a spell and an attack, but not before a throw
-     * or before something within reach. */
+    /* Getting up (AGbeginGetUpAnim) comes before a walk, a spell and an attack, but not before a throw,
+     * before something within reach or before an attack with Shift from where one lies: that one
+     * begins with AG_ATTEMPT_ATTACK, which does not ask for it. */
     if (critter_is_prone(p->actor)) {
         int64_t held = item_wield_get(p->actor, ITEM_INV_LOC_WEAPON);
-        bool strikes = p->kind == 1 && intgame_weapon_aims(held) && !modern_equipped_throw(held);
+        bool strikes = p->kind == 1 && intgame_weapon_aims(held) && !modern_equipped_throw(held)
+            && !tig_kb_get_modifier(SDL_KMOD_SHIFT);
         if (strikes || p->kind == 2 || p->count > 1) p->rise = 5;
         p->cost += p->rise;
     }
