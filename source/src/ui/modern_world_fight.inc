@@ -94,7 +94,8 @@ static void world_rail(SDL_FRect row)
     world_length(PANEL_RAIL, (SDL_FRect) { row.x - 2.65f, row.y + row.h / 2 - 15.75f, row.w + 5.3f, 31.5f }, WORLD_LIGHT);
 }
 
-static void world_slat(SDL_FRect r, int action, const char* label, bool chosen, bool available)
+/* The key without its label, in whose colour it answers. */
+static SDL_Color world_slat_face(SDL_FRect r, int action, bool chosen, bool available)
 {
     /* The picture whose length is nearest. */
     int length = r.w < 62 ? 0 : r.w < 92 ? 1 : r.w < 136 ? 2 : r.w < 199 ? 3 : 4;
@@ -109,10 +110,16 @@ static void world_slat(SDL_FRect r, int action, const char* label, bool chosen, 
         world_length(PANEL_KEY_LIGHT, face, WORLD_LIGHT);
         if (!hover) color = (SDL_Color) { 255, 227, 168, 255 };
     }
+    if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { r, action, available };
+    return color;
+}
+
+static void world_slat(SDL_FRect r, int action, const char* label, bool chosen, bool available)
+{
+    SDL_Color color = world_slat_face(r, action, chosen, available);
     /* A label is cut at whole units: between two of them large letters would lose their tails. */
     float top = floorf(r.y + 3), low = ceilf(r.y + r.h - 3);
     button_label(BUTTON_FONT, label, (SDL_FRect) { r.x + 3.5f, top, r.w - 7, low - top }, true, color);
-    if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { r, action, available };
 }
 
 /* ---- what only tells something ---- */

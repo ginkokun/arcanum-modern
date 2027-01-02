@@ -8,7 +8,7 @@ static const SDL_Color POINTS_LEFT={126,196,108,255},POINTS_SPENT={240,160,60,25
 static SDL_FRect combat_points_rect(void)
 {
     if(!tactical_active() || hud_hidden)return (SDL_FRect){0};
-    return (SDL_FRect){(canvas_w-640)/2,bottom_bar_rect(0,0,0,0).y-37,640,38};
+    return (SDL_FRect){(canvas_w-640)/2,bottom_bar_rect(0,0,0,0).y-(world_sheet?39.6f:37),640,38}; /* the painted board stands clear of the panel */
 }
 static bool combat_keys_region(float x,float y);
 static SDL_FRect combat_end_turn_rect(void)

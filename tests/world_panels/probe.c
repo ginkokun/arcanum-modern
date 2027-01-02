@@ -12,6 +12,7 @@
 #include <SDL3/SDL.h>
 static void probe_world(int piece, SDL_FRect rect, float across, float high);
 static void probe_length(int piece, SDL_FRect rect);
+static void probe_strip(SDL_FRect rect, float stretch);
 static void probe_icon(int number, SDL_FRect rect);
 static void probe_talk(int piece, SDL_FRect rect);
 static void probe_piece(int piece, SDL_FRect rect);
@@ -432,10 +433,10 @@ static void probe_world(int piece, SDL_FRect rect, float across, float high)
     probe_face(rect, face ? 'P' : piece <= PANEL_TOP || piece == PANEL_ORDER || piece == PANEL_LOG ? 'B' : 'G');
 }
 
-/* The board of the points reaches one unit into the bottom panel. */
-static void probe_strip(SDL_FRect rect)
+/* The board of the points, and how far the wood in its middle is drawn out. */
+static void probe_strip(SDL_FRect rect, float stretch)
 {
-    rect.h -= 2;
+    assert(stretch <= MOST_STRETCH);
     probe_face(rect, 'B');
 }
 

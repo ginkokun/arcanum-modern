@@ -69,7 +69,9 @@ static void draw_combat_scale(float x, float y, CombatSpending spending, int poi
             wide = button_text_bounds(0, text).w * scale;
             world_piece(PANEL_SCALE_RUBBED, (SDL_FRect) { at - (i < 10 ? 6.5f : 10), y + 18.5f, i < 10 ? 13 : 20, 11.5f });
             text_draw_scaled(0, text, at - wide / 2 + .7f, y + 30.2f - 18.2f, (SDL_Color) { 255, 232, 180, 97 }, scale);
-            text_draw_scaled(0, text, at - wide / 2, y + 29.2f - 18.2f, (SDL_Color) { 16, 8, 4, 255 }, scale);
+            /* Engraved figures are bolder than printed ones. */
+            text_draw_scaled(0, text, at - wide / 2 - .25f, y + 29.2f - 18.2f, (SDL_Color) { 16, 8, 4, 255 }, scale);
+            text_draw_scaled(0, text, at - wide / 2 + .25f, y + 29.2f - 18.2f, (SDL_Color) { 16, 8, 4, 255 }, scale);
         }
         combat_scale_mark(at, y + 14.8f, y + (figure ? 18.9f : 17.6f), figure ? 1.1f : .84f);
     }
@@ -106,6 +108,9 @@ static const char* combat_end_key(void)
     return gamepad.active ? "L3" : key_binding[KB_END] ? key_name(KB_END) : "";
 }
 
+/* The two keys beside the board have letters a little smaller than the one on it. */
+static const float COMBAT_SIDE_LETTERS = .92f;
+
 /* Each is as long as its words, and both words of a key count, so that a click moves nothing. */
 static CombatKeys combat_keys(void)
 {
@@ -121,8 +126,8 @@ static CombatKeys combat_keys(void)
     if (!keys.named) wide = button_text_bounds(BUTTON_FONT, tactical_text(TC_END)).w + air;
     wide = SDL_clamp(wide, 110, most);
     keys.end = (SDL_FRect) { bar.x + 606 - wide, bar.y + 4, wide, 30 };
-    float allies = fmaxf(button_text_bounds(BUTTON_FONT, combat_allies_text(true)).w, button_text_bounds(BUTTON_FONT, combat_allies_text(false)).w) + air;
-    float mode = button_text_bounds(BUTTON_FONT, combat_mode_text(0)).w + air, x = bar.x + bar.w + 10, room = canvas_w - 6 - x - 3;
+    float allies = fmaxf(button_text_bounds(BUTTON_FONT, combat_allies_text(true)).w, button_text_bounds(BUTTON_FONT, combat_allies_text(false)).w) * COMBAT_SIDE_LETTERS + 9;
+    float mode = button_text_bounds(BUTTON_FONT, combat_mode_text(0)).w * COMBAT_SIDE_LETTERS + 9, x = bar.x + bar.w + 10, room = canvas_w - 6 - x - 3;
     allies = fmaxf(82, allies);
     mode = fmaxf(73, mode);
     if (allies + mode > room) {
@@ -144,6 +149,15 @@ static bool combat_keys_region(float x, float y)
     return bar.w > 0 && inside((SDL_FRect) { bar.x, bar.y, keys.mode.x + keys.mode.w - bar.x, bar.h }, x, y);
 }
 
+/* Words too long for their key get smaller letters: they stay whole and in one line. */
+static void combat_row_key(SDL_FRect r, int action, const char* label, bool available, float most)
+{
+    SDL_FRect ink = button_text_bounds(BUTTON_FONT, label), capital = button_text_bounds(BUTTON_FONT, "H");
+    float scale = fminf(most, (r.w - 8.5f) / fmaxf(1, ink.w));
+    SDL_Color color = world_slat_face(r, action, false, available);
+    text_draw_scaled(BUTTON_FONT, label, r.x + (r.w - ink.w * scale) / 2 - ink.x * scale, r.y + (r.h - capital.h * scale) / 2 - capital.y * scale, color, scale);
+}
+
 static void draw_combat_keys(void)
 {
     CombatKeys keys = combat_keys();
@@ -151,9 +165,9 @@ static void draw_combat_keys(void)
     SDL_FRect row = keys.allies;
     row.w = keys.mode.x + keys.mode.w - row.x;
     world_rail(row);
-    world_slat(keys.allies, 1109, combat_allies_text(ai), false, available);
+    combat_row_key(keys.allies, 1109, combat_allies_text(ai), available, COMBAT_SIDE_LETTERS);
     world_piece(PANEL_POST, (SDL_FRect) { keys.allies.x + keys.allies.w, row.y + 1.75f, 3, 26.5f });
-    world_slat(keys.mode, 1112, combat_mode_text(0), false, available && intgame_mode_get() != INTGAME_MODE_DIALOG);
+    combat_row_key(keys.mode, 1112, combat_mode_text(0), available && intgame_mode_get() != INTGAME_MODE_DIALOG, COMBAT_SIDE_LETTERS);
     if (pending) {
         /* The choice waits for the action in progress. */
         float x = keys.allies.x + keys.allies.w - 5, y = keys.allies.y + 6;
@@ -223,7 +237,7 @@ static void draw_combat_row(int64_t actor, bool ready)
     if (keys.named) snprintf(end, sizeof(end), "%s [%s]", tactical_text(TC_END), combat_end_key());
     else SDL_strlcpy(end, tactical_text(TC_END), sizeof(end));
     world_rail(keys.end);
-    world_slat(keys.end, 1100, end, false, ready);
+    combat_row_key(keys.end, 1100, end, ready, 1);
     combat_end_turn_hint(keys.end);
     draw_combat_keys();
 }
