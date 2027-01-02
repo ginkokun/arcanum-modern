@@ -196,6 +196,6 @@ static void draw_combat_painted_actor(int64_t actor, const char* status, bool re
     object_examine_display(actor, player_get_local_pc_obj(), name, sizeof(name));
     draw_combat_frame(face);
     tactical_portrait_framed(actor, face);
-    combat_target_line(game_text(name), r.x + 70, r.y + 42 - spread, r.w - 70, combat_target_letters(24.5f), GAME_CHOSEN);
-    combat_target_line(status, r.x + 70, r.y + 66 + spread, r.w - 70, combat_target_letters(21.2f), refused ? GAME_BAD : GAME_QUIET);
+    combat_target_line(game_text(name), r.x + 70, r.y + 42 - 4 * spread, r.w - 70, combat_target_letters(24.5f), GAME_CHOSEN);
+    combat_target_line(status, r.x + 70, r.y + 66 + 4 * spread, r.w - 70, combat_target_letters(21.2f), refused ? GAME_BAD : GAME_QUIET);
 }
