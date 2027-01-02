@@ -36,7 +36,7 @@ HOOKS = {
          'static void world_length(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_length(piece, rect);\n'),),
     'modern_combat_scale.inc': (
         ('    SDL_RenderTexture(renderer, world_sheet, &wood, &middle);\n',
-         '    probe_strip(rect, middle.w / density * scale / wood.w);\n    SDL_RenderTexture(renderer, world_sheet, &wood, &middle);\n'),),
+         '    probe_strip(rect, middle.w * scale / wood.w);\n    SDL_RenderTexture(renderer, world_sheet, &wood, &middle);\n'),),
     'modern_bottom_bar.inc': (
         ('static void world_icon(int number, SDL_FRect r)\n{\n',
          'static void world_icon(int number, SDL_FRect r)\n{\n    probe_icon(number, r);\n'),),
