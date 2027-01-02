@@ -647,6 +647,7 @@ static void panels_show(void)
     tactical_count = 0;
     if (has(FIGHT))
         for (int i = 0; i < party_count + 4; i++) tactical_order[tactical_count++] = i < 3 ? WOLVES + i : HERO + i - 3;
+    hover_hold.object = has(FIGHT) && has(LOOK) ? WOLVES + 1 : 0; /* whoever is looked at stays on the way to the panel */
     hotbar_mods = has(BANK) ? SDL_KMOD_SHIFT : 0;
     message_text[0] = '\0';
     if (has(MESSAGE)) {
