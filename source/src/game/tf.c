@@ -522,6 +522,12 @@ void tf_draw(GameDrawInfo* draw_info)
 void tf_add(int64_t obj, int type, const char* str)
 {
     modern_combat_log(obj, str);
+    tf_add_unlogged(obj, type, str);
+}
+
+/* For text that the combat log already reports in its own words. */
+void tf_add_unlogged(int64_t obj, int type, const char* str)
+{
     TextFloaterList* list;
     TextFloaterList* prev_list;
     TextFloaterEntry* entry;

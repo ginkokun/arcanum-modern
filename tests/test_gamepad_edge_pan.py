@@ -33,7 +33,7 @@ claim = between(pad, "    if(!gamepad.active){pad_radial=false;return;}", "    i
 # The two production branches that leave and enter pointer mode, and the hover
 # call that turns the pointer into the engine's mouse position.
 walk = between(pad, "        if(!tactical_active() && !pad_aiming() && gamepad.left.length>0.1f) {",
-               "        if(pressed&PAD_BUTTON(modern_pad_confirm(&gamepad)))pad_world_activate();")
+               "        if(!resizing && (pressed&PAD_BUTTON(modern_pad_confirm(&gamepad))))pad_world_activate();")
 point = between(pad, "    if(!pad_target_stick_blocked && !asking_world && gamepad.right.length>0.05f) {",
                 "    static bool pad_prev_lt")
 hover = between(pad, "    if(!modal && pad_cursor_mode && !hud_region(mouse_x,mouse_y))", "\n}")

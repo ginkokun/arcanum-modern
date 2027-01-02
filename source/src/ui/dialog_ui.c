@@ -224,6 +224,30 @@ DialogUiEntry* sub_567420(int64_t obj)
     return &(stru_66DAB8[index]);
 }
 
+/* Depth of calls that answer the player, and the reply already logged: showing
+ * the same page again is not a new line. */
+static int dialog_ui_talking;
+static uint64_t dialog_reply_logged[MAX_ENTRIES];
+
+void dialog_ui_talk_begin(void)
+{
+    modern_conversation_begin();
+    dialog_ui_talking++;
+}
+
+void dialog_ui_talk_end(void)
+{
+    dialog_ui_talking--;
+}
+
+static void dialog_ui_log_reply(DialogUiEntry* entry)
+{
+    uint64_t write = dialog_text_writes[entry->slot][0];
+    if (!player_is_local_pc_obj(entry->state.pc_obj) || dialog_reply_logged[entry->slot] == write) return;
+    dialog_reply_logged[entry->slot] = write;
+    modern_conversation_line(entry->state.npc_obj, entry->state.reply, dialog_ui_full_text(&(entry->state), 0), false);
+}
+
 // 0x567460
 void dialog_ui_start_dialog(int64_t pc_obj, int64_t npc_obj, int script_num, int script_line, int num)
 {
@@ -281,7 +305,11 @@ void dialog_ui_start_dialog(int64_t pc_obj, int64_t npc_obj, int script_num, int
             return;
         }
 
+        /* A script that continues a conversation starts the next page here. */
+        if (dialog_ui_talking == 0) modern_conversation_begin();
+
         if (entry->state.field_17E8 == 4) {
+            dialog_ui_log_reply(entry);
             dialog_ui_npc_say(entry->state.npc_obj,
                 entry->state.pc_obj,
                 TB_TYPE_WHITE,
@@ -326,6 +354,7 @@ void dialog_ui_start_dialog(int64_t pc_obj, int64_t npc_obj, int script_num, int
 
         dialog_ui_display(entry);
     } else {
+        if (dialog_ui_talking == 0) modern_conversation_begin();
         sub_5681C0(pc_obj, npc_obj);
     }
 }
@@ -421,6 +450,10 @@ bool dialog_ui_process_option(DialogUiEntry* entry, int option)
     bool is_pc;
 
     is_pc = player_is_local_pc_obj(entry->state.pc_obj);
+    if (is_pc) {
+        modern_conversation_line(dialog_speaker_get(entry->state.pc_obj), entry->state.options[option],
+            dialog_ui_full_text(&(entry->state), option + 1), true);
+    }
     dialog_ui_pc_say(entry->state.pc_obj,
         entry->state.npc_obj,
         TB_TYPE_GREEN,
@@ -449,6 +482,7 @@ bool dialog_ui_process_option(DialogUiEntry* entry, int option)
         }
         break;
     case 4:
+        dialog_ui_log_reply(entry);
         dialog_ui_npc_say(entry->state.npc_obj,
             entry->state.pc_obj,
             TB_TYPE_WHITE,
@@ -524,6 +558,7 @@ void sub_5681C0(int64_t pc_obj, int64_t npc_obj)
     char text[1000];
 
     sub_4132A0(npc_obj, pc_obj, text);
+    if (player_is_local_pc_obj(pc_obj)) modern_conversation_line(npc_obj, text, NULL, false);
     dialog_ui_npc_say(npc_obj, pc_obj, TB_TYPE_WHITE, TB_EXPIRE_DEFAULT, text, -1);
 }
 
@@ -535,6 +570,7 @@ void dialog_ui_float_line(int64_t npc_obj, int64_t pc_obj, const char* str, int 
     type = obj_field_int32_get(npc_obj, OBJ_F_TYPE) != OBJ_TYPE_PC
         ? TB_TYPE_WHITE
         : TB_TYPE_GREEN;
+    if (dialog_ui_talking > 0 && player_is_local_pc_obj(pc_obj)) modern_conversation_line(npc_obj, str, NULL, false);
     dialog_ui_npc_say(npc_obj, pc_obj, type, TB_EXPIRE_DEFAULT, str, speech_id);
 }
 
@@ -545,7 +581,9 @@ void dialog_ui_execute_script(DialogUiEntry* entry, int line)
         line = entry->script_line + 1;
     }
 
+    dialog_ui_talking++;
     object_script_execute(entry->state.pc_obj, entry->state.npc_obj, OBJ_HANDLE_NULL, SAP_DIALOG, line);
+    dialog_ui_talking--;
 }
 
 // 0x5684C0
@@ -553,6 +591,7 @@ void dialog_ui_display(DialogUiEntry* entry)
 {
     int index;
 
+    dialog_ui_log_reply(entry);
     dialog_ui_npc_say(entry->state.npc_obj,
         entry->state.pc_obj,
         TB_TYPE_WHITE,

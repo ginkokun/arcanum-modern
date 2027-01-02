@@ -89,6 +89,7 @@ static void equip(int actor, int bonus) {
 for name in ("effect_bounded", "effect_adjust_func", "effect_adjust_reaction"):
     code += function("game/effect.c", name)
 code += section("game/dialog.c", "static int64_t dialog_speaker;", "typedef enum GeneratedDialog")
+code += "#define dialog_ui_talk_begin() ((void)0)\n#define dialog_ui_talk_end() ((void)0)\n"
 code += function("ui/tb_ui.c", "sub_57CC70")
 code += section("game/reaction.c", "static int dword_5B684C", "// 0x4C0BD0")
 code += function("game/reaction.c", "sub_4C1500")

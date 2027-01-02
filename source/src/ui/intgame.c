@@ -3582,7 +3582,6 @@ void sub_54ED30(TargetDescriptor* td)
             if (intgame_firearms_requirement(pc_obj, weapon_obj, text, sizeof(text))) {
                 UiMessage message = { .type = UI_MSG_TYPE_FEEDBACK, .str = text };
                 intgame_message_window_display_msg(&message);
-                modern_combat_event(pc_obj, td->obj, text);
             }
             return;
         }
@@ -4165,7 +4164,7 @@ void intgame_message_window_display_msg(UiMessage* ui_message)
     if (ui_message->type >= UI_MSG_TYPE_POISON
         && ui_message->type <= UI_MSG_TYPE_FEEDBACK) {
         if(!modern_details_capture)modern_ui_message(ui_message->str);
-        if ((ui_message->type == UI_MSG_TYPE_FEEDBACK || ui_message->type == UI_MSG_TYPE_EXCLAMATION) && combat_turn_based_is_active())
+        if ((ui_message->type == UI_MSG_TYPE_FEEDBACK || ui_message->type == UI_MSG_TYPE_EXCLAMATION))
             modern_combat_log(combat_input_actor(), ui_message->str);
     }
     sub_552770(ui_message);

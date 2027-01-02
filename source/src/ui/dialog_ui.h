@@ -10,6 +10,10 @@ void dialog_ui_reset(void);
 void dialog_ui_text_written(const DialogState* state, int field);
 bool dialog_ui_can_publish_text(const DialogState* state);
 void dialog_ui_publish_text(const DialogState* state, int field, const char* utf8);
+/* The player addressed someone: lines spoken until the end belong to that
+ * conversation, even those that scripts only float over a head. */
+void dialog_ui_talk_begin(void);
+void dialog_ui_talk_end(void);
 const char* dialog_ui_full_text(const DialogState* state, int field);
 bool dialog_ui_is_in_dialog(int64_t obj);
 void dialog_ui_start_dialog(int64_t pc_obj, int64_t npc_obj, int script_num, int script_line, int num);

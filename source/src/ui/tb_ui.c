@@ -257,6 +257,7 @@ void sub_57CC70(int64_t a1, int64_t a2)
         a1 = player_get_local_pc_obj();
     }
 
+    dialog_ui_talk_begin();
     if (object_script_execute(a1, a2, OBJ_HANDLE_NULL, SAP_DIALOG, 0) == 1) {
         if (ai_surrendered(a2, &danger_source_obj) && critter_party_same(danger_source_obj, a1)) {
             ai_flee(a2, a1);
@@ -264,6 +265,7 @@ void sub_57CC70(int64_t a1, int64_t a2)
             sub_5681C0(a1, a2);
         }
     }
+    dialog_ui_talk_end();
     if (delegated && !dialog_ui_is_local_pc_in_dialog()) dialog_speaker_set(OBJ_HANDLE_NULL, OBJ_HANDLE_NULL);
 
 }

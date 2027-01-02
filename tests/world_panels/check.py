@@ -75,22 +75,18 @@ MOVED = {
     'the character in a fight': (lambda action, rect: action == '1105', tuple(v * SCALE[1] for v in (0, -7, 28.5, 15))),
     'the bag in a fight': (lambda action, rect: action == '1104', tuple(v * SCALE[1] for v in (12.5, -7, 13, 15))),
     'the key that turns the order': (lambda action, rect: action in ('1101', '1102'), (-.5, 0, 2.2, 2.3)),
-    'the key on the log': (lambda action, rect: action in ('1106', '1107', '1108') and rect[2] == 32, (-13.3, 6.7, 1.3, 1.3)),
     'the spell in a fight': (lambda action, rect: 2500 <= int(action) < 2505 and rect[3] == 44, (-1 / 3, -1, 1, 2)),
 }
 
 
 def shifted(name, by, action, window):
-    """How far this control moved. Up to five fighters have a seat for their whole name, the four
-    keys of a fight lie on a rail, and so does the one of them that real time has as well. After
-    a fight the log lies higher, so that the key that opens it stays free."""
+    """How far this control moved. Up to five fighters have a seat for their whole name, the three
+    keys of a fight lie on a rail, and so does the one of them that real time has as well."""
     seats = fighters(window)
     if 1200 <= int(action) < 1328 and seats <= 5:
         return (int(action) - 1200) * 76.2, 0, 76, 0
-    if not name and (action == '1112' or seats and action in ('1100', '1106', '1109')):
+    if not name and (action == '1112' or seats and action in ('1100', '1109')):
         return 0, -2, 0, 0
-    if 'log' in name and not seats:
-        return by[0], by[1] - 32, *by[2:]
     return by
 
 

@@ -40,7 +40,7 @@ pad = (ui / "modern_gamepad_ui.inc").read_text(encoding="utf-8")
 assert "if(!target)target=pad_locked_portrait();" in hud
 pad_tick = function(pad, "static void pad_ui_tick(void)")
 assert pad_tick.index("pad_portrait_action(hit(mouse_x,mouse_y),true)") < pad_tick.index("modern_intgame_gamepad_combat();")
-assert "if(pressed&PAD_BUTTON(modern_pad_confirm(&gamepad)))pad_world_activate();" in pad_tick
+assert "if(!resizing && (pressed&PAD_BUTTON(modern_pad_confirm(&gamepad))))pad_world_activate();" in pad_tick
 intgame = (ui / "intgame.c").read_text(encoding="utf-8")
 for name in ("void sub_551910(TigMessage* msg)", "void sub_553A70(TigMessage* msg)"):
     hover = function(intgame, name)

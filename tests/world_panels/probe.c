@@ -115,6 +115,7 @@ bool modern_schematic_state(ModernSchematic* state)
     return false;
 }
 
+char* SDL_strdup(const char* text) { return strdup(text); }
 float SDL_fabsf(float x) { return x < 0 ? -x : x; }
 int hrp_iso_window_width_get(void) { return screen_w; }
 int hrp_iso_window_height_get(void) { return screen_h; }
@@ -459,7 +460,7 @@ static void probe_piece(int piece, SDL_FRect rect)
     probe_face(rect, 'G');
 }
 
-/* The quest is a board of its own, and so are the maintained spells of a fight. What an order
+/* The quest is a board of its own, and so are the maintained spells of a fight and the log. What an order
  * costs is drawn before all panels. A hint comes and goes over the others. */
 static int hints;
 static SDL_FRect last_slip, last_hint;
@@ -467,7 +468,8 @@ static void probe_slip(SDL_FRect rect)
 {
     last_slip = rect;
     SDL_FRect quest = quest_tracker_rect();
-    bool quote = has(QUOTE) && !button_count, hint = !quote && memcmp(&rect, &quest, sizeof(quest)) && memcmp(&rect, &maintained_rect, sizeof(rect));
+    SDL_FRect log = tactical_log_open ? fight_log_rect() : (SDL_FRect) { 0 };
+    bool quote = has(QUOTE) && !button_count, hint = !quote && memcmp(&rect, &quest, sizeof(quest)) && memcmp(&rect, &maintained_rect, sizeof(rect)) && memcmp(&rect, &log, sizeof(rect));
     hints += hint;
     if (hint) last_hint = rect;
     assert(!quote || world_sheet); /* the former price has a box */
@@ -642,10 +644,9 @@ static void panels_show(void)
         SDL_strlcpy(message_text, words(9, 44), sizeof(message_text));
         message_time = SDL_GetTicks();
     }
+    modern_combat_log_reset();
     tactical_log_open = has(LOG);
-    tactical_log_scroll = 0;
-    tactical_line_count = tactical_line_head = has(LOG) ? 6 : 0;
-    for (int i = 0; i < tactical_line_count; i++) SDL_strlcpy(tactical_lines[i], words(20 + i, 30 + i * 20), sizeof(tactical_lines[i]));
+    for (int i = 0; i < 6 && has(LOG); i++) log_append(LOG_ENTRY_COMBAT, "", words(20 + i, 30 + i * 20));
     tactical_has_preview = has(QUOTE);
     tactical_preview = (ModernCombatPreview) { .actor = HERO, .target = WOLVES + 1, .kind = 1, .cost = 8, .step_cost = 2, .chance = 45, .count = 3,
         .range = 1, .reachable = true, .affordable = !has(LARGE), .fatigue = has(LARGE), .in_range = true, .resources = true };

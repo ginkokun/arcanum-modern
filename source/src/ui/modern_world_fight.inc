@@ -143,15 +143,3 @@ static void world_thread(SDL_FRect r, SDL_Color color)
 {
     world_part(PANEL_THREAD_STATE, r, 0, 0, 1, 1, color);
 }
-
-/* One entry of the log in its row, the middle line of it in the middle. Two lines at any
- * size of the letters; a third one where it still fits. */
-static void world_entry(const char* text, SDL_FRect row, SDL_Color color)
-{
-    float size = fonts[1].size;
-    int lines = text_paragraph(1, size, text, (SDL_FRect) { 0, 0, row.w, 0 }, 0, color, false);
-    lines = SDL_max(1, SDL_min(lines, (int)(row.h / size)));
-    float step = fminf(text_line_height() * .77f, row.h / lines);
-    /* A letter stands three quarters of its size above its line. */
-    text_paragraph(1, step, text, (SDL_FRect) { row.x, row.y + (row.h - lines * step) / 2, row.w, lines * step + .01f }, 0, color, false);
-}

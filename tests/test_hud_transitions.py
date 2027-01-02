@@ -67,7 +67,7 @@ static void draw_hud(void) { assert(!tactical); bars++; }
 static void draw_tactical_hud(void) { assert(tactical); bars++; }
 static void draw_tactical_preview(void) { previews++; }
 static void draw_maintained_spells(void) { overlays++; }
-static void draw_tactical_log(void) { overlays++; }
+static void draw_fight_log(void) { overlays++; }
 static void draw_party(void) { overlays++; }
 static void draw_quest_tracker(void) { overlays++; }
 static void draw_clock_hint(void) { assert(!tactical); clocks++; }

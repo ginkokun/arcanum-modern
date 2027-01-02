@@ -325,7 +325,7 @@ The top panel, the bottom panel, the plates of the party and the order of a figh
 
 A conversation on "Wood" has two boards of the same wood, drawn by modern_talk.inc: what the other one says, and the answers, strapped to the bottom panel: each of the two straps of steel is bent over its rounded edge, held by one large screw above and two small ones below, and clear of the collars, the brass and the gears by 3 units. They lie where the former boxes lay and are as large. Words stand on dark glass, the face in the frame of the bottom panel, and the chosen answer has the red light of a list. The plates of the arrows stand on the wood, clear of the steel corners, with signs no smaller than on any other button; an arrow with nothing to show is dim and does not answer. On "Transparent" none of this is drawn.
 
-The rule of the game windows holds here too: every control keeps its order and answers where it did, no smaller and with no smaller letters. Some controls moved by up to 15 units or grew on purpose. In a fight of up to five the seats are twice as wide, so each stands further to the right, and after a fight the log lies 32 units higher. tests/world_panels lists them all. The panels cover no more of the world than the former ones.
+The rule of the game windows holds here too: every control keeps its order and answers where it did, no smaller and with no smaller letters. Some controls moved by up to 15 units or grew on purpose. In a fight of up to five the seats are twice as wide, so each stands further to the right. tests/world_panels lists them all. The panels cover no more of the world than the former ones.
 
 ### Parts
 
@@ -348,7 +348,7 @@ The rule of the game windows holds here too: every control keeps its order and a
 | Who and whom | Red wood for the fighter whose turn it is, gold around those who may act now, two red lines around the target. |
 | Points of action | One cell for each point behind one glass. Green stays, amber is what the order under the pointer would take, dark is spent. |
 | Keys | They lie on one rail of brass, as long as their words, with a post between two of them. Red marks what is switched on. The key that ends the turn waits in a thread of light. |
-| Log | Dark wool in a case with steel corners. The last entry is brighter than the others. After a fight the log lies 32 units higher, so that the key that opened it also closes it. |
+| Log | A slip of dark wool whose borders can be dragged. Names are gold, what the player said is green, fights are grey. The key that opened it lies under it and also closes it. |
 | Price of an order | A slip with a green or red thread: it can be paid or not. |
 
 The name of a fighter hangs below its seat. Where the maintained spells are in the way it hangs below them, and with a controller beside them, in two lines if need be, and is shortened where there is no room. It never covers the party or the spells. The price of an attack by portrait leaves room for it and does not move while the pointer goes along the seats.

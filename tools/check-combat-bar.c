@@ -29,7 +29,7 @@ int main(int argc,char** argv)
     held_click(5);assert(selector==2);held_click(840);
     assert(combat_action_points_get()==points);
     held_click(1106);assert(tactical_log_open);capture_footer(argv[3],"combat-log");
-    SDL_FRect log=tactical_log_rect();assert(log.y+log.h<frame.y);held_click(1106);assert(!tactical_log_open);
+    SDL_FRect log=fight_log_rect();assert(log.y+log.h<frame.y);held_click(1106);assert(!tactical_log_open);
     SDL_Event shift={0};shift.type=SDL_EVENT_KEY_DOWN;shift.key.scancode=SDL_SCANCODE_LSHIFT;shift.key.mod=SDL_KMOD_LSHIFT;
     handle_event(&shift);SDL_Delay(180);capture_footer(argv[3],"combat-shift");
     for(int i=0;i<10;i++)action_rect(310+i);

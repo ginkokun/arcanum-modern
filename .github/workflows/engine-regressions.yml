@@ -221,7 +221,10 @@ jobs:
           python3 tests/test_sheet_navigation.py
       - name: Check compact tactical log caption
         if: ${{ !cancelled() }}
-        run: python3 tests/test_tactical_log_label.py
+        run: |
+          python3 tests/test_tactical_log_label.py
+          python3 tests/test_combat_log_panel.py
+          python3 tests/test_conversation_log.py
       - name: Check that the tactical move preview quotes the whole route
         if: ${{ !cancelled() }}
         run: python3 tests/test_tactical_move_preview.py

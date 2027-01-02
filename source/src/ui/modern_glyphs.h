@@ -66,7 +66,7 @@ static int codepoint(const char** text)
     *text = (const char*)p;
     if (c == 0x2018 || c == 0x2019) c = '\'';
     if (c == 0x201C || c == 0x201D) c = '"';
-    if (c == 0x2013 || c == 0x2014) c = '-';
+    if (c == 0x2013 || c == 0x2014 || c == 0x2212) c = '-';
     if (glyph_index(c) < 0) c = '?';
     return c;
 }

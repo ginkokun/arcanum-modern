@@ -158,7 +158,7 @@ static void object_get_rect(int64_t target,int flags,TigRect* rect){(void)target
 static int hrp_iso_window_width_get(void){return (int)(canvas_w*world_factor);}
 static int hrp_iso_window_height_get(void){return (int)(canvas_h*world_factor);}
 static void hud_slip(SDL_FRect r){painted=r;}
-''' + base_geometry + bottom_helpers + inspection + combat_helpers + quote + r'''
+''' + base_geometry + 'static float fight_log_top(void){return bottom_bar_rect(0,0,0,0).y;} /* The log is closed or empty. */\n' + bottom_helpers + inspection + combat_helpers + quote + r'''
 static bool overlap(SDL_FRect a,SDL_FRect b){
     return a.w>0 && a.h>0 && b.w>0 && b.h>0
         && a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;

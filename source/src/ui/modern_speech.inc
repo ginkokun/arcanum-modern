@@ -64,7 +64,7 @@ static int speech_taken(SDL_FRect* taken)
             if (party_menu_obj) taken[count++] = party_menu_rect();
         }
         if (quest_tracker_shown()) taken[count++] = quest_tracker_rect();
-        if (tactical_log_open && !native_panel()) taken[count++] = tactical_log_rect();
+        if (tactical_log_open && !native_panel()) taken[count++] = fight_log_rect();
         if (maintained_rect.w > 0) taken[count++] = maintained_rect;
     }
     if (pad_tips_over.w > 0) taken[count++] = pad_tips_over;

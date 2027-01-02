@@ -168,6 +168,7 @@ static void bottom_bar_vitals(int64_t vitals)
     bottom_bar_resource(critter_fatigue_current(vitals),critter_fatigue_max(vitals),true);
 }
 
+static float fight_log_top(void);
 static const ModernDetails* bottom_hover_detail(void)
 {
     if(journal || native_panel() || (hud_region(mouse_x,mouse_y) && !modern_portrait_target()))return NULL;
@@ -187,7 +188,7 @@ static SDL_FRect bottom_hover_overflow(SDL_FRect content,const ModernDetails* de
     content.w=fminf(canvas_w-80,720);
     content.x=(canvas_w-content.w)/2;
     content.h=fmaxf(60,needed);
-    content.y=bottom_bar_rect(0,0,0,0).y-content.h-26;
+    content.y=fight_log_top()-content.h-26;
     return (SDL_FRect){content.x-12,content.y-10,content.w+24,content.h+20};
 }
 
