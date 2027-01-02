@@ -198,7 +198,7 @@ static float combat_scale_width(int font, const char* text, float size)
 static void draw_combat_count(float x, float y, int points, int maximum, bool mine)
 {
     const float end = x + 81;
-    float large = fmaxf(1, text_scale / 100.0f), name = large > 1 ? 20 * large : 19, figure = 27 * fminf(large, 1.26f);
+    float large = fmaxf(1, text_scale / 100.0f), name = large > 1 ? 20 * large : 19, figure = 27 * fminf(large, 1.34f);
     name *= fminf(1, 28 / combat_scale_width(0, tactical_text(TC_AP), name));
     char have[16], most[16];
     snprintf(have, sizeof(have), "%d", points);
@@ -215,8 +215,9 @@ static void draw_combat_count(float x, float y, int points, int maximum, bool mi
 /* The price, and what is left. The price keeps its size, for it is what one looks for. */
 static void draw_combat_price(float x, float y, float end, const char* price, SDL_Color color, const char* left, SDL_Color rest)
 {
-    float large = fmaxf(1, text_scale / 100.0f), figure = 24.5f * fminf(large, 1.42f), letters = 20 * fminf(large, 1.25f);
+    float large = fmaxf(1, text_scale / 100.0f), figure = 24.5f * fminf(large, 1.42f), letters = 20 * large;
     float wide = combat_scale_width(2, price, figure), words = left ? combat_scale_width(0, left, letters) : 0, gap = 7;
+    if (words > 64) letters *= 64 / words, words = 64;
     if (wide + gap + words > end - x) x -= 6, gap = 5;
     x += combat_scale_word(2, price, x, y, end - x, figure, color) + gap;
     if (left) combat_scale_word(0, left, x, y, end - x + 1, letters * fminf(1, (end - x) / words), rest);
