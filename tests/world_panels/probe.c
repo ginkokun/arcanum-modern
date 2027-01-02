@@ -316,6 +316,9 @@ static tig_art_id_t art_made(tig_art_id_t id, int w, int h)
 int tig_art_frame_data(tig_art_id_t id, TigArtFrameData* data)
 {
     (void)data;
+    /* The pixels of a sign are asked for after its picture was made: then it is drawn whole. */
+    for (int i = 0; i < art_count; i++)
+        if (arts[i].id == id) return TIG_ERR_GENERIC;
     printf("X\tthe picture %u\n", id);
     return TIG_ERR_GENERIC;
 }

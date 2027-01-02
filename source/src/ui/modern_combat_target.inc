@@ -84,7 +84,7 @@ static int draw_combat_target(const struct ModernHit* hit, float x, float y)
     snprintf(text, sizeof(text), "%d%%", hit->chance);
     world_piece(PANEL_TARGET, r);
     /* Larger letters may reach the rim while no sign sits at the sides. */
-    float size = fmaxf(33.3f, 26.4f * text_scale / 100), wide = combat_scale_width(3, text, size);
+    float size = fmaxf(33.3f, 27.4f * text_scale / 100), wide = combat_scale_width(3, text, size);
     float most = text_scale > 100 && hit->count <= 4 ? 76 : 59.5f;
     if (wide > most) size *= most / wide, wide = most;
     combat_scale_word(3, text, mx - wide / 2, my + fmaxf(8.2f, 8.2f * size / 33.3f), wide + 1, size, GAME_CHOSEN);
