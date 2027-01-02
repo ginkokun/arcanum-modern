@@ -116,6 +116,7 @@ fn verify_manifest_paths_and_hashes() -> Result<()> {
         "modules/Arcanum/Save/SlotAuto.tfaf",
         "modern-ui/settings.ini",
         "modern-ui/launcher.json",
+        "modern-ui/feedback-draft.txt",
         "modern-ui/UAP-fr/marker",
         "modern-ui/save-directory.txt",
         "modern-ui/notebook-player.txt",
@@ -202,6 +203,7 @@ fn personal_and_modified_obsolete_files_are_preserved() -> Result<()> {
         "arcanum.cfg",
         "modern-ui/settings.ini",
         "modern-ui/launcher.json",
+        "modern-ui/feedback-draft.txt",
         "modern-ui/uap-fr/active/ready",
         "data/art/portrait/custom.bmp",
         "data/rules/custom-background.mes",
@@ -461,6 +463,28 @@ fn restart_only_after_verified_commit() -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_repeated_start_restarts_after_an_update() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    let dir = tempdir()?;
+    fixture(dir.path(), "2.0.1");
+    preparation::tests::fixture_helper(dir.path(), 0, false)?;
+    let mut app = App::new(dir.path().into(), vec![], false);
+    mock_release(&mut app, archive(&[("ArcanumModern/README.md", b"new")], |_| {})?);
+    app.set(|v| (v.phase, v.ready) = (Phase::Offline, true));
+    preparation::tests::after_the_start(&app, || {
+        app.try_again("again:start");
+        preparation::tests::wait(&app, "update", |v| v.phase == Phase::RestartPending);
+        // The window needs a moment to close. Nothing may begin meanwhile.
+        thread::sleep(Duration::from_millis(300));
+        let v = app.snapshot();
+        assert!(v.phase == Phase::RestartPending && !v.start_again && !v.ready, "{v:?}");
+    });
+    assert_eq!(read_manifest(dir.path())?.version, "2.0.2");
+    assert!(!dir.path().join("uap-calls").exists());
     Ok(())
 }
 

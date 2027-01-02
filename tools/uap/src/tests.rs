@@ -170,15 +170,22 @@ fn put_language(game: &Path, text: &str) -> Result<()> {
 
 #[test]
 fn edition_detection() -> Result<()> {
-    let (root, c) = edition_fixture()?;
+    let (root, mut c) = edition_fixture()?;
     let game = root.path();
+    c.patch.insert("arcanum5.dat".into(), Fingerprint::of(&game.join("arcanum1.dat"))?);
     assert_eq!(c.edition(game)?, "fr");
+    assert_eq!(available(game, &c), Offer::French.code());
     for label in ["Niveau", "Stufe", "", "Level up"] {
         put_language(game, label)?;
         assert!(c.edition(game).is_err());
+        assert_eq!(available(game, &c), UNKNOWN_GAME);
     }
     put_language(game, "Level")?;
     assert_eq!(c.edition(game)?, "en");
+    // What was refused is still available.
+    mkdir(&game.join("modern-ui/uap-en"))?;
+    fs::write(game.join("modern-ui/uap-en/choice"), b"no\n")?;
+    assert_eq!(available(game, &c), Offer::English.code());
     let loose = game.join("data/mes/intgame.mes");
     mkdir(loose.parent().unwrap())?;
     fs::write(&loose, b"{0}{Niveau}\n")?;
@@ -193,6 +200,8 @@ fn edition_detection() -> Result<()> {
         let p = game.join(name);
         dat(&p, "scr/changed.scr", b"mod")?;
         assert!(c.edition(game).is_err());
+        let reason = if name == "Arcanum5.dat" { UNKNOWN_PATCH } else { UNKNOWN_GAME };
+        assert_eq!(available(game, &c), reason, "{name}");
         fs::remove_file(p)?;
     }
     dat(
@@ -250,6 +259,9 @@ fn cli_defaults_and_invalid_modes() -> Result<()> {
         );
     }
     assert!(!root.path().join("modern-ui/uap-en/choice").exists());
+    // Without a known edition there is nothing to ask, and the page of the launcher says why.
+    let args = parse(&["--game", game, "--mode", "available"])?;
+    assert_eq!(run(args)?, UNKNOWN_GAME);
     Ok(())
 }
 

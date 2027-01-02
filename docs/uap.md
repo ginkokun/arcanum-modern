@@ -21,8 +21,9 @@ no French translation. Allow about **2 GB of temporary space**, plus the save
 backup. Automatic preparation is available on Windows 10+, Linux x64 and Apple
 Silicon Macs with macOS 13+.
 
-**Continue without installing** continues without UAP and remembers the answer. Delete
-`modern-ui/uap-en/choice` to display the offer again. The installer checks the
+**Play** starts the game without UAP, and the launcher does not ask again. UAP stays
+available under **Improvements**. Delete `modern-ui/uap-en/choice` to have the question
+back. The installer checks the
 shared original art archives, required game archives and English interface text;
 it skips unrecognized installations and additional gameplay patches. An existing
 `Arcanum5.dat` installation or completed Renaissance UAP overlay is kept.
@@ -84,8 +85,9 @@ the game and rename **only the hotfix directory**, keeping UAP installed. Keep
 newer saves separately before restoring the pre-hotfix backup. The backup's
 `RESTORE.txt` gives the matching path.
 
-**Continue without installing** remembers the refusal for this hotfix version. Delete
-`modern-ui/uap-hotfix/en/choice` (or `fr/choice`) to see the offer again. Its
+**Play** without installing is remembered for this hotfix version, which stays available
+under **Improvements**. Delete `modern-ui/uap-hotfix/en/choice` (or `fr/choice`) to have
+the question back. Its
 installation log is `modern-ui/uap-hotfix/en/preparation.log` (or `fr`). During a
 fresh UAP installation, the combined operation uses the existing UAP log.
 

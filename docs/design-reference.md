@@ -531,6 +531,8 @@ Separate the artwork from the information that changes during play. Paint socket
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
+The launcher draws its window with menu-scene.png, menu-lamp.png, menu-orb.png, menu-board-wide.png, menu-plaques.png and menu-logo.png, so a replacement changes it too.
+
 tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
 
 tools/world-panels models the panels over the world with the same materials and light, and writes modern_world_pieces.inc. The picture takes 20 MB of texture memory and replaces top-bar.png and bottom-bar.png, which take 4 MB and are then not loaded.

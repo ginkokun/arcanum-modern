@@ -7,17 +7,20 @@ use renaissance_desktop::{
 };
 
 mod hd_offer;
+use hd_offer::HdState;
 mod install;
 mod notes;
 use notes::{history_text, release_text, Notes};
 mod packs;
 mod platform;
 mod preparation;
+use preparation::Patch;
 mod process_log;
 mod source;
 mod text;
 mod ui;
 mod update;
+mod window;
 
 use anyhow::{ensure, Result};
 use install::*;
@@ -114,6 +117,21 @@ fn save_preferences(root: &Path, p: &Preferences) {
     }
 }
 
+const DRAFT: &str = "modern-ui/feedback-draft.txt";
+/// What was written for the developer and not sent yet. Never an email address.
+fn load_draft(root: &Path) -> String {
+    let text = fs::read(root.join(DRAFT)).ok().and_then(|bytes| String::from_utf8(bytes).ok());
+    text.filter(|text| text.len() <= 8000 && !text.contains('\0')).unwrap_or_default()
+}
+fn save_draft(root: &Path, text: &str) {
+    let path = root.join(DRAFT);
+    if text.trim().is_empty() {
+        let _ = fs::remove_file(path);
+    } else {
+        let _ = write_private(&path, text);
+    }
+}
+
 /// The UI and worker share a single transition for each UAP offer.
 /// RestartPending belongs to the old process, Updated to its successor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -138,8 +156,9 @@ enum Phase {
     OfferFrenchPack,
     FrenchPackChoice(bool),
     FrenchPackFailed,
+    // Only in what an older window is shown, see `View::one_by_one`.
     OfferHd,
-    HdChoice(bool),
+    HdDownload,
     HdFailed(i32),
 }
 
@@ -149,6 +168,8 @@ enum PackUpdate {
     Downloading(String),
     Installing(String),
     Failed(String),
+    /// It was to come with the patch, which is there.
+    NotInstalled(String),
 }
 
 impl Phase {
@@ -171,6 +192,14 @@ impl Phase {
     fn fatal(self) -> bool {
         matches!(self, Self::GameRunning | Self::RecoveryFailed)
     }
+
+    /// The launcher is busy with its own version, and everything else comes after it.
+    fn updating(self) -> bool {
+        matches!(
+            self,
+            Self::Checking | Self::Downloading | Self::Verifying | Self::Installing | Self::RestartPending
+        )
+    }
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -184,7 +213,29 @@ struct View {
     installed: String,
     ready: bool,
     stage: String,
+    /// What is known about the patch beside its phases.
+    patch: Patch,
+    /// The language that comes with it.
+    patch_language: Option<packs::PatchLanguage>,
+    /// The game was started, by Play or by the countdown: no question comes before it.
+    leaving: bool,
+    /// Play was pressed while the game is open. It has answered and stopped nothing.
+    game_open: bool,
+    /// The start is repeated, once the HD files have paused.
+    start_again: bool,
+    /// The patch whose installation began last, and what the launcher told before it.
+    tried_patch: Option<Offer>,
+    tried_language: Option<packs::PatchLanguage>,
+    before_patch: Phase,
     hd: Option<hd_offer::HdOffer>,
+    hd_state: HdState,
+    /// The pack that is downloaded at this moment.
+    loading: Option<packs::Loading>,
+    zips: packs::Zips,
+    /// The helper downloads HD files at this moment.
+    hd_running: bool,
+    /// The player has opened the page of the improvements.
+    hd_opened: bool,
 }
 
 struct App {
@@ -196,6 +247,8 @@ struct App {
     language: String,
     /// The display in pixels, once the window has told it.
     screen: std::sync::OnceLock<(u32, u32)>,
+    /// The language of the system.
+    system: std::sync::OnceLock<String>,
     state: Mutex<View>,
     cancel_update: AtomicBool,
     language_selection: std::sync::atomic::AtomicU8,
@@ -252,6 +305,7 @@ impl App {
             preview,
             language,
             screen: Default::default(),
+            system: Default::default(),
             state: Mutex::new(v),
             cancel_update: AtomicBool::new(false),
             language_selection: 0.into(),
@@ -266,6 +320,7 @@ impl App {
     }
     fn set(&self, f: impl FnOnce(&mut View)) {
         f(&mut self.state.lock().unwrap());
+        self.changed.notify_all();
     }
     fn set_phase(&self, phase: Phase) {
         self.set(|v| v.phase = phase);
@@ -286,7 +341,7 @@ impl App {
         self.log(format_args!("{e:#}"));
     }
     fn cancel(&self) {
-        self.cancel_update.store(true, Ordering::Release);
+        self.set(|_| self.cancel_update.store(true, Ordering::Release));
     }
     fn cancelled(&self) -> bool {
         self.cancel_update.load(Ordering::Acquire)
@@ -303,25 +358,37 @@ impl App {
 
     fn run(self: &Arc<Self>) {
         self.update();
+        // Also before a restart: another pass would find nothing new, and the restart would be lost.
+        self.set(|v| v.start_again = false);
         if self.phase() == Phase::RestartPending {
             return;
         }
         if !self.phase().fatal() && !self.stopped() {
-            if let Err(e) = self.prepare_uap() {
-                self.record(e);
-                self.set_phase(Phase::PreparationFailed);
-            }
-            if !self.stopped() {
-                self.prepare_packs();
-            }
-            if let Err(e) = self.prepare_hd() {
-                self.record(e);
-            }
+            self.look_for_hd(false);
+            let patch = self.prepare_uap();
+            self.prepare_rest(patch);
         }
+        self.finish_preparation();
+    }
+
+    /// The languages depend on the patch, so they come after it. `patch`: it was installed now.
+    fn prepare_rest(&self, patch: Result<bool>) {
+        let installed = patch.unwrap_or_else(|e| {
+            self.record(e);
+            self.set_phase(Phase::PreparationFailed);
+            false
+        });
+        if !self.stopped() && !(installed && self.install_patch_language()) {
+            self.prepare_packs();
+        }
+    }
+
+    fn finish_preparation(self: &Arc<Self>) {
         self.set(View::finish_preparation);
         if self.snapshot().pack.open {
             self.pack_command("open");
         }
+        self.prepare_list();
     }
 
     fn run_launcher(self: &Arc<Self>, p: Preferences) -> Result<()> {
@@ -329,11 +396,18 @@ impl App {
             return ui::show_launcher(self, p);
         }
         let shown = thread::scope(|scope| {
-            let worker = scope.spawn(|| self.run());
+            let worker = scope.spawn(|| {
+                self.run();
+                self.serve_patch();
+            });
+            let hd = scope.spawn(|| self.serve_hd());
+            let zips = scope.spawn(|| self.serve_zips());
             let shown = ui::show_launcher(self, p);
             self.stop();
+            let (worker, hd, zips) = (worker.join(), hd.join(), zips.join());
             worker
-                .join()
+                .and(hd)
+                .and(zips)
                 .map(|()| shown)
                 .map_err(|_| anyhow::anyhow!("launcher worker failed"))
         })?;
@@ -358,6 +432,8 @@ impl App {
         if self.preview {
             return Ok(());
         }
+        // Nobody waits for the check of a ZIP file any more.
+        self.set(|v| v.zips = Default::default());
         ensure!(
             !game_running(&self.root),
             "Arcanum Renaissance is already running"

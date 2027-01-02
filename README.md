@@ -113,25 +113,25 @@ In **Game language**, choose [Français](docs/README.fr.md), [Deutsch](docs/READ
 [Español](docs/README.es.md), [Italiano](docs/README.it.md), [Polski](docs/README.pl.md),
 [Русский](docs/README.ru.md), [Українська](docs/README.uk.md) or [日本語](docs/README.ja.md).
 An **Installed** entry switches immediately; **Download** installs and selects
-the pack. If a language is missing, choose **Manage languages… → Refresh**.
+the pack. If a language is missing, choose **Refresh** at the end of the list.
 The launcher sets the encoding automatically. The French and
 [German](https://github.com/adraenor/arcanum-renaissance-german-pack) packs include campaign voices.
 German is available from Renaissance 2.8.0 and includes subtitles for films and ending slides.
 Japanese requires Renaissance 2.8.1 or later and includes Japanese subtitles with English audio.
 
-To import a ZIP offline, place it in `modern-ui/language-packs/`, open
-**Manage languages…**, find the ZIP with the arrows and choose **Import**, then
-select its language. Installed packs work offline. Select **English** or
+To import a ZIP offline, choose **From a ZIP…** at the end of the list, put the
+file in the folder that opens (`modern-ui/language-packs/`) and choose it in the
+list, then select its language. If a newer version of a pack is published, its row
+offers the update. Installed packs work offline. Select **English** or
 **Français** marked **Original edition** to play without an overlay. If the
 older Spanish overlay is on disk and no managed Spanish pack is installed,
 **Spanish (existing installation)** switches back to it without a download.
-To uninstall a pack, select it in **Manage languages…** and press **Remove**
-twice. The original game and saves stay in place. See the [translator guide](https://github.com/adraenor/arcanum-modern/blob/main/docs/language-packs.md).
+To uninstall a pack, press the bin in its row and confirm with **Remove**. The original game and saves stay in place. See the [translator guide](https://github.com/adraenor/arcanum-modern/blob/main/docs/language-packs.md).
 
 ### Manually installed translations
 
 These settings apply only to translations installed outside the launcher.
-If a patch is incompatible with your translation, choose **Continue without installing**.
+If a patch is incompatible with your translation, do not install it. **Play** starts the game without it.
 
 Close the game. Open or create `modern-ui/settings.ini` in the game folder.
 Keep a single `GameEncoding` line with no section header. Use plain text

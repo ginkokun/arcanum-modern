@@ -2,48 +2,30 @@
  * State is private UTF-8 text; stdout pipes actions and submitted feedback to the launcher. */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include "window_fit.h"
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #include "stb_image.h"
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
-#include "../../source/src/ui/modern_japanese.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static SDL_Renderer* renderer;
-static unsigned char* font_data;
-extern const unsigned char modern_website_png[];
-extern const size_t modern_website_png_size;
-// White Discord symbol from https://discord.com/branding.
-extern const unsigned char modern_discord_png[];
-extern const size_t modern_discord_png_size;
-static struct {
-    const char* action;
-    const unsigned char* png;
-    const size_t* size;
-    float width, height;
-    SDL_Texture* icon;
-    SDL_FRect button;
-} links[] = {
-    {"website", modern_website_png, &modern_website_png_size, 18, 18},
-    {"discord", modern_discord_png, &modern_discord_png_size, 20, 15},
-};
-enum { LINK_COUNT = SDL_arraysize(links) };
-enum { FONT_DENSITY = 2, FONT_SIZE = 512 * FONT_DENSITY, FONT_HEIGHT = 19 * FONT_DENSITY, LATIN_FIRST = 0x20, LATIN_EXT_FIRST = 0x0100,
-    LATIN_COUNT = LATIN_EXT_FIRST - LATIN_FIRST, LATIN_EXT_COUNT = 0x80,
-    CYRILLIC_FIRST = 0x0400, CYRILLIC_COUNT = 0x92 };
-_Static_assert(FONT_SIZE == JP_SIDE, "Launcher uses the same quad size for every font texture");
-/* Match the Modern UI Cyrillic range without repacking the existing Latin glyphs. */
-static SDL_Texture *background, *font, *cyrillic_font;
-static stbtt_bakedchar glyphs[LATIN_COUNT + LATIN_EXT_COUNT], cyrillic_glyphs[CYRILLIC_COUNT];
-static bool latin_extended_present[LATIN_EXT_COUNT], cyrillic_present[CYRILLIC_COUNT];
-static char *state, *status_text, *version_text, *heading, *play_text, *auto_text, *notes;
-static int percent, automatic, playable, closable = 1, offer, scroll_line, focus_item;
+#include "window_fit.h"
+#include "paint.h"
+#include "notes.h"
+
+// The website, Discord and GitHub as brass signs, see export-signs.py.
+extern const unsigned char modern_signs_png[];
+extern const size_t modern_signs_png_size;
+static const char* const sign_actions[] = {"website", "discord", "github"};
+
+/* ---- What the launcher says ---- */
+static char *state, *status_text, *version_text, *heading, *play_text, *auto_text, *state_notes;
+static int percent, automatic, playable, closable = 1, offer;
 static int packs_tab, feedback_tab, community_available, community_busy, language;
-static int picker_tab, picker_index, picker_scroll, picker_enabled, picker_pending;
+static int picker_tab, picker_index, picker_cell, picker_scroll, picker_enabled, picker_pending;
+static char removal[16]; // The language whose removal is asked about.
 static char picker_caption[256] = "Game language";
 static char picker_status[4096], picker_cancel[64] = "Cancel";
 /* Match the order of CHROME_LABELS in the Rust state producer. */
@@ -58,146 +40,45 @@ static const char* const default_labels[LABEL_COUNT][3] = {
     {"Feedbacks", "Feedbacks", "Opiniones"},
     {"Remove", "Retirer", "Quitar"},
     {"Refresh", "Actualiser", "Actualizar lista"},
-    {"Older releases on GitHub", "Versions plus anciennes sur GitHub", "Versiones anteriores en GitHub"},
+    {"Older releases on GitHub", "Anciennes versions sur GitHub", "Versiones anteriores en GitHub"},
     {"Send", "Envoyer", "Enviar"},
     {"Privacy", "Confidentialité", "Privacidad"},
     {"You like it? Star it on GitHub!", "Ça vous plaît ? Une étoile sur GitHub !", "¿Te gusta? ¡Dale una estrella en GitHub!"},
 };
-enum { MESSAGE = 5, EMAIL, SEND, PRIVACY, GITHUB, FEEDBACK_COUNT, FIRST_LINK = FEEDBACK_COUNT };
-static char feedback_text[8001], feedback_email[1025];
-static const char* email_label;
-static SDL_FRect news_tab={82,303,130,30}, feedback_tab_button={222,303,140,30};
-static SDL_FRect email_field, feedback_field, send_button, privacy_button, github_button;
-static SDL_FRect play_button, auto_button, language_button, install_button;
-static int canvas_w, canvas_h;
 
-static unsigned codepoint(const char** p)
-{
-    const unsigned char* s=(const unsigned char*)*p;
-    unsigned c=*s++;
-    if(c>=0xc0 && c<0xe0 && s[0]){c=((c&31)<<6)|(s[0]&63);s++;}
-    else if(c>=0xe0 && c<0xf0 && s[0] && s[1]){c=((c&15)<<12)|((s[0]&63)<<6)|(s[1]&63);s+=2;}
-    else if(c>=0xf0 && s[0] && s[1] && s[2]){c='?';s+=3;}
-    *p=(const char*)s;
-    if(c==0x2192)c='>';if(c==0x201c||c==0x201d)c='"';
-    if(c==0x2022)c='-';if(c==0x2019)c='\'';if(c==0x2013||c==0x2014)c='-';
-    return c;
-}
+/* state.txt.window: what the older window did not know. An older launcher does not write it. */
+enum { HD_CARD, PATCH_CARD, CARD_COUNT, MOVIE_LIMIT = 6, PACK_LIMIT = 64, LINK_LIMIT = 256 };
+typedef struct Card { const char *kind, *title, *size, *text, *note, *button; } Card;
+static struct {
+    char* data; // All strings below are parts of it.
+    const char *play, *first, *second, *advice, *caption, *name, *selected;
+    const char *again, *again_command; // The key beside the lines of a failure.
+    const char* draft;                 // Of the message, from the last time.
+    const char *improvements, *release_notes, *notes_title, *languages, *auto_start;
+    const char *news, *news_styles, *movies;
+    const char* questions;           // How many are open. A launcher that says it takes answers by name.
+    const char* answers[CARD_COUNT]; // The name of each card that can be installed.
+    const char *with, *only;         // The patch with a language: the answer, and the key for the patch alone.
+    bool slow, warning, movies_warning, movies_tight, can_choose, improvements_open;
+    Card cards[CARD_COUNT];
+    struct { const char *command, *title, *size; bool chosen; } movie[MOVIE_LIMIT];
+    int movie_count;
+    // The list of languages: its keys and the line above them, what belongs to the rows of
+    // `state_notes`, and the files that were put into the folder.
+    struct { const char *refresh, *zip, *cancel, *note; bool warning, busy; } list;
+    struct { const char *command, *id, *version, *update, *remove; } pack[PACK_LIMIT];
+    struct { const char *command, *name, *state; bool fits; } zip[PACK_LIMIT];
+    int pack_count, zip_count;
+    struct { size_t start, end; const char* url; } link[LINK_LIMIT]; // In the published text.
+    int link_count;
+} extra;
 
-static const stbtt_bakedchar* glyph(unsigned c, SDL_Texture** atlas, int* index)
-{
-    if (cyrillic_font && c >= CYRILLIC_FIRST && c < CYRILLIC_FIRST + CYRILLIC_COUNT && cyrillic_present[c - CYRILLIC_FIRST]) {
-        if (atlas) *atlas = cyrillic_font;
-        if (index) *index = (int)(c - CYRILLIC_FIRST);
-        return cyrillic_glyphs;
-    }
-    if (c >= 0x2000) {
-        const stbtt_bakedchar* g = japanese_glyph(renderer, font_data, c, FONT_HEIGHT);
-        if (g) {
-            if (atlas) *atlas = japanese.texture;
-            if (index) *index = 0;
-            return g;
-        }
-    }
-    if (c < LATIN_FIRST || c >= LATIN_EXT_FIRST + LATIN_EXT_COUNT
-        || (c >= LATIN_EXT_FIRST && !latin_extended_present[c - LATIN_EXT_FIRST])) c = '?';
-    if (atlas) *atlas = font;
-    if (index) *index = (int)(c - LATIN_FIRST);
-    return glyphs;
-}
+static void action(const char* name) { puts(name); fflush(stdout); }
 
-static float advance(unsigned c)
-{
-    int index;
-    const stbtt_bakedchar* chars = glyph(c, NULL, &index);
-    return chars[index].xadvance / FONT_DENSITY;
-}
-static float width(const char* text)
-{float w=0;while(*text && *text!='\n'){unsigned c=codepoint(&text);w+=advance(c);}return w;}
-static void text_scaled(const char* str,float x,float y,SDL_Color color,float scale)
-{
-    const float origin_x=x;
-    x *= FONT_DENSITY;
-    SDL_Texture* current_atlas = NULL;
-    while(*str && *str!='\n'){
-        unsigned c=codepoint(&str);stbtt_aligned_quad q;float baseline=(y+18)*FONT_DENSITY;
-        SDL_Texture* atlas;
-        int index;
-        const stbtt_bakedchar* chars = glyph(c, &atlas, &index);
-        if (atlas != current_atlas) {
-            SDL_SetTextureColorMod(atlas,color.r,color.g,color.b);SDL_SetTextureAlphaMod(atlas,color.a);
-            current_atlas = atlas;
-        }
-        stbtt_GetBakedQuad(chars,FONT_SIZE,FONT_SIZE,index,&x,&baseline,&q,1);
-        SDL_FRect src={q.s0*FONT_SIZE,q.t0*FONT_SIZE,(q.s1-q.s0)*FONT_SIZE,(q.t1-q.t0)*FONT_SIZE};
-        SDL_FRect dst={q.x0/FONT_DENSITY,q.y0/FONT_DENSITY,(q.x1-q.x0)/FONT_DENSITY,(q.y1-q.y0)/FONT_DENSITY};
-        if(scale<1) {
-            dst.x=origin_x+(dst.x-origin_x)*scale;dst.y=y+(dst.y-y)*scale;
-            dst.w*=scale;dst.h*=scale;
-        }
-        SDL_RenderTexture(renderer,atlas,&src,&dst);
-    }
-}
-static void text(const char* str,float x,float y,SDL_Color color)
-{
-    text_scaled(str,x,y,color,1);
-}
-static void fill(SDL_FRect r,SDL_Color c){SDL_SetRenderDrawColor(renderer,c.r,c.g,c.b,c.a);SDL_RenderFillRect(renderer,&r);}
-static float caption_center(const char* label)
-{
-    float top=0,bottom=0;
-    while(*label) {
-        int index;
-        const stbtt_bakedchar* chars=glyph(codepoint(&label),NULL,&index);
-        const stbtt_bakedchar* g=&chars[index];
-        if(g->x1>g->x0 && g->y1>g->y0) {
-            if(g->yoff<top) top=g->yoff;
-            float last=g->yoff+g->y1-g->y0;
-            if(last>bottom) bottom=last;
-        }
-    }
-    return 18+(top+bottom)/(2*FONT_DENSITY);
-}
-static void draw_button(SDL_FRect r,const char* label,int focused,int enabled,float label_width,float scale)
-{
-    fill(r,(SDL_Color){44,34,21,255});SDL_SetRenderDrawColor(renderer,156,130,92,255);SDL_RenderRect(renderer,&r);
-    // Center fitted ink, not the legacy line offset (which can put
-    // descenders over the bottom of the small button's focus ring).
-    float center=scale<1?caption_center(label):11;
-    text_scaled(label,r.x+(r.w-label_width*scale)/2,r.y+(r.h-2*center*scale)/2,
-        enabled?(SDL_Color){241,206,159,255}:(SDL_Color){115,112,103,255},scale);
-    if(focused){r.x+=4;r.y+=4;r.w-=8;r.h-=8;SDL_RenderRect(renderer,&r);}
-}
-static void button(SDL_FRect r,const char* label,int focused,int enabled)
-{
-    draw_button(r,label,focused,enabled,width(label),1);
-}
-static void action(const char* name){puts(name);fflush(stdout);}
-static int inside(SDL_FRect r,float x,float y){return x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h;}
-static const char* default_chrome_label(enum ChromeLabel label)
-{
-    return default_labels[label][language == 2 ? 2 : language ? 1 : 0];
-}
+static const char* default_label(const char* const words[3]) { return words[language == 2 ? 2 : language ? 1 : 0]; }
 static const char* chrome_label(enum ChromeLabel label)
 {
-    return chrome_labels[label] ? chrome_labels[label] : default_chrome_label(label);
-}
-
-enum { CHROME_LABEL_PADDING = 6 };
-static float chrome_label_scale(SDL_FRect rect,enum ChromeLabel label,float label_width)
-{
-    float space=rect.w-2*CHROME_LABEL_PADDING;
-    // Keep stock labels at their original size. Fit the full translated
-    // caption inside the same control and its existing keyboard focus ring.
-    if(label_width>space && strcmp(chrome_label(label),default_chrome_label(label)))
-        return space/label_width;
-    return 1;
-}
-static void chrome_button(SDL_FRect rect,enum ChromeLabel label,int focused,int enabled)
-{
-    const char* caption=chrome_label(label);
-    float label_width=width(caption);
-    draw_button(rect,caption,focused,enabled,label_width,chrome_label_scale(rect,label,label_width));
+    return chrome_labels[label] ? chrome_labels[label] : default_label(default_labels[label]);
 }
 
 static void read_chrome_labels(char* header)
@@ -224,267 +105,604 @@ static void read_chrome_labels(char* header)
     memcpy(chrome_labels, next_labels, sizeof(chrome_labels));
 }
 
-// True if the status line changed.
+static char* load_beside(const char* path, const char* suffix, size_t limit)
+{
+    char name[4096];
+    if (snprintf(name, sizeof(name), "%s%s", path, suffix) >= (int)sizeof(name)) return NULL;
+    size_t size;
+    char* data = SDL_LoadFile(name, &size);
+    if (data && size > limit) {
+        SDL_free(data);
+        data = NULL;
+    }
+    return data;
+}
+
+// True if it is not the same as before.
 static bool read_picker(const char* path)
 {
-    char sidecar[4096];
-    if (snprintf(sidecar, sizeof(sidecar), "%s.language", path) >= (int)sizeof(sidecar)) return false;
-    size_t size;
-    bool changed = false;
-    char* data = SDL_LoadFile(sidecar, &size);
-    if (!data || size >= 65536) { SDL_free(data); return false; }
-    char* header = data;
-    char* title = strchr(header, '\n');
+    static char* seen;
+    char* data = load_beside(path, ".language", 65535);
+    if (!data) return false;
+    if (seen && !strcmp(seen, data)) {
+        SDL_free(data);
+        return false;
+    }
+    char* copy = SDL_strdup(data);
+    char* title = strchr(data, '\n');
     char* status = title ? strchr(title + 1, '\n') : NULL;
     char* cancel = status ? strchr(status + 1, '\n') : NULL;
-    if (title && status && cancel) {
+    int enabled, pending;
+    bool complete = copy && cancel && sscanf(data, "%d %d", &enabled, &pending) == 2;
+    if (complete) {
         *title++ = 0;
         *status++ = 0;
         *cancel++ = 0;
-        int enabled, pending;
-        if (sscanf(header, "%d %d", &enabled, &pending) == 2) {
-            picker_enabled = enabled;
-            picker_pending = pending;
-            SDL_strlcpy(picker_caption, title, sizeof(picker_caption));
-            char previous[sizeof(picker_status)];
-            memcpy(previous, picker_status, sizeof(previous));
-            SDL_utf8strlcpy(picker_status, status, sizeof(picker_status));
-            changed = strcmp(previous, picker_status) != 0;
-            SDL_strlcpy(picker_cancel, cancel, sizeof(picker_cancel));
+        picker_enabled = enabled;
+        picker_pending = pending;
+        SDL_utf8strlcpy(picker_caption, title, sizeof(picker_caption));
+        SDL_utf8strlcpy(picker_status, status, sizeof(picker_status));
+        SDL_utf8strlcpy(picker_cancel, cancel, sizeof(picker_cancel));
+        SDL_free(seen);
+        seen = copy;
+    } else SDL_free(copy);
+    SDL_free(data);
+    return complete;
+}
+
+static void unescape(char* text)
+{
+    char* out = text;
+    for (const char* p = text; *p; ++p) {
+        if (*p == '\\' && p[1]) {
+            ++p;
+            *out++ = *p == 'n' ? '\n' : *p == 't' ? '\t' : *p;
+        } else *out++ = *p;
+    }
+    *out = 0;
+}
+
+/* One line for each thing: its name and its values between tabs. Unknown names are skipped. */
+static void read_extra(char* data)
+{
+    enum { FIELD_LIMIT = 8 };
+    SDL_free(extra.data);
+    SDL_zero(extra);
+    extra.data = data;
+    for (char* line = data; line && *line;) {
+        char* next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        char* field[FIELD_LIMIT];
+        int count = 0;
+        for (char* p = line; count < FIELD_LIMIT; ) {
+            field[count++] = p;
+            p = strchr(p, '\t');
+            if (!p) break;
+            *p++ = 0;
+        }
+        for (int i = 0; i < count; ++i) unescape(field[i]);
+        const char* name = field[0];
+        if (!strcmp(name, "play") && count == 3) {
+            extra.play = field[1];
+            extra.slow = *field[2] == '1';
+        } else if (!strcmp(name, "status") && count == 4) {
+            extra.warning = *field[1] == '1';
+            extra.first = field[2];
+            extra.second = field[3];
+        } else if (!strcmp(name, "advice") && count == 2) extra.advice = field[1];
+        else if (!strcmp(name, "again") && count == 3) {
+            extra.again = field[1];
+            extra.again_command = field[2];
+        } else if (!strcmp(name, "language") && count == 5) {
+            extra.caption = field[1];
+            extra.name = field[2];
+            extra.selected = field[3];
+            extra.can_choose = *field[4] == '1';
+        } else if (!strcmp(name, "draft") && count == 2) extra.draft = field[1];
+        else if (!strcmp(name, "improvements") && count == 2) extra.improvements = field[1];
+        else if (!strcmp(name, "release-notes") && count == 3) {
+            extra.release_notes = field[1];
+            extra.notes_title = field[2];
+        } else if (!strcmp(name, "auto") && count == 2) extra.auto_start = field[1];
+        else if (!strcmp(name, "languages") && count == 2) extra.languages = field[1];
+        else if (!strcmp(name, "page") && count == 2) extra.improvements_open = !strcmp(field[1], "improvements");
+        else if (!strcmp(name, "news") && count == 3) {
+            extra.news_styles = field[1];
+            extra.news = field[2];
+        } else if (!strcmp(name, "link") && count == 4 && extra.link_count < LINK_LIMIT) {
+            int i = extra.link_count++;
+            extra.link[i].start = strtoul(field[1], NULL, 10);
+            extra.link[i].end = strtoul(field[2], NULL, 10);
+            extra.link[i].url = field[3];
+        } else if (!strcmp(name, "card") && count == 8) {
+            int place = !strcmp(field[1], "hd") ? HD_CARD : !strcmp(field[1], "patch") ? PATCH_CARD : CARD_COUNT;
+            if (place < CARD_COUNT)
+                extra.cards[place] = (Card){field[2], field[3], field[4], field[5], field[6], field[7]};
+        } else if (!strcmp(name, "questions") && count == 2) extra.questions = field[1];
+        else if (!strcmp(name, "answer") && count == 3) {
+            int place = !strcmp(field[1], "hd") ? HD_CARD : !strcmp(field[1], "patch") ? PATCH_CARD : CARD_COUNT;
+            if (place < CARD_COUNT) extra.answers[place] = field[2];
+        } else if (!strcmp(name, "with") && count == 4 && !strcmp(field[1], "patch")) {
+            extra.with = field[2];
+            extra.only = field[3];
+        } else if (!strcmp(name, "movies") && count == 4) {
+            extra.movies_warning = *field[1] == '1';
+            extra.movies = field[2];
+            extra.movies_tight = *field[3] == '1'; // Another choice can bring the warning.
+        } else if (!strcmp(name, "movie") && count == 5 && extra.movie_count < MOVIE_LIMIT) {
+            int i = extra.movie_count++;
+            extra.movie[i].command = field[1];
+            extra.movie[i].title = field[2];
+            extra.movie[i].size = field[3];
+            extra.movie[i].chosen = *field[4] == '1';
+        } else if (!strcmp(name, "list") && count == 7) {
+            extra.list.refresh = field[1];
+            extra.list.zip = field[2];
+            extra.list.cancel = field[3];
+            extra.list.note = field[4];
+            extra.list.warning = *field[5] == '1';
+            extra.list.busy = *field[6] == '1';
+        } else if (!strcmp(name, "pack") && count == 6 && extra.pack_count < PACK_LIMIT) {
+            int i = extra.pack_count++;
+            extra.pack[i].command = field[1];
+            extra.pack[i].id = field[2];
+            extra.pack[i].version = field[3];
+            extra.pack[i].update = field[4];
+            extra.pack[i].remove = field[5];
+        } else if (!strcmp(name, "zip") && count == 5 && extra.zip_count < PACK_LIMIT) {
+            int i = extra.zip_count++;
+            extra.zip[i].command = field[1];
+            extra.zip[i].name = field[2];
+            extra.zip[i].state = field[3];
+            extra.zip[i].fits = *field[4] == '1';
+        }
+        line = next;
+    }
+}
+
+/* ---- What is on the board ---- */
+enum View { NEWS_VIEW, IMPROVEMENTS_VIEW, FEEDBACK_VIEW, LANGUAGES_VIEW };
+static bool has_improvements(void) { return extra.improvements != NULL; }
+static enum View view(void)
+{
+    return packs_tab ? LANGUAGES_VIEW : feedback_tab ? FEEDBACK_VIEW : extra.improvements_open && has_improvements() ? IMPROVEMENTS_VIEW : NEWS_VIEW;
+}
+
+/* In the order of the Tab key. */
+enum Item {
+    NOTHING = -1, PLAY, LANGUAGE, AGAIN, NEWS, IMPROVEMENTS, FEEDBACKS, RELEASES,
+    MESSAGE, EMAIL, SEND, PRIVACY, STAR,
+    PACK, PACK_END = PACK + 5,
+    MOVIE = PACK_END, MOVIE_END = MOVIE + MOVIE_LIMIT,
+    INSTALL = MOVIE_END, INSTALL_END = INSTALL + CARD_COUNT,
+    PATCH_ONLY = INSTALL_END, AUTO_START, SIGN, SIGN_END = SIGN + 3, ITEM_COUNT = SIGN_END
+};
+enum { SHOWN = 1, ENABLED = 2 };
+static struct { SDL_FRect r; int is; } items[ITEM_COUNT];
+static int focus_item = PLAY;
+static bool ring_shown;             // Since the keyboard was used to move.
+static float mouse_x = -1, mouse_y = -1;
+static bool mouse_down;
+static struct {
+    SDL_Gamepad* device;
+    SDL_JoystickID id;
+    bool shown;                  // Its buttons are drawn, from the first use until it is gone.
+    bool swapped;                // A is on the right.
+    bool waits;                  // The ring had to leave Play, and comes back.
+    bool answered;               // It was on Install or Try again, which has been pressed.
+    Uint32 x_does;
+    Uint64 ready, pressed, moved, again, x_since;
+    int way_x, way_y, held_x, held_y;
+    float stick_x, stick_y, scroll, rest;
+} pad;
+
+static Flow news, card_text[CARD_COUNT], list_note, privacy;
+enum { NEWS_FLOW, PRIVACY_FLOW = 1 + CARD_COUNT, FLOW_COUNT };
+static Flow* flows[FLOW_COUNT] = {&news, &card_text[HD_CARD], &card_text[PATCH_CARD], &privacy};
+static SDL_FRect flow_wells[FLOW_COUNT];
+static size_t news_body; // Where the published text begins in `news`.
+
+static const float TEXT = 15.2f, CARD_TEXT = 14.6f;
+enum { INK = 0xecd8b1, NEWS_INK = 0xdfcdb5, GOLD = 0xc9ac78, BRIGHT = 0xfff0ce, KEY_INK = 0xffe6b4, MUTED = 0xa3916f,
+    WARNING = 0xf0a45c, RED = 0xf03728, DONE = 0xd9c07f };
+static struct {
+    float left, right, top, bottom, line; // `line` is the top of the last line.
+    SDL_FRect state, groove, content, title, hint, label, cards[CARD_COUNT], list;
+    float big, tabs_end; // The letters of Play; the right end of the tabs.
+} at;
+
+static char feedback_text[8001], feedback_email[1025];
+
+static float rounded(float v) { return SDL_floorf(v + .5f); }
+static bool question(void) { return offer && !extra.data; } // Asked by an older launcher.
+static const char* first_line(void) { return extra.first ? extra.first : status_text ? status_text : ""; }
+// During a question an older window offers the movie sizes in this place.
+static bool can_choose_language(void) { return extra.name ? extra.can_choose : picker_enabled; }
+
+static const char* improvements_label(void) { return extra.improvements ? extra.improvements : ""; }
+static const char* languages_label(void)
+{
+    static const char* const words[] = {"Manage languages", "Gérer les langues", "Gestionar idiomas"};
+    return extra.languages ? extra.languages : default_label(words);
+}
+
+static void append(char** text, unsigned char** styles, size_t* size, const char* more, const unsigned char* more_styles, int style)
+{
+    size_t n = strlen(more);
+    char* longer = SDL_realloc(*text, *size + n + 1);
+    if (longer) *text = longer;
+    unsigned char* marks = SDL_realloc(*styles, *size + n + 1);
+    if (marks) *styles = marks;
+    if (!longer || !marks) return;
+    memcpy(longer + *size, more, n + 1);
+    if (more_styles) memcpy(marks + *size, more_styles, n);
+    else memset(marks + *size, style, n);
+    marks[*size + n] = 0;
+    *size += n;
+}
+
+/* Try again takes some of the line. */
+static float status_width(void) { return at.state.w - (extra.again ? items[AGAIN].r.w + 10 : 0); }
+static bool is_long(const char* status) { return text_width(BOOK, TEXT, status) > status_width(); }
+
+/* A status that does not fit on its line, such as an error with a long address,
+ * is also shown in full above the news, where it wraps and scrolls. */
+static void compose_news(void)
+{
+    if (!state) return;
+    const char *body = NULL, *ranges = NULL;
+    if (packs_tab) body = state_notes;
+    else if (extra.news) {
+        body = extra.news;
+        ranges = extra.news_styles;
+    } else if (!feedback_tab && !picker_tab) {
+        body = state_notes;
+        ranges = strstr(state, "|md1:");
+        if (ranges && ranges > state + strcspn(state, "\t\n")) ranges = NULL;
+    } else if (news.text) return; // What was there stays under the list.
+    if (!body) body = "";
+    unsigned char* body_styles = read_note_styles(ranges, body);
+    char* text = NULL;
+    unsigned char* styles = NULL;
+    size_t size = 0;
+    if (*picker_status && !picker_tab && is_long(picker_status)) {
+        append(&text, &styles, &size, picker_status, NULL, 0);
+        append(&text, &styles, &size, "\n\n", NULL, 0);
+    }
+    bool dated = body_styles && (body_styles[0] & NOTE_VERSION);
+    const char* title = extra.data ? extra.notes_title : heading;
+    if (!dated && !packs_tab && title && *title) {
+        append(&text, &styles, &size, title, NULL, NOTE_HEADING | NOTE_STRONG);
+        append(&text, &styles, &size, "\n", NULL, 0);
+    }
+    if (dated) {
+        static const char* const words[] = {"Release notes", "Notes de version", "Notas de la versión"};
+        append(&text, &styles, &size, extra.release_notes ? extra.release_notes : default_label(words), NULL, NOTE_VERSION);
+        append(&text, &styles, &size, " · ", NULL, NOTE_VERSION);
+    }
+    news_body = size;
+    append(&text, &styles, &size, body, body_styles, 0);
+    SDL_free(body_styles);
+    flow_set(&news, text, styles);
+}
+
+static void put_item(enum Item item, SDL_FRect r, bool enabled)
+{
+    items[item].r = r;
+    items[item].is = SHOWN | (enabled ? ENABLED : 0);
+}
+
+/* Smaller letters first, and only then a text that scrolls. */
+static void fit_card(int card, SDL_FRect box)
+{
+    static const float sizes[] = {14.6f, 14.25f, 13.95f};
+    Flow* f = &card_text[card];
+    const char* text = extra.cards[card].text;
+    flow_set(f, text ? SDL_strdup(text) : NULL, NULL);
+    f->tight = card == HD_CARD && extra.movie_count;
+    for (size_t i = 0; i < SDL_arraysize(sizes); ++i) {
+        flow_fit(f, box, sizes[i], i ? sizes[i] * 1.27f : 18.6f);
+        if (!f->last_top) break;
+    }
+    flow_wells[1 + card] = (SDL_FRect){box.x - 12, box.y - 6, box.w + 24, box.h + 12};
+}
+
+/* The line above the keys of the list. What went wrong takes up to six lines. */
+static void fit_note(void)
+{
+    static const float sizes[] = {15.2f, 14.6f, 13.95f, 14.6f};
+    const char* text = extra.list.note;
+    flow_set(&list_note, text && *text ? SDL_strdup(text) : NULL, NULL);
+    for (size_t i = 0; i < SDL_arraysize(sizes); ++i) {
+        flow_fit(&list_note, (SDL_FRect){at.list.x + 8.5f, at.list.y, at.list.w - 17, 18.f * 6}, sizes[i], 18);
+        if (list_note.count <= 1) break;
+    }
+}
+
+/* The two cards beside each other. True when the whole of both texts is in view. */
+static bool fit_cards(float share, bool warned)
+{
+    const SDL_FRect c = at.content;
+    float w = rounded((c.w - 10) * share);
+    at.cards[HD_CARD] = (SDL_FRect){c.x, c.y, w, c.h};
+    at.cards[PATCH_CARD] = (SDL_FRect){c.x + w + 10, c.y, c.w - w - 10, c.h};
+    for (int i = 0; i < CARD_COUNT; ++i) {
+        const Card* card = &extra.cards[i];
+        SDL_FRect r = at.cards[i];
+        float end = r.y + r.h - 8;
+        // A note of one line, such as "Installed", needs less than a key.
+        if (card->button && (*card->button || *card->note))
+            end = r.y + r.h - (*card->button || strchr(card->note, '\n') ? 46 : 31);
+        if (i == HD_CARD && extra.movie_count) {
+            float label_h = warned ? 34.f : 16.f;
+            at.label = (SDL_FRect){r.x + 12, r.y + r.h - 87 - label_h, r.w - 24, label_h};
+            end = at.label.y - 1;
+        }
+        fit_card(i, (SDL_FRect){r.x + 12, r.y + 28, r.w - 24, end - r.y - 28});
+        // A text that scrolls needs the whole foot for its arrows.
+        float foot = r.y + r.h - 46;
+        if (card_text[i].last_top && end > foot && card->button && (*card->button || *card->note))
+            fit_card(i, (SDL_FRect){r.x + 12, r.y + 28, r.w - 24, foot - r.y - 28});
+    }
+    return !card_text[HD_CARD].last_top && !card_text[PATCH_CARD].last_top;
+}
+
+/* Everything follows from the size of the window and from what the launcher says. */
+/* The name of a language makes the words of this key longer. */
+static float install_size(const char* label)
+{
+    size_t letters = SDL_utf8strlen(label);
+    return letters > 20 ? 14.5f : letters > 16 ? 15.5f : 17;
+}
+
+static void arrange(void)
+{
+    SDL_zero(items);
+    float between = SDL_clamp((canvas_w - 900) / 270.f, 0.f, 1.f), middle = canvas_w / 2.f;
+    at.left = rounded(10 + 83 * stage.board + 15);
+    at.right = rounded(canvas_w - 10 - 83 * stage.board - 15);
+    at.top = rounded(stage.top + 79 * stage.board + 10);
+    at.bottom = rounded(stage.top + (BOARD_H - 64) * stage.board - 8);
+    at.line = at.bottom - 38;
+    at.big = 28 + 2 * between;
+    const float w = at.right - at.left;
+    SDL_FRect key = {0, at.top, rounded(304 + 26 * between), rounded(56 + 6 * between)};
+    key.x = middle - key.w / 2;
+    put_item(PLAY, key, playable);
+    // In a wide window the field would reach the ornament in the corner.
+    float x = rounded(key.x + key.w + 16), y = at.top, list_w = 405, field_w = SDL_min(at.right - x, list_w);
+    put_item(LANGUAGE, (SDL_FRect){x, y, field_w, key.h}, picker_pending || can_choose_language());
+    at.list = (SDL_FRect){x + field_w - list_w, y + key.h + 2, list_w, 0};
+    fit_note();
+    y += key.h + 6;
+    at.state = (SDL_FRect){at.left, y, w, 40};
+    if (extra.again) {
+        float again_w = SDL_max(160.f, pad.shown ? SDL_ceilf(text_width(BOOK, TEXT, extra.again)) + 52 : 0);
+        put_item(AGAIN, (SDL_FRect){at.right - again_w, y + 5, again_w, 30}, true);
+    }
+    y += 42;
+    at.groove = (SDL_FRect){middle - key.w / 2 - 40, y, key.w + 80, 7};
+    y += 11;
+
+    // The signs of the two shoulder buttons stand at both ends of the tabs.
+    const float sign = pad.shown ? 34 : 0, close = pad.shown ? 12 : 0;
+    x = at.left + sign;
+    const struct { enum Item item; const char* label; float least, more; } tabs[] = {
+        {NEWS, chrome_label(LABEL_NEWS), pad.shown ? 130 : 140, 28 - close}, {IMPROVEMENTS, improvements_label(), pad.shown ? 168 : 186, 53 - close},
+        {FEEDBACKS, chrome_label(LABEL_FEEDBACKS), 140, 28 - close},
+    };
+    for (size_t i = 0; i < SDL_arraysize(tabs); ++i) {
+        if (tabs[i].item == IMPROVEMENTS && !has_improvements()) continue;
+        float tab_w = SDL_max(tabs[i].least, SDL_ceilf(text_width(BOOK, TEXT, tabs[i].label)) + tabs[i].more);
+        put_item(tabs[i].item, (SDL_FRect){x, y, tab_w, 30}, true);
+        x += tab_w;
+    }
+    at.tabs_end = x;
+    x += sign;
+    at.title = (SDL_FRect){x + 10, y, at.right - x - 10, 30};
+    if (view() == NEWS_VIEW) put_item(RELEASES, at.title, true);
+    y += 34;
+    at.content = (SDL_FRect){at.left, y, w, at.line - 7 - y};
+    const SDL_FRect c = at.content;
+
+    compose_news();
+    SDL_FRect well = c;
+    if (view() == LANGUAGES_VIEW) well.h -= 38;
+    flow_wells[NEWS_FLOW] = well;
+    flow_fit(&news, (SDL_FRect){well.x + 14, well.y + 7, well.w - 48, well.h - 14}, TEXT, TEXT * LINE_HEIGHT);
+
+    // A long text about HD takes the room that the other card can spare. The warning may come
+    // and go with the choice, and the sizes stay where they are.
+    static const float shares[] = {.485f, .54f, .6f};
+    size_t share = 0;
+    while (share < SDL_arraysize(shares) && !fit_cards(shares[share], extra.movies_tight)) ++share;
+    fit_cards(shares[share % SDL_arraysize(shares)], extra.movies_warning);
+    for (int i = 0; i < CARD_COUNT && view() == IMPROVEMENTS_VIEW; ++i) {
+        const Card* card = &extra.cards[i];
+        SDL_FRect r = at.cards[i];
+        if (card->button && *card->button) {
+            float size = install_size(card->button), button_w = text_width(HEADING, size, card->button) > 182 || size < 15 ? 220.f : 210.f;
+            put_item(INSTALL + i, (SDL_FRect){r.x + r.w - 12 - button_w, r.y + r.h - 45, button_w, 42}, true);
+            if (i == PATCH_CARD && extra.with) put_item(PATCH_ONLY, (SDL_FRect){r.x + 12, r.y + r.h - 45, 122, 42}, true);
+        }
+        for (int n = 0; i == HD_CARD && n < extra.movie_count; ++n) {
+            float each = (r.w - 24) / extra.movie_count;
+            put_item(MOVIE + n, (SDL_FRect){r.x + 12 + each * n, r.y + r.h - 85, each, 36}, true);
         }
     }
-    SDL_free(data);
-    return changed;
+    if (view() != FEEDBACK_VIEW) flow_set(&privacy, NULL, NULL);
+    else {
+        float low = c.y + c.h - 88;
+        bool can_send = community_available && !community_busy;
+        bool reads = privacy.text != NULL;
+        if (!reads) put_item(MESSAGE, (SDL_FRect){c.x, c.y, w, c.h - 92}, true);
+        const char* label = strchr(state_notes, '\n');
+        float label_w = 8 + SDL_clamp(SDL_ceilf(text_width(BOOK, TEXT, label ? label + 1 : "")), 272.f, 302.f);
+        if (!reads) put_item(EMAIL, (SDL_FRect){c.x + label_w, low, w - label_w, 28}, true);
+        at.hint = (SDL_FRect){c.x, low + 29, w, 24};
+        put_item(SEND, (SDL_FRect){c.x + w - 210, low + 54, 210, 34}, can_send);
+        put_item(PRIVACY, (SDL_FRect){c.x, low + 56, 192, 30}, true);
+        put_item(STAR, (SDL_FRect){c.x + 202, low + 56, 342, 30}, true);
+        flow_wells[PRIVACY_FLOW] = (SDL_FRect){c.x, c.y, w, c.h - 42};
+        flow_fit(&privacy, (SDL_FRect){c.x + 14, c.y + 7, w - 48, c.h - 56}, TEXT, TEXT * LINE_HEIGHT);
+    }
+    if (view() == LANGUAGES_VIEW) {
+        static const float widths[] = {64, 64, 222, 164, 222};
+        float scale = (w - 28) / (764 - 28);
+        x = c.x;
+        for (int i = 0; i < 5; ++i) {
+            put_item(PACK + i, (SDL_FRect){x, c.y + c.h - 30, widths[i] * scale, 30}, closable);
+            x += widths[i] * scale + 7;
+        }
+    }
+    put_item(AUTO_START, question() ? (SDL_FRect){at.left, at.line - 1, 210, 42}
+        : (SDL_FRect){at.left, at.line, SDL_min(400.f, w - 360), 40}, true);
+    for (int i = 0; i < 3 && signs.rgba; ++i)
+        put_item(SIGN + i, (SDL_FRect){at.right + 2 - 44 - 48 * (2 - i), at.line - 2, 44, 44}, true);
+
+    if (focus_item != NOTHING && !items[focus_item].is) {
+        // A letter typed for a field that is gone must not press anything, nor a second press of Install.
+        bool nothing = focus_item == AGAIN || focus_item == MESSAGE || focus_item == EMAIL || (focus_item >= MOVIE && focus_item <= PATCH_ONLY);
+        // With a controller the ring finds its place in place_ring().
+        pad.answered = focus_item == AGAIN || (focus_item >= INSTALL && focus_item <= PATCH_ONLY);
+        pad.waits |= pad.answered;
+        focus_item = nothing || pad.shown ? NOTHING : PLAY;
+        ring_shown &= pad.shown;
+    }
 }
 
-#include "notes.h"
-
-enum { STATUS_WIDTH = 736 }; // On the smallest layout.
-static char *state_header, *state_notes;
-
-// A status that does not fit on its line, such as an error with a long address,
-// is also shown in full above the notes, where it wraps and scrolls.
-static void show_long_status(void)
+static int open_questions(void)
 {
-    static char* detailed;
-    static char shown[sizeof(picker_status)];
-    const char* status = feedback_tab || picker_tab || width(picker_status) <= STATUS_WIDTH ? "" : picker_status;
-    if (strcmp(shown, status)) {
-        // The text above the notes appeared, changed or went away.
-        SDL_strlcpy(shown, status, sizeof(shown));
-        scroll_line = 0;
-    }
-    SDL_free(detailed);
-    detailed = NULL;
-    notes = state_notes;
-    read_note_styles(feedback_tab || packs_tab || picker_tab ? "" : state_header, state_notes);
-    if (!*status) return;
-    size_t shift = strlen(status) + 2, size = strlen(state_notes) + 1;
-    char* joined = SDL_malloc(shift + size);
-    unsigned char* styles = note_styles ? SDL_calloc(shift + size, 1) : NULL;
-    if (!joined || (note_styles && !styles)) {
-        SDL_free(joined);
-        SDL_free(styles);
-        return;
-    }
-    memcpy(joined, status, shift - 2);
-    memcpy(joined + shift - 2, "\n\n", 2);
-    memcpy(joined + shift, state_notes, size);
-    if (styles) {
-        memcpy(styles + shift, note_styles, size);
-        SDL_free(note_styles);
-        note_styles = styles;
-    }
-    notes = detailed = joined;
+    if (extra.questions) return atoi(extra.questions);
+    int asked = 0;
+    for (int i = 0; i < CARD_COUNT; ++i) asked += extra.cards[i].button && *extra.cards[i].button;
+    return asked;
 }
+
+static Uint32 checksum(const char* data)
+{
+    Uint32 hash = 2166136261u;
+    for (; *data; ++data) hash = (hash ^ (unsigned char)*data) * 16777619u;
+    return hash;
+}
+
+/* The two files are written one after the other. Each `state.txt.window` names the state that it
+ * completes; if it is another one, the rest is still on its way. */
+static bool belongs(const char* more, const char* data)
+{
+    return !strncmp(more, "for\t", 4) && strtoul(more + 4, NULL, 16) == checksum(data);
+}
+
+static bool same_text(const char* a, const char* b) { return a && b ? !strcmp(a, b) : a == b; }
+
+static int picker_count(void);
+static void picker_move(int offset);
 
 static void read_state(const char* path)
 {
-    // Keep the change until it is shown, even if the state cannot be read now.
-    static bool status_changed;
-    status_changed |= read_picker(path);
-    size_t length=0;char* data=SDL_LoadFile(path,&length);if(!data||length>4*1024*1024){SDL_free(data);return;}
-    if(state && strcmp(state,data)==0) {
-        SDL_free(data);
-        if (status_changed) {
-            status_changed = false;
-            show_long_status();
-            measure_notes(false);
+    enum { PATIENCE = 1000 };
+    static Uint64 waiting;
+    static char *parsed, *seen, *seen_more;
+    bool changed = read_picker(path);
+    char* more = load_beside(path, ".window", 4 * 1024 * 1024);
+    char* data = load_beside(path, "", 4 * 1024 * 1024);
+    if (data && more && !belongs(more, data)) {
+        if (!waiting) waiting = SDL_GetTicks() + 1;
+        if (SDL_GetTicks() + 1 - waiting < PATIENCE) {
+            SDL_free(data);
+            data = NULL;
+        } else {
+            // Better the plain state than an old one.
+            SDL_free(more);
+            more = NULL;
         }
+    } else if (data) waiting = 0;
+    if (!data || (same_text(seen, data) && same_text(seen_more, more))) {
+        SDL_free(data);
+        SDL_free(more);
+        if (changed && state) arrange();
         return;
     }
     /* Keep an untouched copy for change detection; publish only a complete
      * state and keep its strings alive as one generation. */
-    static char* parsed;
-    char* next = SDL_strdup(data);
-    if (!next) { SDL_free(data); return; }
-    char* fields[7];
+    char *next = SDL_strdup(data), *next_more = more ? SDL_strdup(more) : NULL;
+    char* fields[7] = {0};
     char* cursor = next;
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; cursor && i < 7; ++i) {
         fields[i] = cursor;
-        char* newline = strchr(cursor, '\n');
-        if (!newline) { SDL_free(next); SDL_free(data); return; }
-        *newline = 0;
-        cursor = newline + 1;
+        cursor = i < 6 ? strchr(cursor, '\n') : NULL;
+        if (cursor) *cursor++ = 0;
     }
-    fields[6] = cursor;
     char a[8], p[8], c[8];
-    int next_percent, next_offer=0, next_tab=0, next_available=0, next_busy=0, next_language=0;
-    if (sscanf(fields[0], "%d %7s %7s %7s %d %d %d %d %d", &next_percent, a, p, c, &next_offer,
-        &next_tab, &next_available, &next_busy, &next_language) < 4) {
+    int next_percent, next_offer = 0, next_tab = 0, next_available = 0, next_busy = 0, next_language = 0;
+    if (!fields[6] || (more && !next_more) || sscanf(fields[0], "%d %7s %7s %7s %d %d %d %d %d", &next_percent, a, p, c,
+        &next_offer, &next_tab, &next_available, &next_busy, &next_language) < 4) {
         SDL_free(next);
+        SDL_free(next_more);
         SDL_free(data);
+        SDL_free(more);
+        if (changed && state) arrange();
         return;
     }
-    SDL_free(state); state = data;
-    if (state_notes && !feedback_tab && !picker_tab && next_tab == 0 && strcmp(state_notes, fields[6])) scroll_line = 0;
-    SDL_free(parsed); parsed = next;
+    int files = extra.zip_count;
+    read_extra(next_more);
+    static bool introduced;
+    if (extra.questions && !introduced) {
+        introduced = true;
+        // A launcher knows the levels up to its own.
+        action("window:1");
+        action("window:2");
+        action("window:3");
+    }
+    SDL_free(parsed);
+    SDL_free(seen);
+    SDL_free(seen_more);
+    parsed = state = next;
+    seen = data;
+    seen_more = more;
+    if (picker_tab != (next_tab == 3)) {
+        picker_scroll = picker_index = picker_cell = 0;
+        *removal = 0;
+        focus_item = LANGUAGE;
+    }
+    // The question of an older launcher turns this box into its Install key.
+    if (next_offer && !offer && !extra.data && focus_item == AUTO_START) {
+        focus_item = PLAY;
+        pad.moved = SDL_GetTicks();
+    }
+    percent = next_percent;
+    offer = next_offer;
+    packs_tab = next_tab == 2;
+    picker_tab = next_tab == 3;
+    feedback_tab = next_tab == 1;
+    community_available = next_available;
+    community_busy = next_busy;
+    language = next_language;
+    automatic = strcmp(a, "true") == 0;
+    playable = strcmp(p, "true") == 0;
+    closable = strcmp(c, "true") == 0;
     read_chrome_labels(fields[0]);
-    if (offer != next_offer || packs_tab != (next_tab == 2)) {scroll_line=0;focus_item=0;}
-    if(picker_tab!=(next_tab==3)){picker_scroll=picker_index=0;focus_item=2;}
-    percent=next_percent;offer=next_offer;packs_tab=next_tab==2;picker_tab=next_tab==3;feedback_tab=next_tab==1;
-    community_available=next_available;community_busy=next_busy;language=next_language;
-    automatic=strcmp(a,"true")==0;playable=strcmp(p,"true")==0;closable=strcmp(c,"true")==0;
-    status_text=fields[1];version_text=fields[2];heading=fields[3];play_text=fields[4];auto_text=fields[5];
-    state_header=fields[0];state_notes=fields[6];
-    status_changed = false;
-    show_long_status();
-    measure_notes(false);
-    if (feedback_tab) {
-        char* label = strchr(notes, '\n');
-        email_label = label ? label + 1 : "";
-    }
-}
-static SDL_FRect pack_buttons[5], releases_button;
-static const char* pack_actions[]={"previous","next","apply","remove","refresh"};
-
-// SDL sizes a window in points on macOS and Wayland, and in pixels on Windows
-// and X11, where the desktop scale (150%, 200%) is left to the application.
-// Window units per launcher unit; 1 wherever the system already scales.
-static float forced_scale;
-static float window_scale(SDL_Window* window)
-{
-    if (forced_scale > 0) return forced_scale;
-    float density = SDL_GetWindowPixelDensity(window);
-    float scale = density > 0 ? SDL_GetWindowDisplayScale(window) / density : 1;
-    return SDL_max(scale, 1);
+    status_text = fields[1];
+    version_text = fields[2];
+    heading = fields[3];
+    play_text = fields[4];
+    auto_text = fields[5];
+    state_notes = fields[6];
+    arrange();
+    // A file that has just been put into the folder comes into view.
+    if (picker_tab && extra.zip_count > files) picker_move(picker_count() - 1 - picker_index);
 }
 
-// Launcher units keep the text at a stable size across Retina, scaled and
-// standard displays. Only scale down when the original layout cannot fit.
-static bool update_layout(SDL_Window* window)
-{
-    int w, h;
-    if (!SDL_GetWindowSize(window,&w,&h)) return false;
-    float scale = window_scale(window);
-    w = (int)(w/scale + .5f);
-    h = (int)(h/scale + .5f);
-    int width = SDL_max(900, SDL_min(w, (h*45+15)/31));
-    int height = (width*31+22)/45;
-    if (canvas_w == width && canvas_h == height) return true;
-    if (!SDL_SetRenderLogicalPresentation(renderer,width,height,SDL_LOGICAL_PRESENTATION_LETTERBOX))
-        return false;
-    canvas_w = width;
-    canvas_h = height;
-    int dx = width - 900, dy = height - 620;
-    note_panel.w = 736 + dx;
-    note_panel.h = 138 + dy;
-    note_rows = (note_panel.h - 6) / NOTE_PITCH;
-    measure_notes(true);
-
-    language_button = (SDL_FRect){486+dx,33,331,28};
-    for (int i = 0; i < LINK_COUNT; ++i) {
-        float offset = 44.f * (LINK_COUNT - i);
-        links[i].button = (SDL_FRect){language_button.x - offset, language_button.y, 34, language_button.h};
-    }
-    play_button = (SDL_FRect){562+dx,525+dy,256,42};
-    auto_button = (SDL_FRect){82,530+dy,430,32};
-    install_button = (SDL_FRect){82,525+dy,210,42};
-    releases_button = (SDL_FRect){82+dx/2,489+dy,736,26};
-    static const int pack_x[] = {82,151,220,430,600};
-    static const int pack_w[] = {61,61,202,162,218};
-    for (int i=0;i<5;i++)
-        pack_buttons[i] = (SDL_FRect){pack_x[i]+dx/2,489+dy,pack_w[i],26};
-    feedback_field = (SDL_FRect){82,343,736+dx,78+dy};
-    email_field = (SDL_FRect){370,427+dy,448+dx,26};
-    send_button = (SDL_FRect){608+dx,489+dy,210,26};
-    privacy_button = (SDL_FRect){82,489+dy,150,26};
-    github_button = (SDL_FRect){244+dx/2,489+dy,350,26};
-    return true;
-}
-
-static SDL_Rect window_area(SDL_Window* window)
-{
-    SDL_DisplayID display = SDL_GetDisplayForWindow(window);
-    SDL_Rect work;
-    if (!SDL_GetDisplayUsableBounds(display,&work) && !SDL_GetDisplayBounds(display,&work))
-        work = (SDL_Rect){0,0,1000,760};
-    int top, left, bottom, right;
-    SDL_GetWindowBordersSize(window,&top,&left,&bottom,&right);
-    return launcher_client_area(work,top,left,bottom,right);
-}
-
-static float layout_scale = 1;
-// Remember the requested size only while the launcher is constrained. A manual
-// resize on the smaller display replaces it on the next move.
-static SDL_Point fitted;
-static SDL_FPoint preferred;
-static void follow_display_scale(SDL_Window* window, SDL_Rect area)
-{
-    float scale = window_scale(window);
-    SDL_Rect current = {0};
-    if (!SDL_GetWindowSize(window,&current.w,&current.h)) return;
-    bool restore = current.w == fitted.x && current.h == fitted.y;
-    if (!restore) {
-        if (scale == layout_scale && current.w <= area.w && current.h <= area.h) return;
-        preferred = (SDL_FPoint){current.w/layout_scale, current.h/layout_scale};
-    }
-    bool placed = SDL_GetWindowPosition(window,&current.x,&current.y);
-    SDL_Point wanted = {(int)(preferred.x*scale + .5f), (int)(preferred.y*scale + .5f)};
-    SDL_Rect next = launcher_fit_window(current,wanted,area);
-    int minimum = SDL_min(next.w/45,(int)(14*scale));
-    if (!SDL_SetWindowMinimumSize(window,45*minimum,31*minimum) || !SDL_SetWindowSize(window,next.w,next.h)) {
-        SDL_Log("Window scale: %s",SDL_GetError());
-        return;
-    }
-    fitted = (next.w != wanted.x || next.h != wanted.y) ? (SDL_Point){next.w,next.h} : (SDL_Point){0};
-    layout_scale = scale;
-    if (placed) SDL_SetWindowPosition(window,next.x,next.y);
-}
-
-// Stretch only the dark gaps in the artwork. Keep the title, ornaments
-// and frame corners at their original size.
-static void draw_background(void)
-{
-    if (canvas_w == 900) {
-        SDL_RenderTexture(renderer,background,NULL,NULL);
-        return;
-    }
-    int dx = canvas_w-900, dy = canvas_h-620;
-    const int sx[] = {0,245,264,646,685,900};
-    const int sy[] = {0,350,555,620};
-    const int x[] = {0,245,264+dx/2,646+dx/2,685+dx,canvas_w};
-    const int y[] = {0,350,555+dy,canvas_h};
-    float w,h;
-    SDL_GetTextureSize(background,&w,&h);
-    for (int j=0;j<3;j++) {
-        for (int i=0;i<5;i++) {
-            SDL_FRect src = {sx[i]*w/900,sy[j]*h/620,(sx[i+1]-sx[i])*w/900,(sy[j+1]-sy[j])*h/620};
-            SDL_FRect dst = {x[i],y[j],x[i+1]-x[i],y[j+1]-y[j]};
-            SDL_RenderTexture(renderer,background,&src,&dst);
-        }
-    }
-}
-
-enum { PICKER_VISIBLE = 11, PICKER_STATE_WIDTH = 144, PICKER_PADDING = 8 };
+/* ---- The open list of languages ---- */
+enum { PICKER_VISIBLE = 11, PICKER_ROW = 27, PICKER_STATE_WIDTH = 170, PICKER_ICON = 44, PICKER_KEY = 26 };
 static SDL_FRect picker_row(int row)
 {
-    return (SDL_FRect){language_button.x - 74, 63 + 27 * row, 405, 27};
+    return (SDL_FRect){at.list.x, at.list.y + 4 + PICKER_ROW * row, at.list.w, PICKER_ROW};
 }
 
 static const char* picker_line(int index)
 {
-    const char* line = notes;
+    const char* line = state_notes;
     while (line && *line && index-- > 0) {
         line = strchr(line, '\n');
         if (line) ++line;
@@ -492,37 +710,25 @@ static const char* picker_line(int index)
     return line && *line ? line : NULL;
 }
 
-static int picker_count(void)
+static int picker_lines(void)
 {
     int n = 0;
-    for (const char* row = notes; row && *row; ++n) {
-        row = strchr(row, '\n');
-        if (row) ++row;
-    }
+    while (picker_line(n)) ++n;
     return n;
 }
+static int picker_count(void) { return picker_lines() + extra.zip_count; }
 
-static void picker_move(int offset)
-{
-    int n = picker_count();
-    picker_index = SDL_clamp(picker_index + offset, 0, n > 0 ? n - 1 : 0);
-    if (picker_index < picker_scroll) picker_scroll = picker_index;
-    if (picker_index >= picker_scroll + PICKER_VISIBLE) picker_scroll = picker_index - PICKER_VISIBLE + 1;
-}
+/* The keys below the rows. An older launcher has a page for them. */
+static bool picker_foot(void) { return extra.list.refresh && picker_count() > 0; }
+enum { NOTE_LINES = 6 };
+static float picker_note_height(void) { return list_note.count > 0 ? 25 + list_note.pitch * (SDL_min(list_note.count, NOTE_LINES) - 1) : 0; }
 
-static void picker_choose(int index)
+/* How many rows are in view. */
+static int picker_rows(void)
 {
-    const char* line = picker_line(index);
-    if (!line) return;
-    const char* end = strchr(line, '\n');
-    const char* tab = strchr(line, '\t');
-    char cmd[48];
-    if (!tab || (end && tab > end) || tab - line >= (int)sizeof(cmd)) return;
-    memcpy(cmd, line, (size_t)(tab - line));
-    cmd[tab - line] = 0;
-    if (strcmp(cmd, "language") == 0 || SDL_strncmp(cmd, "pick:local:", 11) == 0
-        || SDL_strncmp(cmd, "pick:download:", 14) == 0
-        || SDL_strncmp(cmd, "pick:info:", 10) == 0) action(cmd);
+    int most = PICKER_VISIBLE;
+    if (picker_foot()) most = (int)((at.bottom - 40 - at.list.y - 36 - SDL_max(picker_note_height() - 3, 0)) / PICKER_ROW);
+    return SDL_clamp(picker_count(), 1, most);
 }
 
 static void picker_field(char* out, size_t capacity, const char* start, const char* end)
@@ -533,217 +739,824 @@ static void picker_field(char* out, size_t capacity, const char* start, const ch
     out[length] = 0;
 }
 
-static void fit_picker_name(char* name, size_t capacity, float available)
+typedef struct Row {
+    char command[48], name[256], state[128];
+    const char *id, *version, *update, *remove, *file; // Of a pack, and of a file that can become one.
+    bool fits;
+} Row;
+static bool read_row(int index, Row* row)
 {
-    static const char ellipsis[] = "...";
-    if (width(name) <= available) return;
-    float remaining = available - width(ellipsis);
-    const char* end = name;
-    while (*end) {
-        const char* next = end;
-        remaining -= advance(codepoint(&next));
-        if (remaining < 0 || (size_t)(next - name) + sizeof(ellipsis) > capacity) break;
-        end = next;
+    *row = (Row){.id = "", .version = "", .update = "", .remove = ""};
+    const char* line = picker_line(index);
+    if (!line) {
+        int i = index - picker_lines();
+        if (i < 0 || i >= extra.zip_count) return false;
+        row->file = extra.zip[i].command;
+        row->fits = extra.zip[i].fits;
+        SDL_utf8strlcpy(row->name, extra.zip[i].name, sizeof(row->name));
+        SDL_utf8strlcpy(row->state, extra.zip[i].state, sizeof(row->state));
+        return true;
     }
-    memcpy(name + (end - name), ellipsis, sizeof(ellipsis));
+    const char *end = line + strcspn(line, "\n"), *tab = memchr(line, '\t', (size_t)(end - line));
+    if (!tab || tab - line >= (int)sizeof(row->command)) return false;
+    picker_field(row->command, sizeof(row->command), line, tab++);
+    const char* separator = memchr(tab, '\t', (size_t)(end - tab));
+    picker_field(row->name, sizeof(row->name), tab, separator ? separator : end);
+    picker_field(row->state, sizeof(row->state), separator ? separator + 1 : end, end);
+    for (int i = 0; i < extra.pack_count; ++i)
+        if (!strcmp(extra.pack[i].command, row->command)) {
+            row->id = extra.pack[i].id;
+            row->version = extra.pack[i].version;
+            row->update = extra.pack[i].update;
+            row->remove = extra.pack[i].remove;
+        }
+    return true;
 }
 
-static SDL_Rect picker_state_clip(SDL_FRect row)
+/* What can be pressed: a row, its Update and its bin; instead of them the two answers about a
+ * removal; and below the rows Refresh and the ZIP. */
+enum { ROW_CELL, UPDATE_CELL, BIN_CELL, CELL_COUNT, REMOVE_CELL = 0, KEEP_CELL = 1, REFRESH_CELL = 0, ZIP_CELL = 1 };
+static bool row_chosen(const Row* row)
 {
-    return (SDL_Rect){(int)(row.x + row.w - PICKER_STATE_WIDTH - PICKER_PADDING),
-        (int)row.y + 2, PICKER_STATE_WIDTH, (int)row.h - 4};
+    return extra.data ? extra.selected && *extra.selected && !strcmp(row->command, extra.selected) : !SDL_strncmp(row->name, "* ", 2);
+}
+static bool removal_asked(const Row* row) { return *removal && *row->remove && !strcmp(row->id, removal); }
+static SDL_FRect picker_area(int index, int cell)
+{
+    SDL_FRect none = {0}, r = picker_row(index - picker_scroll);
+    float x = r.x + 1.5f, end = r.x + r.w - 1.5f;
+    if (index == picker_count()) {
+        if (!picker_foot() || cell > ZIP_CELL) return none;
+        float y = picker_row(picker_rows()).y + 7 + picker_note_height();
+        return cell == REFRESH_CELL ? (SDL_FRect){x + 7, y, 218, PICKER_KEY} : (SDL_FRect){x + 233, y, end - 7 - x - 233, PICKER_KEY};
+    }
+    Row row;
+    if (index < picker_scroll || index >= picker_scroll + picker_rows() || !read_row(index, &row)) return none;
+    if (removal_asked(&row)) {
+        if (cell == REMOVE_CELL) return (SDL_FRect){x + 13, r.y + .5f, 230, PICKER_KEY};
+        return cell == KEEP_CELL ? (SDL_FRect){x + 251, r.y + .5f, end - 8 - x - 251, PICKER_KEY} : none;
+    }
+    if (cell == ROW_CELL) return r;
+    if (cell == UPDATE_CELL && *row.update) {
+        float w = row_chosen(&row) ? 168 : 202; // The mark needs its room too.
+        return (SDL_FRect){end - PICKER_ICON - 8 - w, r.y + .5f, w, PICKER_KEY};
+    }
+    if (cell == BIN_CELL && *row.remove) return (SDL_FRect){end - PICKER_ICON, r.y, PICKER_ICON, r.h};
+    return none;
+}
+
+static int picker_cell_at(int index, float x, float y)
+{
+    for (int cell = CELL_COUNT - 1; cell >= 0; --cell) {
+        SDL_FRect r = picker_area(index, cell);
+        if (r.w > 0 && inside(r, x, y)) return cell;
+    }
+    return -1;
+}
+
+static void picker_move(int offset)
+{
+    int n = picker_count(), last = picker_foot() ? n : n - 1, before = picker_index;
+    picker_index = SDL_clamp(picker_index + offset, 0, SDL_max(last, 0));
+    int shown = SDL_min(picker_index, n - 1), rows = picker_rows();
+    if (shown < picker_scroll) picker_scroll = shown;
+    if (shown >= picker_scroll + rows) picker_scroll = shown - rows + 1;
+    picker_scroll = SDL_clamp(picker_scroll, 0, SDL_max(n - rows, 0));
+    if (picker_index != before) {
+        picker_cell = 0;
+        *removal = 0;
+    }
+    if (picker_area(picker_index, picker_cell).w <= 0) picker_cell = 0;
+}
+
+static void picker_wheel(int offset)
+{
+    int rows = picker_rows();
+    picker_scroll = SDL_clamp(picker_scroll + offset, 0, SDL_max(picker_count() - rows, 0));
+    picker_move(SDL_clamp(picker_index, picker_scroll, picker_scroll + rows - 1) - picker_index);
+}
+
+static void picker_turn(int step)
+{
+    for (int cell = picker_cell + step; cell >= 0 && cell < CELL_COUNT; cell += step)
+        if (picker_area(picker_index, cell).w > 0) {
+            picker_cell = cell;
+            return;
+        }
+}
+
+static void picker_choose(int index, int cell)
+{
+    Row row;
+    char answer[64];
+    if (picker_foot() && extra.list.busy) return;
+    if (index == picker_count()) {
+        if (picker_foot()) action(cell == ZIP_CELL ? "zip-folder" : "pack:refresh");
+        return;
+    }
+    if (!read_row(index, &row)) return;
+    if (removal_asked(&row)) {
+        snprintf(answer, sizeof(answer), "pack:remove:%s", row.id);
+        if (cell == REMOVE_CELL) action(answer);
+        *removal = 0;
+        picker_cell = ROW_CELL;
+        return;
+    }
+    *removal = 0;
+    if (cell == BIN_CELL) {
+        // The frame stands on the answer that changes nothing.
+        SDL_strlcpy(removal, row.id, sizeof(removal));
+        picker_index = index;
+        picker_cell = KEEP_CELL;
+    } else if (cell == UPDATE_CELL) {
+        snprintf(answer, sizeof(answer), "pack:update:%s", row.id);
+        action(answer);
+    } else if (row.file) {
+        if (row.fits) action(row.file);
+    }
+    else if (strcmp(row.command, "language") == 0 || SDL_strncmp(row.command, "pick:local:", 11) == 0
+        || SDL_strncmp(row.command, "pick:download:", 14) == 0
+        || SDL_strncmp(row.command, "pick:install:", 13) == 0
+        || SDL_strncmp(row.command, "pick:info:", 10) == 0
+        || SDL_strncmp(row.command, "pick:patch:", 11) == 0) action(row.command);
+}
+
+static SDL_FRect picker_state_area(SDL_FRect row)
+{
+    return (SDL_FRect){row.x + row.w - PICKER_ICON - PICKER_STATE_WIDTH - 1.5f, row.y, PICKER_STATE_WIDTH, row.h};
+}
+
+static SDL_FRect picker_box(void)
+{
+    float h = picker_rows() * PICKER_ROW + 8.f;
+    if (picker_foot()) h += 7 + picker_note_height() + PICKER_KEY + 2;
+    return (SDL_FRect){at.list.x, at.list.y, at.list.w, h};
+}
+
+static void draw_key(SDL_FRect r, const char* label, int ink, bool on, bool pointed)
+{
+    if (on) fill(r, (SDL_Color){122, 81, 31, 102});
+    frame(r, 1, color(on || pointed ? 0xd2a45a : 0x6a4d2a));
+    text_in((SDL_FRect){r.x + 6, r.y, r.w - 12, r.h}, BOOK, TEXT, label, color((Uint32)ink), CENTER);
+}
+
+static void draw_picker_key(int index, int cell, const char* label, int ink)
+{
+    SDL_FRect r = picker_area(index, cell);
+    bool pointed = !extra.list.busy && inside(r, mouse_x, mouse_y);
+    draw_key(r, label, extra.list.busy ? MUTED : pointed ? BRIGHT : ink, false, pointed);
+}
+
+/* The name, and the installed version behind it. */
+static void draw_row_name(SDL_FRect r, char* title, size_t capacity, const char* version, SDL_Color ink)
+{
+    shorten(title, capacity, TEXT, r.w);
+    clip_to(r);
+    text_in(r, BOOK, TEXT, title, ink, LEFT);
+    float used = text_width(BOOK, TEXT, title) + 8, room = r.w - used;
+    if (*version && room > 0) text_in((SDL_FRect){r.x + used, r.y, room, r.h}, BOOK, TEXT, version, color(MUTED), LEFT);
+    SDL_SetRenderClipRect(renderer, NULL);
+}
+
+static void draw_picker_row(int index)
+{
+    Row row;
+    if (!read_row(index, &row)) return;
+    SDL_FRect r = picker_row(index - picker_scroll), inner = {r.x + 1.5f, r.y, r.w - 3, r.h};
+    bool manage = !*row.state && !row.file && !*row.update, can_load = row.fits || !SDL_strncmp(row.command, "pick:download:", 14) || !SDL_strncmp(row.command, "pick:install:", 13);
+    bool away = (row.file && !row.fits) || !SDL_strncmp(row.command, "pick:info:", 10) || !SDL_strncmp(row.command, "pick:patch:", 11);
+    bool old_mark = !SDL_strncmp(row.name, "* ", 2), asked = removal_asked(&row);
+    bool chosen = row_chosen(&row);
+    int cell = picker_cell_at(index, mouse_x, mouse_y);
+    bool pointed = (ring_shown && index == picker_index) || cell >= 0;
+    if (manage) fill((SDL_FRect){r.x + 8, r.y, r.w - 16, 1}, color(0x5d4122));
+    if (chosen || pointed || asked) fill(inner, (SDL_Color){122, 81, 31, chosen || asked ? 140 : 92});
+    if (asked) {
+        draw_picker_key(index, REMOVE_CELL, row.remove, 0xffd99a);
+        draw_picker_key(index, KEEP_CELL, extra.list.cancel, 0xffd99a);
+        return;
+    }
+    SDL_Color ink = color(chosen || pointed ? BRIGHT : INK);
+    if (manage) {
+        text_in((SDL_FRect){r.x + 14, r.y, r.w - 28, r.h}, BOOK, TEXT, row.name, color(pointed ? BRIGHT : 0xffd99a), CENTER);
+        return;
+    }
+    SDL_FRect state_area = picker_state_area(r), bin = picker_area(index, BIN_CELL), update = picker_area(index, UPDATE_CELL);
+    if (bin.w > 0) state_area.x -= 8;
+    float end = update.w > 0 ? update.x : state_area.x;
+    char* title = row.name + (old_mark ? 2 : 0);
+    float mark = chosen && update.w > 0 ? 17 : 0;
+    if (mark) draw_piece(ICON_CHOSEN, (SDL_FRect){inner.x + 8, r.y + 6, 15, 15});
+    draw_row_name((SDL_FRect){inner.x + 13 + mark, r.y, end - inner.x - 21 - mark, r.h}, title, sizeof(row.name) - 2, row.version, ink);
+    if (update.w > 0) draw_picker_key(index, UPDATE_CELL, row.update, 0xffd99a);
+    else {
+        clip_to(state_area);
+        text_in(state_area, BOOK, TEXT, row.state, color(away ? MUTED : 0xc9b28a), RIGHT);
+        SDL_SetRenderClipRect(renderer, NULL);
+    }
+    if (bin.w > 0) {
+        fill((SDL_FRect){bin.x, bin.y, 1, bin.h}, color(0x5d4122));
+        draw_piece(cell == BIN_CELL && !extra.list.busy ? ICON_BIN_LIT : ICON_BIN, (SDL_FRect){bin.x + 14, r.y + 5, 17, 17});
+    } else if (chosen || can_load)
+        draw_piece(chosen ? ICON_CHOSEN : ICON_DOWNLOAD, (SDL_FRect){inner.x + inner.w - 27, r.y + 5, 17, 17});
 }
 
 static void draw_picker(void)
 {
     if (!picker_tab) return;
-    if (!notes || !*notes) {
-        button(picker_row(0), heading && *heading ? heading : "Checking languages...", 0, 0);
+    picker_move(0);
+    int count = picker_count(), rows = picker_rows();
+    SDL_FRect box = picker_box();
+    if (!draw_piece(PANEL, (SDL_FRect){box.x - PANEL_MARGIN, box.y - PANEL_MARGIN, box.w + 2 * PANEL_MARGIN, box.h + 2 * PANEL_MARGIN})) {
+        fill(box, color(0x1c100a));
+        frame(box, 1.5f, color(0x8a642f));
+    }
+    if (!count) {
+        SDL_FRect r = picker_row(0);
+        text_in((SDL_FRect){r.x + 14, r.y, r.w - 28, r.h}, BOOK, TEXT, *heading ? heading : "Checking languages...", color(MUTED), LEFT);
         return;
     }
-    picker_move(0);
-    for (int i = 0; i < PICKER_VISIBLE; ++i) {
-        const char* line = picker_line(i + picker_scroll);
-        if (!line) break;
-        const char* end = strchr(line, '\n');
-        const char* tab = strchr(line, '\t');
-        if (!tab || (end && tab > end)) continue;
-        ++tab;
-        if (!end) end = line + strlen(line);
-        const char* separator = memchr(tab, '\t', (size_t)(end - tab));
-        char label[256], state[128];
-        picker_field(label, sizeof(label), tab, separator ? separator : end);
-        picker_field(state, sizeof(state), separator ? separator + 1 : end, end);
-        SDL_FRect row = picker_row(i);
-        SDL_Rect clip = {(int)row.x, (int)row.y, (int)row.w, (int)row.h};
-        int focused = i + picker_scroll == picker_index;
-        SDL_SetRenderClipRect(renderer, &clip);
-        if (!*state) {
-            // Accept the old single-field row, and center the Manage entry.
-            fit_picker_name(label, sizeof(label), row.w - 2 * PICKER_PADDING);
-            button(row, label, focused, 1);
-        } else {
-            const SDL_Color gold = {241,206,159,255};
-            SDL_Rect state_clip = picker_state_clip(row);
-            SDL_Rect name_clip = {clip.x + PICKER_PADDING, state_clip.y,
-                state_clip.x - clip.x - 2 * PICKER_PADDING, state_clip.h};
-            const float top = row.y + (row.h - 22) / 2;
-            button(row, "", focused, 1);
-            SDL_SetRenderClipRect(renderer, &name_clip);
-            fit_picker_name(label, sizeof(label), (float)name_clip.w - 2);
-            text(label, (float)name_clip.x, top, gold);
-            SDL_SetRenderClipRect(renderer, &state_clip);
-            float natural = width(state);
-            float scale = natural > state_clip.w - 2 ? (state_clip.w - 2) / natural : 1;
-            text_scaled(state, state_clip.x + state_clip.w - 1 - natural * scale, top, gold, scale);
+    for (int i = 0; i < rows; ++i) draw_picker_row(i + picker_scroll);
+    if (picker_foot()) {
+        float y = picker_row(rows).y;
+        fill((SDL_FRect){box.x + 8.5f, y + 2, box.w - 17, 1}, color(0x5d4122));
+        if (list_note.count > 0) {
+            list_note.box.y = y + 7 + (22 - list_note.pitch) / 2;
+            draw_flow(&list_note, color(extra.list.warning ? WARNING : MUTED));
         }
-        SDL_SetRenderClipRect(renderer, NULL);
+        draw_picker_key(count, REFRESH_CELL, extra.list.refresh, GOLD);
+        draw_picker_key(count, ZIP_CELL, extra.list.zip, GOLD);
     }
+    if (ring_shown) {
+        SDL_FRect r = picker_area(picker_index, picker_cell);
+        if (r.w == at.list.w) r = (SDL_FRect){r.x + 1.5f, r.y, r.w - 3, r.h};
+        frame(r, 1, color(0xffe3a6));
+    }
+    if (count > rows) {
+        float length = rows * PICKER_ROW, from = length * picker_scroll / count;
+        fill((SDL_FRect){box.x + box.w - 5, box.y + 4 + from, 3, length * rows / count}, color(0xa87a3a));
+    }
+}
+
+/* ---- Drawing ---- */
+static bool pointed_at(enum Item item)
+{
+    return !picker_tab && (items[item].is & ENABLED) && inside(items[item].r, mouse_x, mouse_y);
+}
+
+static void draw_play(void)
+{
+    SDL_FRect r = items[PLAY].r;
+    const char* label = extra.play ? extra.play : play_text;
+    bool lit = playable && !extra.slow;
+    float size = text_width(HEADING, at.big, label) * 1.04f > r.w - 56 ? fitted(HEADING, 20, label, (r.w - 36) / 1.04f) : at.big;
+    int ink = !playable ? MUTED : lit ? BRIGHT : pointed_at(PLAY) ? RED : INK;
+    draw_plaque(r, lit ? KEY_LIT : KEY_DARK, size, label, color((Uint32)ink));
+}
+
+static void draw_lines(SDL_FRect r, float size, float pitch, const char* text, SDL_Color c)
+{
+    int lines = 1;
+    for (const char* p = text; *p; ++p) lines += *p == '\n';
+    float y = r.y + (r.h - lines * pitch) / 2;
+    for (const char* p = text; p; y += pitch) {
+        text_in((SDL_FRect){r.x, y, r.w, pitch}, BOOK, size, p, c, LEFT);
+        p = strchr(p, '\n');
+        if (p) ++p;
+    }
+}
+
+/* Without its caption. */
+static SDL_FRect language_field(void)
+{
+    SDL_FRect r = items[LANGUAGE].r;
+    return (SDL_FRect){r.x, r.y + 19, r.w, r.h - 19};
+}
+
+static void draw_language(void)
+{
+    SDL_FRect r = items[LANGUAGE].r, field = language_field();
+    char caption[256] = "", name[256];
+    if (extra.name) {
+        snprintf(caption, sizeof(caption), "%s:", extra.caption);
+        SDL_utf8strlcpy(name, extra.name, sizeof(name));
+    } else {
+        // An older launcher writes "Game language: English", or one word.
+        const char* colon = strchr(picker_caption, ':');
+        if (colon) SDL_utf8strlcpy(caption, picker_caption, (size_t)(colon - picker_caption) + 2);
+        SDL_utf8strlcpy(name, colon ? colon + 1 + strspn(colon + 1, " ") : picker_caption, sizeof(name));
+    }
+    text_in((SDL_FRect){r.x + 1, r.y - 2, r.w - 2, 19}, BOOK, TEXT, caption, color(GOLD), LEFT);
+    bool enabled = (items[LANGUAGE].is & ENABLED) || picker_tab;
+    draw_well(field, picker_tab || pointed_at(LANGUAGE));
+    float room = field.w - 9 - 10;
+    if (enabled) {
+        enum Piece icon = picker_pending ? ICON_CROSS : picker_tab ? ICON_UP : ICON_DOWN;
+        draw_piece(icon, (SDL_FRect){field.x + field.w - 22, field.y + field.h / 2 - 6, 12, 12});
+        room -= 20;
+        if (pad.shown && !picker_pending) {
+            draw_button(field.x + 9 + room - 24, field.y + field.h / 2 - 12, "Y");
+            room -= 33;
+        }
+    }
+    if (picker_pending) {
+        float w = SDL_min(text_width(BOOK, TEXT, picker_cancel), field.w * .6f);
+        text_in((SDL_FRect){field.x + 9 + room - w, field.y, w, field.h}, BOOK, TEXT, picker_cancel, color(0xffd99a), RIGHT);
+        room -= w + 8;
+        if (pad.shown) {
+            draw_button(field.x + 9 + room - 24, field.y + field.h / 2 - 12, "X");
+            room -= 32;
+        }
+    }
+    float size = fitted(BOOK, TEXT, name, room);
+    if (size < 13.95f) {
+        // "Spanish (existing installation)" has two lines.
+        char* more = strstr(name, " (");
+        size = CARD_TEXT;
+        if (more) *more = '\n';
+        else shorten(name, sizeof(name), size, room);
+    }
+    draw_lines((SDL_FRect){field.x + 9, field.y, room, field.h}, size, 17, name, color(enabled ? INK : MUTED));
+}
+
+/* Two sentences on one line. */
+static void join(char* line, size_t size, const char* a, const char* b)
+{
+    size_t length = strlen(a);
+    const char* between = "";
+    if (*b) between = length > 2 && !strcmp(a + length - 3, "。") ? "" : length && a[length - 1] == '.' ? " " : " · ";
+    snprintf(line, size, "%s%s%s", a, between, b);
+}
+
+/* What the launcher does, and what follows from it. */
+static void draw_status(void)
+{
+    const char *state_line = first_line(), *more = extra.second ? extra.second : "";
+    char first[2 * sizeof(picker_status)], second[sizeof(picker_status)];
+    SDL_utf8strlcpy(second, *picker_status ? picker_status : more, sizeof(second));
+    if (!*picker_status) more = "";
+    // A message about the language takes the second line: the whole state stands on the first.
+    join(first, sizeof(first), state_line, more);
+    // The advice takes the room that is left, and never the place of another line.
+    if (extra.advice && !*second) SDL_utf8strlcpy(second, extra.advice, sizeof(second));
+    else if (extra.advice) {
+        char beside[sizeof(first)], above[sizeof(first)];
+        join(beside, sizeof(beside), first, extra.advice);
+        join(above, sizeof(above), first, second);
+        if (!extra.warning && !is_long(beside)) SDL_utf8strlcpy(first, beside, sizeof(first));
+        else if (!*picker_status && !is_long(above)) {
+            SDL_utf8strlcpy(first, above, sizeof(first));
+            SDL_utf8strlcpy(second, extra.advice, sizeof(second));
+        }
+    }
+    SDL_FRect r = at.state;
+    bool two = *second != 0;
+    if (extra.again) {
+        SDL_FRect key = items[AGAIN].r;
+        SDL_Color ink = color(pointed_at(AGAIN) ? BRIGHT : 0xffd99a);
+        draw_key(key, "", 0, false, pointed_at(AGAIN));
+        if (pad.shown && !picker_pending) {
+            float x = key.x + (key.w - 24 - text_width(BOOK, TEXT, extra.again)) / 2;
+            draw_button(x - 8, key.y + 3, "X");
+            text_in((SDL_FRect){x + 24, key.y, key.x + key.w - x - 24, key.h}, BOOK, TEXT, extra.again, ink, LEFT);
+        } else text_in((SDL_FRect){key.x + 6, key.y, key.w - 12, key.h}, BOOK, TEXT, extra.again, ink, CENTER);
+        // In the middle of the window, if there is room beside the key.
+        float widest = SDL_max(text_width(BOOK, TEXT, first), two ? text_width(BOOK, TEXT, second) : 0), side = r.w - status_width();
+        r.w -= side;
+        if (widest <= r.w - side) {
+            r.x += side;
+            r.w -= side;
+        }
+    }
+    if (two) {
+        r.h = 20;
+        if (*picker_status) shorten(second, sizeof(second), TEXT, r.w);
+        text_in((SDL_FRect){r.x, r.y + 20, r.w, 20}, BOOK, TEXT, second, color(INK), CENTER);
+    }
+    text_in(r, BOOK, TEXT, first, color(extra.warning ? WARNING : INK), CENTER);
+    if (percent > 0 && percent < 100) draw_groove(at.groove, 0, percent / 100.f, false);
+}
+
+static void draw_tab(SDL_FRect r, const char* label, bool open, bool pointed, int number)
+{
+    float w = text_width(BOOK, TEXT, label), x = r.x + (r.w - w - (number ? 25 : 0)) / 2;
+    text_in((SDL_FRect){x, r.y, w + 1, r.h}, BOOK, TEXT, label, color(open ? BRIGHT : pointed ? RED : GOLD), LEFT);
+    if (number) {
+        SDL_FRect badge = {x + w + 7, r.y + 7, 18, 18};
+        char digits[12];
+        snprintf(digits, sizeof(digits), "%d", number);
+        draw_piece(BADGE, (SDL_FRect){badge.x - 1, badge.y - 1, 20, 21});
+        text_in(badge, BOOK, 13, digits, color(0xffe9c4), CENTER);
+    }
+    if (open) {
+        static const Stop gold[] = {{0, 0x97724100}, {.18f, 0xd2b269ff}, {.5f, 0xf1d694ff}, {.82f, 0xd2b269ff}, {1, 0x97724100}};
+        ramp((SDL_FRect){r.x + 8, r.y + r.h - 2, r.w - 16, 2}, false, gold, SDL_arraysize(gold));
+    }
+}
+
+static void draw_small_key(enum Item item, const char* label, bool on)
+{
+    SDL_FRect r = items[item].r;
+    bool enabled = (items[item].is & ENABLED) != 0;
+    draw_key(r, label, !enabled ? MUTED : on || pointed_at(item) ? BRIGHT : GOLD, on, pointed_at(item));
+}
+
+/* The link of the news at this point, or NOTHING. */
+static int link_at(float x, float y)
+{
+    if (view() != NEWS_VIEW || picker_tab) return NOTHING;
+    size_t at = flow_at(&news, x, y);
+    for (int i = 0; i < extra.link_count && at != NO_LETTER && at >= news_body; ++i)
+        if (at - news_body >= extra.link[i].start && at - news_body < extra.link[i].end) return i;
+    return NOTHING;
+}
+
+static void draw_news(void)
+{
+    SDL_FRect well = flow_wells[NEWS_FLOW];
+    int lit = link_at(mouse_x, mouse_y);
+    news.lit = lit == NOTHING ? 0 : news_body + extra.link[lit].start;
+    news.lit_end = lit == NOTHING ? 0 : news_body + extra.link[lit].end;
+    draw_well(well, false);
+    draw_flow(&news, color(NEWS_INK));
+    draw_rod(&news, well);
+}
+
+static void draw_card(int i)
+{
+    const Card* card = &extra.cards[i];
+    SDL_FRect r = at.cards[i];
+    if (!card->kind) return;
+    bool quiet = !strcmp(card->kind, "quiet"), done = !strcmp(card->kind, "done");
+    draw_well(r, false);
+    SDL_FRect title = {r.x + 12, r.y + 5, r.w - 24, 21};
+    float size_w = *card->size ? text_width(BOOK, TEXT, card->size) + 8 : 0;
+    text_in(title, BOOK, TEXT, card->size, color(GOLD), RIGHT);
+    title.w -= size_w;
+    text_in(title, HEADING, TEXT * 1.12f, card->title, color(0xf1d08c), LEFT);
+    draw_flow(&card_text[i], color(quiet ? MUTED : NEWS_INK));
+    draw_rod(&card_text[i], flow_wells[1 + i]);
+    float room = r.w - 24;
+    if (items[INSTALL + i].is) {
+        draw_plaque(items[INSTALL + i].r, PLAQUE, install_size(card->button), card->button, color(pointed_at(INSTALL + i) ? RED : KEY_INK));
+        room -= items[INSTALL + i].r.w + 4;
+    }
+    if (i == PATCH_CARD && items[PATCH_ONLY].is)
+        draw_plaque(items[PATCH_ONLY].r, PLAQUE, 14.5f, extra.only, color(pointed_at(PATCH_ONLY) ? RED : GOLD));
+    SDL_FRect last = {r.x + 12, r.y + r.h - 45, room, 42};
+    if (done) {
+        text_in(last, BOOK, TEXT, card->note, color(DONE), RIGHT);
+        draw_piece(ICON_DONE, (SDL_FRect){last.x + room - text_width(BOOK, TEXT, card->note) - 23, last.y + 13, 16, 16});
+    } else draw_lines(last, CARD_TEXT, 18, card->note, color(MUTED));
+    if (i != HD_CARD || !extra.movie_count) return;
+    draw_lines(at.label, CARD_TEXT, 17, extra.movies ? extra.movies : "", color(extra.movies_warning ? WARNING : GOLD));
+    for (int n = 0; n < extra.movie_count; ++n) {
+        bool on = extra.movie[n].chosen;
+        SDL_FRect key = items[MOVIE + n].r;
+        draw_small_key(MOVIE + n, "", on);
+        text_in((SDL_FRect){key.x + 3, key.y + 1, key.w - 6, 17}, BOOK, TEXT, extra.movie[n].title, color(INK), CENTER);
+        text_in((SDL_FRect){key.x + 3, key.y + 18, key.w - 6, 17}, BOOK, 14, extra.movie[n].size, color(on ? BRIGHT : 0xb9a47c), CENTER);
+    }
+}
+
+/* What is typed wraps anywhere, and its end is always shown. */
+static void draw_message(SDL_FRect r, bool focused)
+{
+    enum { PITCH = 21 };
+    const float left = r.x + 10, right = r.x + r.w - 10;
+    int visible = (int)((r.h - 12) / PITCH), first = 0;
+    draw_well(r, focused);
+    clip_to((SDL_FRect){r.x + 2, r.y + 2, r.w - 4, r.h - 4});
+    for (int paint = 0; paint < 2; ++paint) {
+        Pen pen = {.face = BOOK, .size = TEXT, .color = color(INK)};
+        float x = left;
+        int line = 0;
+        for (const char* p = feedback_text; *p;) {
+            unsigned c = codepoint(&p);
+            if (c == '\n') {
+                ++line;
+                x = left;
+                pen.last = 0;
+                continue;
+            }
+            Pen next = pen;
+            if (x + put_letter(&next, c, x, NULL) > right) {
+                ++line;
+                x = left;
+                pen.last = 0;
+            }
+            float baseline = baseline_in((SDL_FRect){0, r.y + 6 + (line - first) * PITCH, 0, PITCH}, TEXT);
+            x += put_letter(&pen, c, x, paint && line >= first ? &baseline : NULL);
+        }
+        if (!paint) first = SDL_max(0, line + 1 - visible);
+        else if (focused) fill((SDL_FRect){x, r.y + 8 + (line - first) * PITCH, 1.5f, 17}, color(0xf1ce9f));
+    }
+    SDL_SetRenderClipRect(renderer, NULL);
+}
+
+static void draw_email(void)
+{
+    SDL_FRect r = items[EMAIL].r;
+    const char* label = state_notes ? strchr(state_notes, '\n') : NULL;
+    text_in((SDL_FRect){at.left, r.y, r.x - at.left - 8, r.h}, BOOK, TEXT, label ? label + 1 : "", color(INK), LEFT);
+    draw_well(r, focus_item == EMAIL);
+    float room = r.w - 20, length = text_width(BOOK, TEXT, feedback_email);
+    float x = r.x + 10 - SDL_max(0.f, length - room), baseline = baseline_in(r, TEXT);
+    clip_to((SDL_FRect){r.x + 8, r.y, r.w - 16, r.h});
+    put_text((Pen){.face = BOOK, .size = TEXT, .color = color(INK)}, feedback_email, x, &baseline);
+    if (focus_item == EMAIL) fill((SDL_FRect){x + length, r.y + 6, 1.5f, 17}, color(0xf1ce9f));
+    SDL_SetRenderClipRect(renderer, NULL);
+    text_in(at.hint, BOOK, TEXT, state_notes ? state_notes : "", color(MUTED), LEFT);
+}
+
+static void draw_feedback(void)
+{
+    if (privacy.text) {
+        draw_well(flow_wells[PRIVACY_FLOW], false);
+        draw_flow(&privacy, color(NEWS_INK));
+        draw_rod(&privacy, flow_wells[PRIVACY_FLOW]);
+    } else {
+        draw_message(items[MESSAGE].r, focus_item == MESSAGE);
+        draw_email();
+    }
+    bool can_send = (items[SEND].is & ENABLED) != 0;
+    draw_plaque(items[SEND].r, PLAQUE, 17, chrome_label(LABEL_SEND), color(!can_send ? MUTED : pointed_at(SEND) ? RED : KEY_INK));
+    draw_small_key(PRIVACY, chrome_label(LABEL_PRIVACY), privacy.text != NULL);
+    draw_small_key(STAR, chrome_label(LABEL_GITHUB), false);
+}
+
+static void draw_last_line(void)
+{
+    SDL_FRect r = items[AUTO_START].r;
+    const char* label = extra.auto_start ? extra.auto_start : auto_text ? auto_text : "";
+    if (question()) {
+        draw_plaque(r, PLAQUE, 17, label, color(pointed_at(AUTO_START) ? RED : KEY_INK));
+    } else {
+        SDL_FRect box = {r.x, r.y + 11, 18, 18};
+        fill(box, color(0x322918));
+        frame(box, 1, color(pointed_at(AUTO_START) ? 0xffe3a6 : 0xc19961));
+        if (automatic) draw_piece(ICON_TICK, box);
+        text_in((SDL_FRect){r.x + 27, r.y, r.w - 27, r.h}, BOOK, TEXT, label, color(pointed_at(AUTO_START) ? BRIGHT : INK), LEFT);
+    }
+    float end = at.right + 2;
+    for (int i = 0; i < 3; ++i) {
+        if (!items[SIGN + i].is) continue;
+        bool over = pointed_at(SIGN + i), down = over && mouse_down;
+        SDL_FRect sign = items[SIGN + i].r;
+        sign.y += down;
+        shade = down ? 217 : 255;
+        draw_piece((over && !down ? SIGN_WEBSITE_LIT : SIGN_WEBSITE) + i, sign);
+        shade = 255;
+        end = SDL_min(end, sign.x);
+    }
+    text_in((SDL_FRect){r.x + r.w + 8, r.y, end - 10 - r.x - r.w - 8, 40}, BOOK, TEXT, version_text ? version_text : "", color(MUTED), RIGHT);
+}
+
+/* Play refuses the cards that were on the screen for a second, and no others: a press that was
+ * meant for Play alone is no answer. */
+static struct { char name[16]; Uint64 since; bool seen; } looked_at[CARD_COUNT];
+static void watch_cards(SDL_Window* window)
+{
+    bool open = view() == IMPROVEMENTS_VIEW && !picker_tab && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED);
+    for (int i = 0; i < CARD_COUNT; ++i) {
+        const char* name = extra.answers[i] ? extra.answers[i] : "";
+        if (strcmp(name, looked_at[i].name)) {
+            SDL_zero(looked_at[i]);
+            SDL_strlcpy(looked_at[i].name, name, sizeof(looked_at[i].name));
+        }
+        if (!open || !*name) looked_at[i].since = 0;
+        else if (!looked_at[i].since) looked_at[i].since = SDL_GetTicks() + 1;
+        else if (SDL_GetTicks() + 1 - looked_at[i].since >= 1000) looked_at[i].seen = true;
+    }
+}
+
+static void keep_draft(bool now);
+static void press_play(void)
+{
+    keep_draft(true);
+    if (!extra.questions) {
+        action("play");
+        return;
+    }
+    bool hd = looked_at[HD_CARD].seen, patch = looked_at[PATCH_CARD].seen;
+    char answer[64];
+    snprintf(answer, sizeof(answer), "play:%s%s%s", hd ? looked_at[HD_CARD].name : "", hd && patch ? "," : "",
+        patch ? looked_at[PATCH_CARD].name : "");
+    action(answer);
+}
+
+/* `alone`: the small key of the patch card. */
+static void press_install(int card, bool alone)
+{
+    char answer[64] = "install";
+    const char* name = card == PATCH_CARD && extra.with && !alone ? extra.with : extra.answers[card];
+    if (extra.questions && name) snprintf(answer, sizeof(answer), "install:%s", name);
+    action(answer);
 }
 
 static void draw(void)
 {
-    SDL_SetRenderDrawColor(renderer,0,0,0,255);SDL_RenderClear(renderer);
-    draw_background();
-    int dx = canvas_w-900, dy = canvas_h-620;
-    SDL_Color gold={241,206,159,255},muted={158,153,131,255};
-    if(status_text)text(status_text,(canvas_w-width(status_text))/2,242,gold);
-    fill((SDL_FRect){80,282,740+dx,5},(SDL_Color){60,48,38,255});if(percent>0)fill((SDL_FRect){80,282,(740+dx)*(percent>100?100:percent)/100.0f,5},(SDL_Color){193,153,97,255});
-    chrome_button(news_tab,LABEL_NEWS,focus_item==3,1);chrome_button(feedback_tab_button,LABEL_FEEDBACKS,focus_item==4,1);
-    if(picker_tab) {
-        fill((SDL_FRect){82,343,note_panel.w,note_panel.h},(SDL_Color){23,17,12,255});
-    } else if(packs_tab){
-        draw_notes();
-        const char* labels[]={"<",">",heading};
-        for(int i=0;i<3;i++)button(pack_buttons[i],labels[i],focus_item==5+i,closable);
-        chrome_button(pack_buttons[3],LABEL_REMOVE,focus_item==8,closable);
-        chrome_button(pack_buttons[4],LABEL_REFRESH,focus_item==9,closable);
-    }else if(!feedback_tab){SDL_Rect heading_clip={382,303,436+dx,30};SDL_SetRenderClipRect(renderer,&heading_clip);if(heading)text(heading,382,308,muted);SDL_SetRenderClipRect(renderer,NULL);draw_notes();chrome_button(releases_button,LABEL_RELEASES,focus_item==5,1);}else {
-        fill(feedback_field,(SDL_Color){23,17,12,255});SDL_Rect clip={82,343,736+dx,78+dy};SDL_SetRenderClipRect(renderer,&clip);
-        int visible = (int)feedback_field.h/23;
-        int lines=0;float measure=92;for(const char* q=feedback_text;*q;){if(*q=='\n'){q++;measure=92;lines++;continue;}unsigned c=codepoint(&q);if(measure+advance(c)>800+dx){measure=92;lines++;}measure+=advance(c);}
-        float x=92,y=347-SDL_max(0,lines+1-visible)*23;for(const char* q=feedback_text;*q;){if(*q=='\n'){q++;x=92;y+=23;continue;}const char* previous=q;unsigned c=codepoint(&q);if(x+advance(c)>800+dx){x=92;y+=23;}char letter[8]={0};memcpy(letter,previous,(size_t)(q-previous));text(letter,x,y,gold);x+=advance(c);}
-        if(focus_item==MESSAGE)fill((SDL_FRect){x,y+2,1,20},gold);
-        clip=(SDL_Rect){82,427+dy,284,26};
-        SDL_SetRenderClipRect(renderer,&clip);
-        text(email_label,82,428+dy,gold);
-        SDL_SetRenderClipRect(renderer,NULL);
-        fill(email_field,(SDL_Color){23,17,12,255});
-        clip=(SDL_Rect){376,427+dy,436+dx,26};
-        SDL_SetRenderClipRect(renderer,&clip);
-        float length=width(feedback_email);
-        x=SDL_min(376,810+dx-length);
-        text(feedback_email,x,428+dy,gold);
-        if(focus_item==EMAIL)fill((SDL_FRect){x+length,430+dy,1,20},gold);
-        clip=(SDL_Rect){82,458+dy,736+dx,28};
-        SDL_SetRenderClipRect(renderer,&clip);
-        if(notes)text(notes,82,458+dy,muted);
-        SDL_SetRenderClipRect(renderer,NULL);
-        chrome_button(send_button,LABEL_SEND,focus_item==SEND,community_available&&!community_busy);
-        chrome_button(privacy_button,LABEL_PRIVACY,focus_item==PRIVACY,1);
-        chrome_button(github_button,LABEL_GITHUB,focus_item==GITHUB,1);
+    draw_stage(SDL_GetTicks() / 1000.);
+    draw_play();
+    if (pad.shown && ring_shown && focus_item == PLAY && playable && !picker_tab)
+        draw_button(items[PLAY].r.x - 36, items[PLAY].r.y + items[PLAY].r.h / 2 - 12, "A");
+    draw_language();
+    draw_status();
+    int asked = open_questions();
+    enum View shown = view();
+    if (pad.shown) {
+        draw_button(at.left, items[NEWS].r.y + 3, "LB");
+        draw_button(at.tabs_end, items[NEWS].r.y + 3, "RB");
     }
-    for (int i = 0; i < LINK_COUNT; ++i) {
-        if (!links[i].icon) continue;
-        SDL_FRect r = links[i].button;
-        button(r, "", focus_item == FIRST_LINK + i, 1);
-        float w = links[i].width, h = links[i].height;
-        SDL_FRect icon = {r.x + SDL_floorf((r.w - w)/2), r.y + SDL_floorf((r.h - h)/2), w, h};
-        SDL_RenderTexture(renderer, links[i].icon, NULL, &icon);
+    draw_tab(items[NEWS].r, chrome_label(LABEL_NEWS), shown == NEWS_VIEW, pointed_at(NEWS), 0);
+    if (has_improvements())
+        draw_tab(items[IMPROVEMENTS].r, improvements_label(), shown == IMPROVEMENTS_VIEW, pointed_at(IMPROVEMENTS), asked);
+    draw_tab(items[FEEDBACKS].r, chrome_label(LABEL_FEEDBACKS), shown == FEEDBACK_VIEW, pointed_at(FEEDBACKS), 0);
+    if (shown == NEWS_VIEW) {
+        char older[LABEL_LIMIT + 8];
+        snprintf(older, sizeof(older), "%s ›", chrome_label(LABEL_RELEASES));
+        SDL_FRect r = items[RELEASES].r, box = picker_box();
+        r.w -= 2;
+        // No rest of it beside the list of languages.
+        if (!picker_tab || box.y + box.h < r.y + 8 || box.x + box.w < r.x + r.w - text_width(BOOK, TEXT, older))
+            text_in(r, BOOK, TEXT, older, color(pointed_at(RELEASES) ? RED : GOLD), RIGHT);
+        draw_news();
+    } else if (shown == IMPROVEMENTS_VIEW) {
+        for (int i = 0; i < CARD_COUNT; ++i) draw_card(i);
+    } else if (shown == FEEDBACK_VIEW) {
+        draw_feedback();
+    } else {
+        SDL_FRect tab = at.title;
+        tab.w = SDL_min(tab.w, SDL_max(140.f, text_width(BOOK, TEXT, languages_label()) + 28));
+        tab.x = at.right - tab.w;
+        draw_tab(tab, languages_label(), true, false, 0);
+        draw_news();
+        const char* const labels[] = {"<", ">", heading, chrome_label(LABEL_REMOVE), chrome_label(LABEL_REFRESH)};
+        for (int i = 0; i < 5; ++i) draw_small_key(PACK + i, labels[i], false);
     }
-    button(play_button,play_text?play_text:"Play",focus_item==0,playable);button(language_button,picker_pending?picker_cancel:picker_caption,focus_item==2,picker_pending||picker_enabled);
-    if(*picker_status && !picker_tab) {
-        SDL_Rect clip={82,208,736+dx,28};SDL_SetRenderClipRect(renderer,&clip);
-        char line[sizeof(picker_status)];
-        memcpy(line,picker_status,sizeof(line));
-        fit_picker_name(line,sizeof(line),(float)clip.w);
-        text(line,SDL_max(82,(canvas_w-width(line))/2),210,muted);SDL_SetRenderClipRect(renderer,NULL);
-    }
+    draw_last_line();
     draw_picker();
-    if(offer)button(install_button,auto_text?auto_text:"Install",focus_item==1,1);else {
-    fill((SDL_FRect){82,540+dy,14,14},(SDL_Color){50,41,28,255});SDL_SetRenderDrawColor(renderer,193,153,97,255);SDL_FRect box={82,540+dy,14,14};SDL_RenderRect(renderer,&box);if(automatic)text("x",84,535+dy,gold);
-    if(auto_text)text(auto_text,104,535+dy,focus_item==1?gold:muted);}if(version_text)text(version_text,80,578+dy,muted);
+    // A frame around a key that cannot be pressed would mislead.
+    if (ring_shown && !picker_tab && focus_item != NOTHING && (pad.shown || (focus_item != MESSAGE && focus_item != EMAIL))
+        && (items[focus_item].is & ENABLED))
+        draw_ring(focus_item == LANGUAGE ? language_field() : items[focus_item].r, focus_item == LANGUAGE ? -1 : 2);
 }
 
-/* Check mode compares visible pixels, not only successful SDL calls. */
-static bool report_render(bool check_fit, bool check_picker_layout)
+/* ---- The mouse and the keyboard ---- */
+static void activate_language(void)
 {
-    SDL_Surface* pixels = SDL_RenderReadPixels(renderer, NULL);
-    if (!pixels) return false;
-    SDL_Surface* rgba = SDL_ConvertSurface(pixels, SDL_PIXELFORMAT_RGBA32);
-    SDL_DestroySurface(pixels);
-    if (!rgba) return false;
-    Uint32 hash=2166136261u, guard=2166136261u, picker_hash=2166136261u;
-    SDL_FRect viewport;
-    if((check_fit || check_picker_layout) && !SDL_GetRenderLogicalPresentationRect(renderer,&viewport)) {
-        SDL_DestroySurface(rgba);
-        return false;
-    }
-    SDL_Rect state_column = picker_state_clip(picker_row(0));
-    const SDL_FRect state_area = {(float)state_column.x,(float)state_column.y,
-        (float)state_column.w,(float)state_column.h};
-    for (int y = 0; y < rgba->h; y++) {
-        const unsigned char* row = (const unsigned char*)rgba->pixels + y*rgba->pitch;
-        for (int x = 0; x < rgba->w*4; x++) {
-            hash=(hash^row[x])*16777619u;
-            if(check_fit || check_picker_layout) {
-                const float logical_x=(x/4+.5f-viewport.x)*900/viewport.w;
-                const float logical_y=(y+.5f-viewport.y)*620/viewport.h;
-                const SDL_FRect interior={privacy_button.x+1,privacy_button.y+1,privacy_button.w-2,privacy_button.h-2};
-                if(check_fit && !inside(interior,logical_x,logical_y)) guard=(guard^row[x])*16777619u;
-                if(check_picker_layout && inside(state_area,logical_x,logical_y))
-                    picker_hash=(picker_hash^row[x])*16777619u;
-            }
-        }
-    }
-    SDL_DestroySurface(rgba);
-    printf("PASS: launcher background, UTF-8 text, notes and controls rendered (%08x), status width %.2f", (unsigned)hash, width(status_text));
-    if(check_fit) {
-        float natural=width(chrome_label(LABEL_PRIVACY));
-        printf(", privacy %.2f fitted %.2f guard %08x",natural,
-            natural*chrome_label_scale(privacy_button,LABEL_PRIVACY,natural),(unsigned)guard);
-    }
-    if(check_picker_layout) printf(", picker state %08x",(unsigned)picker_hash);
-    puts("");
-    return true;
+    if (picker_pending) action("cancel-picker");
+    else if (can_choose_language()) action("game-language");
 }
+
+static void write_hex(const char* field)
+{
+    for (const unsigned char* p = (const unsigned char*)field; *p; ++p) printf("%02x", *p);
+}
+
+/* The launcher keeps the text for the next time, if it says so. `now`: before something ends the window. */
+static void keep_draft(bool now)
+{
+    static char kept[sizeof(feedback_text)], last[sizeof(feedback_text)];
+    static Uint64 changed;
+    static bool begun;
+    if (!extra.draft) return;
+    if (!begun) {
+        begun = true;
+        if (!*feedback_text) SDL_utf8strlcpy(feedback_text, extra.draft, sizeof(feedback_text));
+        SDL_strlcpy(kept, feedback_text, sizeof(kept));
+        SDL_strlcpy(last, kept, sizeof(last));
+    }
+    if (strcmp(last, feedback_text)) {
+        SDL_strlcpy(last, feedback_text, sizeof(last));
+        changed = SDL_GetTicks();
+    }
+    if (!strcmp(kept, feedback_text) || (!now && SDL_GetTicks() - changed < 500)) return;
+    SDL_strlcpy(kept, feedback_text, sizeof(kept));
+    fputs("draft:", stdout);
+    write_hex(feedback_text);
+    puts("");
+    fflush(stdout);
+}
+
+static void send_feedback(void)
+{
+    keep_draft(true);
+    fputs("feedback:", stdout);
+    write_hex(feedback_text);
+    if (*feedback_email) {
+        putchar(':');
+        write_hex(feedback_email);
+    }
+    puts("");
+    fflush(stdout);
+}
+
+/* In the place of the message, and away with the next press. A box of the system could not be
+ * closed with a controller. */
+static void show_privacy(const char* path)
+{
+    char* notice = privacy.text ? NULL : load_beside(path, ".privacy", 65535);
+    if (notice) {
+        char* to = notice;
+        for (const char* from = notice; *from; ++from)
+            if (*from != '\r') *to++ = *from;
+        *to = 0;
+    }
+    flow_set(&privacy, notice, NULL);
+    arrange();
+}
+
+static void press(int item, const char* path)
+{
+    static const char* const pack_actions[] = {"previous", "next", "apply", "remove", "refresh"};
+    if (item < 0 || !(items[item].is & ENABLED)) return;
+    focus_item = item;
+    switch (item) {
+    case PLAY: press_play(); break;
+    case LANGUAGE: activate_language(); break;
+    case AGAIN:
+        if (!strcmp(extra.again_command, "play")) press_play();
+        else action(extra.again_command);
+        break;
+    case NEWS: action("news"); break;
+    case IMPROVEMENTS: action("improvements"); break;
+    case FEEDBACKS: action("feedback"); break;
+    case RELEASES: action("releases"); break;
+    case MESSAGE: case EMAIL: break;
+    case SEND:
+        // What becomes of it is told where the privacy text is.
+        if (privacy.text) show_privacy(path);
+        send_feedback();
+        break;
+    case PRIVACY: show_privacy(path); break;
+    case STAR: action("github"); break;
+    case AUTO_START: action(extra.data ? "auto-start" : "auto"); break;
+    default:
+        if (item >= PACK && item < PACK_END) action(pack_actions[item - PACK]);
+        else if (item >= MOVIE && item < MOVIE_END) action(extra.movie[item - MOVIE].command);
+        else if (item >= INSTALL && item < INSTALL_END) press_install(item - INSTALL, false);
+        else if (item == PATCH_ONLY) press_install(PATCH_CARD, true);
+        else if (item >= SIGN) action(sign_actions[item - SIGN]);
+    }
+}
+
+static int item_at(float x, float y)
+{
+    for (int i = 0; i < ITEM_COUNT; ++i)
+        if (items[i].is && inside(items[i].r, x, y)) return i;
+    return NOTHING;
+}
+
+static void move_focus(int step)
+{
+    for (int i = 0; i < ITEM_COUNT; ++i) {
+        focus_item = focus_item == NOTHING ? (step > 0 ? PLAY : ITEM_COUNT - 1) : (focus_item + step + ITEM_COUNT) % ITEM_COUNT;
+        if (items[focus_item].is & ENABLED) break;
+    }
+    ring_shown = true;
+}
+
 static bool picker_event(const SDL_Event* event)
 {
     if (!picker_tab) return false;
     switch (event->type) {
     case SDL_EVENT_MOUSE_WHEEL:
-        picker_move(event->wheel.y > 0 ? -3 : 3);
+        picker_wheel(event->wheel.y > 0 ? -3 : 3);
         return true;
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (event->button.button == SDL_BUTTON_LEFT) {
-            for (int i = 0; i < PICKER_VISIBLE && picker_line(i + picker_scroll); ++i) {
-                if (inside(picker_row(i), event->button.x, event->button.y)) {
-                    picker_choose(i + picker_scroll);
+            for (int i = picker_scroll; i <= picker_count(); ++i) {
+                int cell = picker_cell_at(i, event->button.x, event->button.y);
+                if (cell >= 0) {
+                    picker_choose(i, cell);
                     return true;
                 }
             }
-            action("close-picker");
+            if (!picker_foot() || !inside(picker_box(), event->button.x, event->button.y)) action("close-picker");
         }
         return true;
     case SDL_EVENT_KEY_DOWN:
+        ring_shown = true;
         switch (event->key.key) {
-        case SDLK_ESCAPE: action("close-picker"); break;
+        case SDLK_ESCAPE:
+            if (*removal) {
+                *removal = 0;
+                picker_cell = ROW_CELL;
+            } else action("close-picker");
+            break;
         case SDLK_UP: picker_move(-1); break;
         case SDLK_DOWN: picker_move(1); break;
-        case SDLK_PAGEUP: picker_move(-PICKER_VISIBLE); break;
-        case SDLK_PAGEDOWN: picker_move(PICKER_VISIBLE); break;
+        case SDLK_LEFT: picker_turn(-1); break;
+        case SDLK_RIGHT: picker_turn(1); break;
+        case SDLK_PAGEUP: picker_move(-picker_rows()); break;
+        case SDLK_PAGEDOWN: picker_move(picker_rows()); break;
         case SDLK_TAB: picker_move(event->key.mod & SDL_KMOD_SHIFT ? -1 : 1); break;
-        case SDLK_RETURN: case SDLK_SPACE: picker_choose(picker_index); break;
+        case SDLK_RETURN: case SDLK_SPACE: picker_choose(picker_index, picker_cell); break;
         }
         return true;
     default: return false;
     }
-}
-
-static void activate_language(void)
-{
-    if (picker_pending) action("cancel-picker");
-    else if (picker_enabled) action("game-language");
 }
 
 static bool language_event(const SDL_Event* event)
@@ -752,65 +1565,16 @@ static bool language_event(const SDL_Event* event)
         SDL_Keycode key = event->key.key;
         /* A rendered state change does not turn a held key into a new
          * activation or dismissal. Keep navigation autorepeat. */
-        if (key == SDLK_ESCAPE || ((picker_tab || focus_item == 2) &&
+        if (key == SDLK_ESCAPE || ((picker_tab || focus_item == LANGUAGE) &&
             (key == SDLK_RETURN || key == SDLK_SPACE))) return true;
     }
     if (picker_event(event)) return true;
-    if (event->type == SDL_EVENT_KEY_DOWN && focus_item == 2 &&
+    if (event->type == SDL_EVENT_KEY_DOWN && focus_item == LANGUAGE &&
         (event->key.key == SDLK_RETURN || event->key.key == SDLK_SPACE)) {
         activate_language();
         return true;
     }
     return false;
-}
-
-/* Headless input probe uses the same event handler as the displayed launcher. */
-static bool probe_picker_input(void)
-{
-    if (!picker_tab || picker_count() != 6 || !picker_enabled) return false;
-    focus_item = 2;
-    picker_tab = 0;
-    SDL_Event e = {.type = SDL_EVENT_KEY_DOWN};
-    e.key.key = SDLK_RETURN;
-    if (!language_event(&e)) return false; /* Open with a fresh press. */
-    picker_tab = 1;
-    e.key.repeat = true;
-    if (!language_event(&e)) return false; /* Still holding Return: do not choose the original edition. */
-    e.key.key = SDLK_SPACE;
-    if (!language_event(&e)) return false;
-    e.key.key = SDLK_DOWN;
-    for (int i = 0; i < 3; ++i) if (!language_event(&e)) return false; /* Navigation repeats. */
-    e.key.key = SDLK_RETURN;
-    e.key.repeat = false;
-    if (!language_event(&e)) return false;
-    e = (SDL_Event){.type = SDL_EVENT_MOUSE_BUTTON_UP};
-    e.button.button = SDL_BUTTON_LEFT;
-    SDL_FRect ru = picker_row(2);
-    e.button.x = ru.x + ru.w / 2;
-    e.button.y = ru.y + ru.h / 2;
-    if (!language_event(&e)) return false;
-    e = (SDL_Event){.type = SDL_EVENT_KEY_DOWN};
-    e = (SDL_Event){.type = SDL_EVENT_MOUSE_BUTTON_UP};
-    e.button.button = SDL_BUTTON_LEFT;
-    SDL_FRect fr = picker_row(4);
-    e.button.x = fr.x + fr.w / 2;
-    e.button.y = fr.y + fr.h / 2;
-    if (!language_event(&e)) return false;
-    e = (SDL_Event){.type = SDL_EVENT_KEY_DOWN};
-    e.key.key = SDLK_ESCAPE;
-    if (!language_event(&e)) return false;
-    picker_tab = 0;
-    e.key.repeat = true;
-    if (!language_event(&e)) { /* Main loop would interpret this as Quit. */
-        action("unexpected-held-escape");
-    }
-    e.key.key = SDLK_RETURN;
-    if (!language_event(&e)) return false; /* Do not reopen from held activation. */
-    picker_pending = 1;
-    e.key.key = SDLK_SPACE;
-    if (!language_event(&e)) return false; /* Do not cancel from held activation. */
-    e.key.repeat = false;
-    return language_event(&e); /* A fresh press can still cancel. */
 }
 
 static void append_feedback(const char* input)
@@ -819,7 +1583,11 @@ static void append_feedback(const char* input)
     size_t capacity = focus_item == EMAIL ? sizeof(feedback_email) : sizeof(feedback_text);
     size_t n = strlen(field), add = strlen(input);
     if (focus_item == EMAIL && strpbrk(input, "\r\n")) return;
-    if (add < capacity - n) memcpy(field + n, input, add + 1);
+    if (add >= capacity - n) return;
+    // Windows pastes two characters for the end of a line.
+    for (; *input; ++input)
+        if (*input != '\r') field[n++] = *input;
+    field[n] = 0;
 }
 
 static bool feedback_event(const SDL_Event* event)
@@ -858,292 +1626,347 @@ static bool feedback_event(const SDL_Event* event)
     }
 }
 
-static void write_hex(const char* field)
+/* The text that the wheel and the arrows move: the one below the mouse, or the only one. */
+static Flow* scrolled_flow(bool pointed)
 {
-    for (const unsigned char* p=(const unsigned char*)field; *p; ++p) printf("%02x", *p);
-}
-
-static void community_action(int item,const char* path,SDL_Window* window)
-{
-    if (item >= FIRST_LINK && item < FIRST_LINK + LINK_COUNT) {
-        action(links[item - FIRST_LINK].action);
-        return;
+    if (view() == NEWS_VIEW || view() == LANGUAGES_VIEW) return &news;
+    if (view() == FEEDBACK_VIEW) return privacy.text ? &privacy : NULL;
+    Flow* found = NULL;
+    for (int i = 0; i < CARD_COUNT; ++i) {
+        if (pointed && inside(at.cards[i], mouse_x, mouse_y)) return &card_text[i];
+        if (!found && card_text[i].last_top) found = &card_text[i];
     }
-    if(item==3){action("news");return;}if(item==4){action("feedback");return;}
-    if(packs_tab){if(item>=5&&item<10&&closable)action(pack_actions[item-5]);return;}
-    if(!feedback_tab){if(item==5)action("releases");return;}
-    if(item==GITHUB){action("github");return;}
-    if(item==SEND && community_available && !community_busy){
-        fputs("feedback:",stdout);
-        write_hex(feedback_text);
-        if (*feedback_email) {
-            putchar(':');
-            write_hex(feedback_email);
-        }
-        puts("");
-        fflush(stdout);
-        return;
+    return found;
+}
+
+static bool scroll_event(const SDL_Event* event)
+{
+    if (picker_tab) return false;
+    for (int i = 0; i < FLOW_COUNT; ++i) {
+        bool shown = i == NEWS_FLOW ? view() == NEWS_VIEW || view() == LANGUAGES_VIEW : view() == (i == PRIVACY_FLOW ? FEEDBACK_VIEW : IMPROVEMENTS_VIEW);
+        if ((shown || event->type == SDL_EVENT_MOUSE_BUTTON_UP) && flow_event(flows[i], flow_wells[i], event)) return true;
     }
-    if(item==PRIVACY){
-        char notice_path[4096];snprintf(notice_path,sizeof(notice_path),"%s.privacy",path);char* notice=SDL_LoadFile(notice_path,NULL);if(!notice)return;
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION,chrome_label(LABEL_PRIVACY),notice,window);
-        SDL_free(notice);
+    Flow* f = scrolled_flow(event->type == SDL_EVENT_MOUSE_WHEEL);
+    if (!f) return false;
+    if (event->type == SDL_EVENT_MOUSE_WHEEL) {
+        flow_scroll(f, f->top - (int)(event->wheel.y * 3));
+        return true;
+    }
+    if (event->type != SDL_EVENT_KEY_DOWN) return false;
+    switch (event->key.key) {
+    case SDLK_DOWN: flow_scroll(f, f->top + 1); return true;
+    case SDLK_UP: flow_scroll(f, f->top - 1); return true;
+    case SDLK_PAGEDOWN: flow_scroll(f, f->top + flow_rows(f, f->top)); return true;
+    case SDLK_PAGEUP: flow_scroll(f, f->top - flow_rows(f, f->top)); return true;
+    default: return false;
     }
 }
-static bool latin_extended_widths_fit(const stbtt_fontinfo* info)
+
+/* A link opens when it is pressed and let go at one place, so neither scrolling nor pulling
+ * across it opens anything. */
+static struct { Uint32 url; float x, y; int top; } held_link;
+static bool link_event(const SDL_Event* event)
 {
-    float scale = stbtt_ScaleForPixelHeight(info, FONT_HEIGHT);
-    for (int i = 0; i < LATIN_EXT_COUNT; i++) {
-        int left, right;
-        stbtt_GetCodepointBitmapBox(info, LATIN_EXT_FIRST + i, scale, scale, &left, NULL, &right, NULL);
-        // The stb row packer requires a glyph and its left margin to fit on an empty row.
-        if (right - left >= FONT_SIZE - 1) return false;
-    }
-    return true;
-}
-
-static SDL_Texture* font_atlas(const void* data, int first, int count, stbtt_bakedchar* chars)
-{
-    unsigned char* bitmap = calloc(FONT_SIZE * FONT_SIZE, 1);
-    unsigned char* rgba = malloc(FONT_SIZE * FONT_SIZE * 4);
-    SDL_Texture* atlas = NULL;
-    if (bitmap && rgba && stbtt_BakeFontBitmap(data, 0, FONT_HEIGHT, bitmap, FONT_SIZE, FONT_SIZE, first, count, chars) > 0) {
-        for (int i = 0; i < FONT_SIZE * FONT_SIZE; i++) {
-            rgba[i*4] = rgba[i*4+1] = rgba[i*4+2] = 255;
-            rgba[i*4+3] = bitmap[i];
-        }
-        SDL_Surface* surface = SDL_CreateSurfaceFrom(FONT_SIZE, FONT_SIZE, SDL_PIXELFORMAT_RGBA32, rgba, FONT_SIZE*4);
-        if (surface) {
-            atlas = SDL_CreateTextureFromSurface(renderer, surface);
-            SDL_DestroySurface(surface);
-            if (atlas) SDL_SetTextureBlendMode(atlas, SDL_BLENDMODE_BLEND);
-        }
-    }
-    free(bitmap);
-    free(rgba);
-    return atlas;
-}
-
-static bool probe_set_status(const char* path, const char* status)
-{
-    char sidecar[4096], data[2048];
-    int length = snprintf(data, sizeof(data), "1 0\nGame language\n%s\nCancel", status);
-    return snprintf(sidecar, sizeof(sidecar), "%s.language", path) < (int)sizeof(sidecar)
-        && length < (int)sizeof(data) && SDL_SaveFile(sidecar, data, (size_t)length);
-}
-
-/* The notes keep their place unless a long status appears, changes or goes away. */
-static bool probe_status(const char* path)
-{
-    char error[1024], moved[4096];
-    memset(error, 'e', sizeof(error) - 1);
-    error[sizeof(error) - 1] = 0;
-    if (note_scroll_max < 3 || snprintf(moved, sizeof(moved), "%s.moved", path) >= (int)sizeof(moved)) return false;
-
-    if (!probe_set_status(path, "Downloading")) return false;
-    read_state(path);
-    scroll_line = 3;
-    if (!probe_set_status(path, "Language selected")) return false;
-    read_state(path);
-    if (scroll_line != 3 || notes != state_notes) return false;
-
-    if (!probe_set_status(path, error)) return false;
-    read_state(path);
-    if (scroll_line != 0 || strncmp(notes, error, strlen(error))) return false;
-    scroll_line = 3;
-    read_state(path);
-    if (scroll_line != 3) return false;
-
-    // A state that cannot be read for a moment must not hide the next error.
-    error[0] = 'E';
-    if (!probe_set_status(path, error) || !SDL_RenamePath(path, moved)) return false;
-    read_state(path);
-    if (!SDL_RenamePath(moved, path)) return false;
-    read_state(path);
-    if (scroll_line != 0 || strncmp(notes, error, strlen(error))) return false;
-
-    scroll_line = 3;
-    if (!probe_set_status(path, "")) return false;
-    read_state(path);
-    return scroll_line == 0 && notes == state_notes;
-}
-
-static bool probe_resize(SDL_Window* window)
-{
-    float low,high;
-    if (!SDL_GetWindowAspectRatio(window,&low,&high) || low!=45.f/31.f || low!=high) return false;
-    int rows = note_rows, width = note_panel.w, lines = note_scroll_max + rows;
-    SDL_Rect sample = {94,345,200,NOTE_PITCH};
-    draw();
-    SDL_Surface* before = SDL_RenderReadPixels(renderer,&sample);
-    if (!before) return false;
-    if (!SDL_SetWindowSize(window,1350,930) || !SDL_SyncWindow(window)
-        || !update_layout(window) || !note_scroll_max || note_scroll_max + note_rows >= lines) {
-        SDL_DestroySurface(before);
+    enum { STILL = 8 };
+    bool down = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN, up = event->type == SDL_EVENT_MOUSE_BUTTON_UP;
+    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST) held_link.url = 0;
+    if (held_link.url && held_link.top != news.top) held_link.top = -1;
+    if (held_link.url && (SDL_fabsf(mouse_x - held_link.x) > STILL || SDL_fabsf(mouse_y - held_link.y) > STILL)) held_link.top = -1;
+    if ((!down && !up) || event->button.button != SDL_BUTTON_LEFT) return false;
+    int link = link_at(event->button.x, event->button.y);
+    Uint32 url = link == NOTHING ? 0 : checksum(extra.link[link].url), held = held_link.url;
+    bool still = held_link.top == news.top;
+    held_link.url = 0;
+    if (down) {
+        held_link.url = url;
+        held_link.x = event->button.x;
+        held_link.y = event->button.y;
+        held_link.top = news.top;
         return false;
     }
-    draw();
-    SDL_Surface* after = SDL_RenderReadPixels(renderer,&sample);
-    bool same = after && before->format == after->format && before->w == after->w && before->h == after->h;
-    for (int i=0;same && i<before->h;i++) {
-        same = !memcmp((Uint8*)before->pixels+i*before->pitch,(Uint8*)after->pixels+i*after->pitch,
-            before->w*SDL_BYTESPERPIXEL(before->format));
+    if (!held) return false;
+    if (held == url && still) {
+        printf("link:");
+        for (const char* p = extra.link[link].url; *p; ++p) printf("%02x", (unsigned char)*p);
+        action("");
     }
-    SDL_DestroySurface(before);
-    SDL_DestroySurface(after);
-    if (!same) return false;
-    // A round trip through a narrower layout must keep the same passage visible.
-    scroll_line = 4;
-    draw();
-    size_t anchor = note_anchor;
-    if (!SDL_SetWindowSize(window,900,620) || !SDL_SyncWindow(window) || !update_layout(window)) return false;
-    draw();
-    if (!SDL_SetWindowSize(window,1350,930) || !SDL_SyncWindow(window) || !update_layout(window)
-        || scroll_line != 4 || note_anchor != anchor) return false;
-    scroll_line = 0;
-    draw();
-    SDL_Event events[] = {
-        {.button={.type=SDL_EVENT_MOUSE_BUTTON_DOWN,.button=SDL_BUTTON_LEFT,.x=1259,.y=351}},
-        {.motion={.type=SDL_EVENT_MOUSE_MOTION,.x=1259,.y=783}},
-        {.button={.type=SDL_EVENT_MOUSE_BUTTON_UP,.button=SDL_BUTTON_LEFT,.x=1259,.y=783}},
-        {.button={.type=SDL_EVENT_MOUSE_BUTTON_UP,.button=SDL_BUTTON_LEFT,.x=1140,.y=856}},
-    };
-    for (size_t i=0; i<SDL_arraysize(events); i++) {
-        events[i].window.windowID = SDL_GetWindowID(window);
-        if (!SDL_PushEvent(&events[i])) return false;
-    }
-    fprintf(stderr,"rows %d -> %d, width %d -> %d, same text pixels\n",rows,note_rows,width,note_panel.w);
     return true;
 }
 
-// At a 200% desktop scale the same layout covers twice the pixels, and a
-// larger window still adds lines instead of enlarging the text.
-static bool probe_scale(SDL_Window* window)
+static bool hand; // The mouse is a hand.
+static void watch_mouse(void)
 {
-    int w, h, rows = note_rows;
-    SDL_FRect view;
-    if (!SDL_GetWindowSize(window,&w,&h) || w != 1800 || h != 1240 || canvas_w != 900 || canvas_h != 620
-        || !SDL_GetRenderLogicalPresentationRect(renderer,&view) || view.w != 1800 || view.h != 1240) return false;
-    if (!SDL_SetWindowSize(window,2700,1860) || !SDL_SyncWindow(window) || !update_layout(window)
-        || canvas_w != 1350 || canvas_h != 930 || note_rows <= rows
-        || !SDL_GetRenderLogicalPresentationRect(renderer,&view) || view.w != 2700 || view.h != 1860) return false;
-    // On a 100% display the window gives the pixels back and keeps its lines.
-    int enlarged = note_rows;
-    forced_scale = 1;
-    follow_display_scale(window,(SDL_Rect){0,0,3840,2160});
-    if (!SDL_SyncWindow(window) || !update_layout(window) || !SDL_GetWindowSize(window,&w,&h) || w != 1350 || h != 930
-        || canvas_w != 1350 || canvas_h != 930 || note_rows != enlarged) return false;
-    fprintf(stderr,"scale 2: 900 by 620 units in 1800 by 1240 pixels, rows %d -> %d, kept at scale 1\n",rows,note_rows);
-    // A 1080p monitor with a taskbar and a 200% title bar. The enlarged
-    // window must fit, and moving back must restore the user's chosen size.
-    SDL_Rect area = launcher_client_area((SDL_Rect){-1920,0,1920,1040},64,16,16,16);
-    forced_scale = 2;
-    follow_display_scale(window,area);
-    if (!SDL_SyncWindow(window) || !update_layout(window) || !SDL_GetWindowSize(window,&w,&h)
-        || w != 1350 || h != 930 || canvas_w != 900 || canvas_h != 620) return false;
-    forced_scale = 1;
-    follow_display_scale(window,(SDL_Rect){0,0,3840,2160});
-    if (!SDL_SyncWindow(window) || !update_layout(window) || !SDL_GetWindowSize(window,&w,&h)
-        || w != 1350 || h != 930 || note_rows != enlarged) return false;
-    // Move to a desktop smaller than the normal minimum size at 200%.
-    forced_scale = 2;
-    follow_display_scale(window,launcher_client_area((SDL_Rect){0,0,1280,680},64,16,16,16));
-    if (!SDL_SyncWindow(window) || !update_layout(window) || !SDL_GetWindowSize(window,&w,&h)
-        || w != 855 || h != 589) return false;
-    SDL_Event click = {.button = {.type=SDL_EVENT_MOUSE_BUTTON_UP, .button=SDL_BUTTON_LEFT,
-        .windowID=SDL_GetWindowID(window)}};
-    if (!SDL_RenderCoordinatesToWindow(renderer,play_button.x+play_button.w/2,play_button.y+play_button.h/2,
-            &click.button.x,&click.button.y) || click.button.x < 0 || click.button.x >= w
-        || click.button.y < 0 || click.button.y >= h || !SDL_PushEvent(&click)) return false;
-    fprintf(stderr,"scale fit: 1080p round trip, small desktop %d by %d\n",w,h);
+    static SDL_Cursor* pointer;
+    if (hand == (link_at(mouse_x, mouse_y) != NOTHING)) return;
+    hand = !hand;
+    if (!pointer) pointer = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
+    if (pointer) SDL_SetCursor(hand ? pointer : SDL_GetDefaultCursor());
+}
+
+// False when the window closes.
+static bool window_event(const SDL_Event* event, const char* path)
+{
+    switch (event->type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        mouse_x = event->motion.x;
+        mouse_y = event->motion.y;
+        break;
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        mouse_x = mouse_y = -1;
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
+        mouse_x = event->button.x;
+        mouse_y = event->button.y;
+        mouse_down = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        ring_shown = false;
+        break;
+    default: break;
+    }
+    if (link_event(event) || scroll_event(event) || language_event(event) || feedback_event(event)) return true;
+    if (privacy.text && event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_ESCAPE) {
+        show_privacy(path);
+        return true;
+    }
+    if (event->type == SDL_EVENT_QUIT || (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_ESCAPE)) {
+        if (!closable) return true;
+        keep_draft(true);
+        action("quit");
+        return false;
+    }
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_UP && event->button.button == SDL_BUTTON_LEFT) {
+        press(item_at(event->button.x, event->button.y), path);
+    } else if (event->type == SDL_EVENT_KEY_DOWN) {
+        if (event->key.key == SDLK_TAB) move_focus(event->key.mod & SDL_KMOD_SHIFT ? -1 : 1);
+        // A held key never presses again.
+        else if ((event->key.key == SDLK_RETURN || event->key.key == SDLK_SPACE) && !event->key.repeat)
+            press(focus_item, path);
+    }
     return true;
 }
 
-static SDL_Texture* load_icon(const unsigned char* png, size_t size)
+#include "pad.h"
+
+/* ---- The window ---- */
+static bool stage_ready;
+static Uint64 stage_due; // When the table and the board are painted for a new size.
+
+enum { COMFORTABLE = 26, SMALL = 20, SMALLEST = 14 }; // Times 45 by 31.
+
+/* SDL sizes a window in points on macOS and Wayland, and in pixels on Windows and X11, where the
+ * desktop scale (150%, 200%) is left to the application. Window units for each unit of the
+ * launcher: 1 wherever the system already scales. */
+static float forced_scale; // A check chooses it.
+static float window_scale(SDL_Window* window)
 {
-    int w, h, channels;
-    unsigned char* pixels = stbi_load_from_memory(png, (int)size, &w, &h, &channels, 4);
-    if (!pixels) return NULL;
-    SDL_Surface* surface = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, pixels, w*4);
-    SDL_Texture* icon = surface ? SDL_CreateTextureFromSurface(renderer, surface) : NULL;
-    SDL_DestroySurface(surface);
-    stbi_image_free(pixels);
-    return icon;
+    if (forced_scale > 0) return forced_scale;
+    float points = SDL_GetWindowPixelDensity(window);
+    float scale = points > 0 ? SDL_GetWindowDisplayScale(window) / points : 1;
+    return SDL_max(scale, 1);
 }
 
-int main(int argc,char** argv)
+// Launcher units keep the text at a stable size across Retina, scaled and
+// standard displays. Only scale down when the original layout cannot fit.
+static bool update_layout(SDL_Window* window)
 {
-    bool check_resize = argc==5 && strcmp(argv[4],"--check-resize")==0;
-    bool check_scale = argc==5 && strcmp(argv[4],"--check-scale")==0;
-    bool check_picker = argc==5 && strcmp(argv[4],"--check-picker")==0;
-    bool check_picker_layout = argc==5 && strcmp(argv[4],"--check-picker-layout")==0;
-    bool check_status = argc==5 && strcmp(argv[4],"--check-status")==0;
-    bool check_links = argc==5 && strcmp(argv[4],"--check-links")==0;
-    bool check_feedback = argc==5 && strcmp(argv[4],"--check-feedback")==0;
-    bool fit = argc>=6 && strcmp(argv[4],"--check-label-fit")==0;
-    bool sequence = fit || (argc>=6 && strcmp(argv[4],"--check-label-states")==0);
-    int next_state=5;
-    const char* state_path=argv[1];
-    bool check = check_resize || check_scale || check_picker || check_picker_layout || check_feedback || check_links || check_status || sequence
-        || (argc==5 && strcmp(argv[4],"--check-render")==0);
-    if(argc!=4 && !check)return 2;
-    if(!SDL_Init(SDL_INIT_VIDEO)){fprintf(stderr,"%s\n",SDL_GetError());return 1;}
-    // The desktop scale is known once the window exists: size it before showing it.
-    SDL_Window* window=SDL_CreateWindow("Arcanum Renaissance",900,620,SDL_WINDOW_HIGH_PIXEL_DENSITY|SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIDDEN);
-    if (!window) return 1;
-    if (check_scale) forced_scale = 2;
-    // 900 by 620 logical units. Use whole multiples of 45:31 on small desktops.
-    float scale = layout_scale = window_scale(window);
-    int full = (int)(20*scale);
-    SDL_Rect area = window_area(window);
-    int units = check ? full : SDL_min(SDL_min(area.w/45,area.h/31),full);
-    if (units < full) {
-        fitted = (SDL_Point){45*units,31*units};
-        preferred = (SDL_FPoint){900,620};
+    int w, h;
+    if (!SDL_GetWindowSize(window, &w, &h)) return false;
+    float scale = window_scale(window);
+    w = (int)(w / scale + .5f);
+    h = (int)(h / scale + .5f);
+    int width = SDL_max(900, SDL_min(w, (h * 45 + 15) / 31));
+    int height = (width * 31 + 22) / 45;
+    if (!SDL_SetRenderLogicalPresentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX)) return false;
+    SDL_FRect place;
+    if (!SDL_GetRenderLogicalPresentationRect(renderer, &place) || place.w <= 0) return false;
+    float pixels = place.w / width;
+    bool bars = place.x >= 1;
+    grid = (SDL_FPoint){(SDL_ceilf(place.x) - place.x) / pixels, (SDL_ceilf(place.y) - place.y) / pixels};
+    if (canvas_w == width && canvas_h == height && density == pixels && apart == bars) return true;
+    if (density != pixels) {
+        forget_glyphs();
+        forget_pieces();
     }
-    if (units != 20) {
-        if (!SDL_SetWindowSize(window,45*units,31*units)) SDL_Log("Window size: %s",SDL_GetError());
-        if (!check) SDL_SetWindowPosition(window,area.x+(area.w-45*units)/2,area.y+(area.h-31*units)/2);
+    stage_due = front || back ? SDL_GetTicks() + 150 : 0;
+    stage_ready = false;
+    canvas_w = width;
+    canvas_h = height;
+    apart = bars;
+    density = pixels;
+    set_stage();
+    arrange();
+    return true;
+}
+
+static SDL_Rect window_area(SDL_Window* window)
+{
+    SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    SDL_Rect work;
+    if (!SDL_GetDisplayUsableBounds(display, &work) && !SDL_GetDisplayBounds(display, &work))
+        work = (SDL_Rect){0, 0, 1000, 760};
+    int top, left, bottom, right;
+    SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
+    return launcher_client_area(work, top, left, bottom, right);
+}
+
+/* The size that was asked for is remembered only while there is no room for it. A size that the
+ * player chooses on the smaller display replaces it with the next move. */
+static float layout_scale = 1;
+static SDL_Point shrunk;
+static SDL_FPoint preferred;
+static void follow_display_scale(SDL_Window* window, SDL_Rect area)
+{
+    float scale = window_scale(window);
+    SDL_Rect current = {0};
+    if (!SDL_GetWindowSize(window, &current.w, &current.h)) return;
+    if (current.w != shrunk.x || current.h != shrunk.y) {
+        if (scale == layout_scale && current.w <= area.w && current.h <= area.h) return;
+        preferred = (SDL_FPoint){current.w / layout_scale, current.h / layout_scale};
     }
-    const float ratio = 45.f/31.f;
-    if (!SDL_SetWindowAspectRatio(window,ratio,ratio)) SDL_Log("Window aspect: %s",SDL_GetError());
-    int minimum = SDL_min(units,(int)(14*scale));
-    SDL_SetWindowMinimumSize(window,45*minimum,31*minimum);
-    renderer = SDL_CreateRenderer(window,NULL);
-    if (!renderer || !update_layout(window)) return 1;
-    if (!check) SDL_ShowWindow(window);
-    // SDL opens UTF-8 paths on Windows, including non-ASCII installation folders.
-    size_t bytes;
-    unsigned char* png = SDL_LoadFile(argv[2], &bytes);
-    if (!png || bytes > SDL_MAX_SINT32) return 1;
-    int w,h,channels;
-    unsigned char* image=stbi_load_from_memory(png,(int)bytes,&w,&h,&channels,4);
+    bool placed = SDL_GetWindowPosition(window, &current.x, &current.y);
+    SDL_Point wanted = {(int)(preferred.x * scale + .5f), (int)(preferred.y * scale + .5f)};
+    SDL_Rect next = launcher_fit_window(current, wanted, area);
+    int minimum = SDL_min(next.w / 45, (int)(SMALLEST * scale));
+    if (!SDL_SetWindowMinimumSize(window, 45 * minimum, 31 * minimum) || !SDL_SetWindowSize(window, next.w, next.h)) {
+        SDL_Log("Window scale: %s", SDL_GetError());
+        return;
+    }
+    shrunk = next.w != wanted.x || next.h != wanted.y ? (SDL_Point){next.w, next.h} : (SDL_Point){0};
+    layout_scale = scale;
+    if (placed) SDL_SetWindowPosition(window, next.x, next.y);
+}
+
+/* While the window changes its size, the last picture of the board is stretched. */
+static void update_stage(bool now)
+{
+    if (stage_ready || (!now && stage_due > SDL_GetTicks())) return;
+    build_stage();
+    stage_ready = true;
+}
+
+/* The pictures of the game's menu lie beside its font. */
+static const char* beside(const char* font, const char* name)
+{
+    static char path[4096];
+    const char *slash = strrchr(font, '/'), *other = strrchr(font, '\\');
+    if (!slash || (other && other > slash)) slash = other;
+    int length = slash ? (int)(slash + 1 - font) : 0;
+    return snprintf(path, sizeof(path), "%.*s%s", length, font, name) < (int)sizeof(path) ? path : "";
+}
+
+static Picture load_picture(const char* font, const char* name)
+{
+    Picture p = {0};
+    size_t size;
+    unsigned char* png = SDL_LoadFile(beside(font, name), &size); // SDL opens UTF-8 paths on Windows.
+    if (png) p = read_picture(png, size);
     SDL_free(png);
-    if (!image) return 1;
-    SDL_Surface* surface=SDL_CreateSurfaceFrom(w,h,SDL_PIXELFORMAT_RGBA32,image,w*4);background=SDL_CreateTextureFromSurface(renderer,surface);SDL_DestroySurface(surface);stbi_image_free(image);
-    for (int i = 0; i < LINK_COUNT; ++i) {
-        links[i].icon = load_icon(links[i].png, *links[i].size);
-        if (check && !links[i].icon) return 1;
-    }
-    size_t size;font_data=SDL_LoadFile(argv[3],&size);if(!font_data)return 1;
-    stbtt_fontinfo info;
-    if (!stbtt_InitFont(&info, font_data, 0)) { SDL_free(font_data); return 1; }
-    for (int i = 0; i < CYRILLIC_COUNT; i++) cyrillic_present[i] = stbtt_FindGlyphIndex(&info, CYRILLIC_FIRST + i) != 0;
-    // Append Latin Extended-A to the existing atlas, keeping the Latin-1 glyphs in place.
-    if (latin_extended_widths_fit(&info)) {
-        font = font_atlas(font_data, LATIN_FIRST, LATIN_COUNT + LATIN_EXT_COUNT, glyphs);
-    }
-    if (font) {
-        for (int i = 0; i < LATIN_EXT_COUNT; i++) {
-            latin_extended_present[i] = stbtt_FindGlyphIndex(&info, LATIN_EXT_FIRST + i) != 0;
+    if (!p.rgba) SDL_Log("Launcher picture unavailable: %s", name);
+    return p;
+}
+
+/* Each of them can be missing: the window still opens, only plainer. */
+static void load_pictures(const char* font)
+{
+    scene = load_picture(font, "menu-scene.png");
+    lamp = load_picture(font, "menu-lamp.png");
+    orb = load_picture(font, "menu-orb.png");
+    board = load_picture(font, "menu-board-wide.png");
+    logo = load_picture(font, "menu-logo.png");
+    plaques = load_picture(font, "menu-plaques.png");
+    signs = read_picture(modern_signs_png, modern_signs_png_size);
+    measure(&scene, SCENE_WHOLE_W, SCENE_WHOLE_H);
+    measure(&lamp, SCENE_WHOLE_W, SCENE_WHOLE_H);
+    measure(&orb, SCENE_WHOLE_W, SCENE_WHOLE_H);
+    measure(&board, BOARD_W, BOARD_H);
+    measure(&plaques, PLAQUE_W, PLAQUE_WHOLE_H);
+}
+
+/* The whole screen belongs to the launcher on a Steam Deck in game mode. */
+static bool game_mode(void)
+{
+    const char* desktop = SDL_getenv("XDG_CURRENT_DESKTOP");
+    return (desktop && !SDL_strcasecmp(desktop, "gamescope")) || SDL_getenv("GAMESCOPE_WAYLAND_DISPLAY") || SDL_getenv("SteamGamepadUI");
+}
+
+static int first_size(SDL_Rect area, float scale)
+{
+    int units = SDL_min(area.w / 45, area.h / 31), comfortable = (int)(COMFORTABLE * scale);
+    return units >= comfortable && !game_mode() ? comfortable : SDL_min(units, (int)(SMALL * scale));
+}
+
+// False when the window closes, or cannot be drawn any more.
+static bool handle_events(const char* path, SDL_Window* window)
+{
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        bool moved = event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED;
+        if (moved && !forced_scale) follow_display_scale(window, window_area(window));
+        if (moved || event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+            if (!update_layout(window)) return false;
+            continue;
         }
-    } else {
-        font = font_atlas(font_data, LATIN_FIRST, LATIN_COUNT, glyphs);
+        if (event.type == SDL_EVENT_RENDER_DEVICE_RESET) {
+            // The video driver forgot every picture.
+            SDL_DestroyTexture(atlas);
+            atlas = NULL;
+            forget_glyphs();
+            forget_pieces();
+            forget_stage();
+            stage_ready = false;
+            continue;
+        }
+        SDL_ConvertEventToRenderCoordinates(renderer, &event);
+        if (!pad_event(&event, path, window) && !window_event(&event, path)) return false;
     }
-    cyrillic_font = font_atlas(font_data, CYRILLIC_FIRST, CYRILLIC_COUNT, cyrillic_glyphs);
-    if (!font) return 1;
-    // A missing second texture must not prevent use of the original Latin atlas.
-    if (!cyrillic_font) SDL_Log("Launcher Cyrillic atlas unavailable; using fallback glyphs");
+    return true;
+}
+
+#include "check.h"
+
+int main(int argc, char** argv)
+{
+    bool check = argc > 5 && !strcmp(argv[4], "--check");
+    // Without a window: the game or another launcher is open.
+    if (argc == 3 && !strcmp(argv[1], "--message"))
+        return SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Arcanum Renaissance", argv[2], NULL) ? 0 : 1;
+    if (argc != 4 && !check) return 2;
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        fprintf(stderr, "%s\n", SDL_GetError());
+        return 1;
+    }
+    // The desktop scale is known once the window exists: it gets its size before it is shown.
+    SDL_Window* window = SDL_CreateWindow("Arcanum Renaissance", 45 * SMALL, 31 * SMALL,
+        SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
+    if (!window) return 1;
+    if (check) forced_scale = 1;
+    layout_scale = window_scale(window);
+    SDL_Rect area = window_area(window);
+    // Whole multiples of 45:31, from 900 by 620 logical units.
+    int units = check ? SMALL : first_size(area, layout_scale);
+    if (units < (int)(SMALL * layout_scale)) {
+        shrunk = (SDL_Point){45 * units, 31 * units};
+        preferred = (SDL_FPoint){45 * SMALL, 31 * SMALL};
+    }
+    if (units != SMALL) {
+        if (!SDL_SetWindowSize(window, 45 * units, 31 * units)) SDL_Log("Window size: %s", SDL_GetError());
+        SDL_SetWindowPosition(window, area.x + (area.w - 45 * units) / 2, area.y + (area.h - 31 * units) / 2);
+    }
+    const float ratio = 45.f / 31.f;
+    if (!SDL_SetWindowAspectRatio(window, ratio, ratio)) SDL_Log("Window aspect: %s", SDL_GetError());
+    int minimum = SDL_min(units, (int)(SMALLEST * layout_scale));
+    SDL_SetWindowMinimumSize(window, 45 * minimum, 31 * minimum);
+    renderer = SDL_CreateRenderer(window, NULL);
+    if (!renderer) return 1;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    const char* driver = SDL_GetRendererName(renderer);
+    still = check || (driver && !strcmp(driver, SDL_SOFTWARE_RENDERER));
+    load_face(BOOK, argv[3]);
+    if (!faces[BOOK].bytes) return 1;
+    load_face(HEADING, beside(argv[3], "Heading.ttf"));
+    load_pictures(argv[3]);
+    if (check && !signs.rgba) return 1;
+    if (!update_layout(window)) return 1;
+    if (!check) SDL_ShowWindow(window);
     /* The launcher suggests a movie size for this screen. */
     const SDL_DisplayMode* mode = check ? NULL : SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window));
     if (mode) {
@@ -1151,141 +1974,29 @@ int main(int argc,char** argv)
         fflush(stdout);
     }
     SDL_StartTextInput(window);
-    if (check_feedback) {
-        /* Drive the same tab, text and submit handling as the interactive form. */
-        focus_item = MESSAGE;
-        SDL_Event events[] = {
-            { .text = { .type = SDL_EVENT_TEXT_INPUT, .text = "Test: café" } },
-            { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_RETURN } },
-            { .text = { .type = SDL_EVENT_TEXT_INPUT, .text = "Line two" } },
-            { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_TAB } },
-            { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_TAB } },
-            { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_RETURN } },
-            { .button = { .type = SDL_EVENT_MOUSE_BUTTON_UP, .button = SDL_BUTTON_LEFT, .x = 480, .y = 440 } },
-            { .text = { .type = SDL_EVENT_TEXT_INPUT, .text = "me+test@example.orgé" } },
-            { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_BACKSPACE } },
-            { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_RETURN } },
-            { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_TAB } },
-            { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_RETURN } },
-            { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_RETURN, .repeat = true } },
-        };
-        for (size_t i = 0; i < SDL_arraysize(events); i++) {
-            if (!SDL_PushEvent(&events[i])) return 1;
-        }
-    }
-    bool running=true;while(running){read_state(state_path);SDL_Event event;
-        if (check_links) {
-            focus_item = 1;
-            for (int i = 0; i < LINK_COUNT; ++i) {
-                SDL_Event events[] = {
-                    { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_TAB } },
-                    { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_RETURN } },
-                    { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_RETURN, .repeat = true } },
-                    { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_SPACE } },
-                    { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_SPACE, .repeat = true } },
-                };
-                for (size_t j = 0; j < SDL_arraysize(events); j++)
-                    if (!SDL_PushEvent(&events[j])) return 1;
-            }
-            SDL_Event key = { .key = { .type = SDL_EVENT_KEY_DOWN, .key = SDLK_TAB } };
-            if (!SDL_PushEvent(&key)) return 1;
-            key.key.key = SDLK_RETURN;
-            if (!SDL_PushEvent(&key)) return 1;
-            for (float x = 415; x <= 459; x += 44) {
-                SDL_Event click = { .button = { .type = SDL_EVENT_MOUSE_BUTTON_UP,
-                    .button = SDL_BUTTON_LEFT, .windowID = SDL_GetWindowID(window) } };
-                if (!SDL_RenderCoordinatesToWindow(renderer, x, 47, &click.button.x, &click.button.y)
-                    || !SDL_PushEvent(&click)) return 1;
+    if (check) return run_check(argc, argv, window);
+
+    do {
+        read_state(argv[1]);
+        if (state) {
+            keep_draft(false);
+            pad_tick();
+            update_stage(false);
+            draw();
+            SDL_RenderPresent(renderer);
+            watch_cards(window);
+            watch_mouse();
+            // The first picture does not wait for it, and without it the launcher works as well.
+            static bool asked;
+            if (!asked) {
+                asked = true;
+                pad_start();
             }
         }
-        if (check_resize && !probe_resize(window)) return 1;
-        if (check_scale && !probe_scale(window)) return 1;
-        if (check_status && !probe_status(argv[1])) return 1;
-        if(fit) {
-            // Route a hidden-window synthetic click through the real hit test.
-            SDL_Event click={.type=SDL_EVENT_MOUSE_BUTTON_UP};
-            click.button.button=SDL_BUTTON_LEFT;click.button.windowID=SDL_GetWindowID(window);
-            if(!feedback_tab || !SDL_RenderCoordinatesToWindow(renderer,
-                privacy_button.x+privacy_button.w/2,privacy_button.y+privacy_button.h/2,
-                &click.button.x,&click.button.y) || !SDL_PushEvent(&click)) return 1;
-        }
-        while(SDL_PollEvent(&event)){
-            if (!check && (event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED))
-                follow_display_scale(window,window_area(window));
-            if (event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED
-                || event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) {
-                if (!update_layout(window)) return 1;
-                continue;
-            }
-            SDL_ConvertEventToRenderCoordinates(renderer,&event);
-            if(note_event(&event) || language_event(&event) || feedback_event(&event)) continue;
-            if(event.type==SDL_EVENT_QUIT){if(closable){action("quit");running=false;}}
-            else if(event.type==SDL_EVENT_MOUSE_WHEEL){scroll_line-=(int)(event.wheel.y*3);if(scroll_line<0)scroll_line=0;}
-            else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
-                float x = event.button.x, y = event.button.y;
-                int item = -1;
-                if (inside(play_button,x,y) && playable) action("play");
-                else if (inside(offer ? install_button : auto_button,x,y)) action("auto");
-                else if (inside(language_button,x,y)) activate_language();
-                else if (inside(news_tab,x,y)) item=3;
-                else if (inside(feedback_tab_button,x,y)) item=4;
-                else if (packs_tab) {
-                    for (int i=0; i<5; i++) if (inside(pack_buttons[i],x,y)) item=5+i;
-                } else if (!feedback_tab && inside(releases_button,x,y)) item=5;
-                else if (feedback_tab) {
-                    if (inside(feedback_field,x,y)) item=MESSAGE;
-                    else if (inside(email_field,x,y)) item=EMAIL;
-                    else if (inside(send_button,x,y)) item=SEND;
-                    else if (inside(privacy_button,x,y)) item=PRIVACY;
-                    else if (inside(github_button,x,y)) item=GITHUB;
-                }
-                for (int i = 0; i < LINK_COUNT; ++i)
-                    if (links[i].icon && inside(links[i].button,x,y)) item = FIRST_LINK + i;
-                if (item>=0) {
-                    focus_item=item;
-                    if(!fit)community_action(item,state_path,window);
-                }
-            }
-            else if(event.type==SDL_EVENT_KEY_DOWN){
-                if ((focus_item >= FIRST_LINK || (feedback_tab && focus_item == SEND)) && event.key.repeat &&
-                    (event.key.key == SDLK_RETURN || event.key.key == SDLK_SPACE)) continue;
-                switch (event.key.key) {
-                case SDLK_ESCAPE:
-                    if (closable) { action("quit"); running=false; }
-                    break;
-                case SDLK_TAB:
-                    if (focus_item == 1 || focus_item >= FIRST_LINK) {
-                        int next = focus_item == 1 ? 0 : focus_item - FIRST_LINK + 1;
-                        while (next < LINK_COUNT && !links[next].icon) ++next;
-                        focus_item = next < LINK_COUNT ? FIRST_LINK + next : 2;
-                    } else focus_item = (focus_item+1) % (packs_tab ? 10 : feedback_tab ? FEEDBACK_COUNT : 6);
-                    break;
-                case SDLK_RETURN:
-                case SDLK_SPACE:
-                    if (focus_item == 0) { if (playable) action("play"); }
-                    else if (focus_item == 1) action("auto");
-                    else community_action(focus_item, argv[1], window);
-                    break;
-                case SDLK_DOWN: scroll_line++; break;
-                case SDLK_UP: if (scroll_line > 0) scroll_line--; break;
-                case SDLK_PAGEDOWN: scroll_line += note_rows; break;
-                case SDLK_PAGEUP: scroll_line = SDL_max(0, scroll_line - note_rows); break;
-                }
-            }
-        }
-        draw();
-        if(check) {
-            if((check_resize && scroll_line != note_scroll_max) || !status_text || !notes || (fit && focus_item!=PRIVACY) || !report_render(fit, check_picker_layout)
-                || (check_picker && !probe_picker_input())) return 1;
-            if(sequence && next_state<argc) state_path=argv[next_state++];
-            else running=false;
-        }
-        SDL_RenderPresent(renderer);SDL_Delay(33);
-    }
-    for (int i = 0; i < LINK_COUNT; ++i)
-        if (links[i].icon) SDL_DestroyTexture(links[i].icon);
-    SDL_free(note_styles);
-    japanese_clear();
-    SDL_free(font_data);
-    SDL_DestroyTexture(cyrillic_font);SDL_DestroyTexture(font);SDL_DestroyTexture(background);SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);SDL_Quit();return 0;
+        SDL_Delay(33);
+    } while (handle_events(argv[1], window));
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
 }

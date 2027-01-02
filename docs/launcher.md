@@ -8,27 +8,110 @@ check; it is a routing convention, not authentication.
 
 The window supports English, French and Spanish. Release notes come from the release provider and retain their original language. By default, the launcher waits
 for **Play** so you can read the notes. Check **Launch the game automatically**
-to start the game after the countdown. The launcher remembers your choice for
+to start the game after a countdown, which the **Play** button shows. The launcher remembers your choice for
 this installation. Each metadata check has a six-second timeout. The game has no separate update notification.
 
-The News tab shows the five latest stable releases, grouped by version.
-Drag a window edge or corner to enlarge the launcher at its original 45:31
-aspect ratio. The panel fits more text across and shows more lines without
-enlarging the font.
+The window is the wide board of the game's menu: **Play** and **Game language** above, then
+what the launcher is doing, and three tabs. A progress bar appears only while something
+is being downloaded or installed.
+
+- **News** shows the five latest stable releases, grouped by version. The launcher always opens it.
+- **Improvements** has a card for the HD files and one for UAP or its Hotfixes. A red
+  number on the tab counts the cards that ask something. The tab opens by itself only for an
+  installation or a failure, and not while you write a feedback. Both cards ask at the same
+  time, in any order.
+- **Feedbacks** is described below.
+
+On a large screen the window opens at 1170 × 806 instead of 900 × 620, except in the game
+mode of a Steam Deck, where it fills the screen. Drag a window edge or corner to enlarge
+it at its original 45:31 aspect ratio. The panel fits more text across and shows more
+lines without enlarging the font.
 The launcher follows each display's scale setting and shrinks to fit the
 available desktop when you move it to a smaller screen.
 Scroll with the wheel, arrow keys, Page Up, Page Down or the scrollbar.
 The launcher formats Markdown headings, lists, emphasis, strikethrough and code.
-Links show their destination as text. No external images or HTML are loaded.
-The notes remain available offline after loading once. Use the link below the notes to open the release history.
+Links show their destination as text. A click or a tap on one that begins with `https://` opens
+it in the browser, unless the press was pulled away or the text has moved. Other addresses stay
+text. The keyboard and the controller do not reach these links. No external images or HTML are loaded.
+The notes remain available offline after loading once. Use the link above the notes to open the release history.
+
+## The controller
+
+Everything works with a controller, as well as with the mouse, the keyboard and a touch
+screen. Its letters appear beside the keys with the first press, or at once in the game mode
+of a Steam Deck, and go away when it is unplugged.
+
+- **The cross or the left stick** moves the ring, **A** presses what is in it. The first press
+  only shows the ring, except that **A** starts the game where **Play** has it.
+- **Y** opens and closes the list of languages, **X** cancels the download of a language or
+  presses **Try again**, **LB** and **RB** turn the pages, the right stick scrolls.
+- **B** closes the list, a question in it or the privacy text. It never closes the launcher.
+- While **Play** is grey, the ring waits on **Try again**, the language or the open page, and
+  goes back to **Play** once that works again, unless you have moved it. After **Install** or
+  **Try again** it stays there as long as another card asks, since **Play** would refuse that.
+- **X** does nothing for half a second after its meaning has changed, so a second press of
+  **Cancel** does not become **Try again**.
+- With several controllers, the first one that was connected works, as in the game.
+- A button that is held when the window opens or comes back is no press. Controllers with
+  the layout of Nintendo press with their own **A**.
+
+The launcher closes its window, and with it the controller, before the game starts.
+
+## Answers to the improvements
+
+- **Install** on a card installs that one. The other card keeps its question.
+- **Play** starts the game and means "not now" for each card that was on the screen for at
+  least a second. Nothing asks for them again, and they stay in **Improvements** with their
+  **Install** key. A card that was not seen was not refused: its number stays, also at the
+  next start. Closing the launcher is no refusal.
+- No question holds the game. **Play** starts it from every tab, also during the update check,
+  and what would have been asked after that waits for the next start.
+- While the card of the patch asks, a line below **Play** says on the other tabs that the patch
+  is best installed before a new campaign. It gives way to the line about the language if both do
+  not fit. It holds nothing and is not a key.
+- With **Launch the game automatically**, the countdown runs while the tab has its number, and
+  its end refuses nothing. The game does not start by itself while an improvement is being
+  installed, or while **Improvements** or **Feedbacks** is open.
+- One job runs at a time. The patch and the languages come first: HD files that are being
+  downloaded pause, go on by themselves afterwards, and keep what they have received.
+- A card that cannot be installed says why: the edition of the game is not known to the
+  patch, the patch in the game folder is not UAP 2.0.2 or was changed, macOS is too old,
+  the drive is not safe for HD files, or their list could not be loaded. In the last case,
+  open the tab again to retry.
+
+## A language with the patch
+
+The language packs need UAP 2.0.2 with Hotfixes 1.2.0. Before the patch is installed, its card
+offers the language of the system together with it. **News** and the card say so below **Play**
+in that language:
+
+- **Install + Русский** installs the patch, then the language. **Patch only** installs the
+  patch and is remembered as `declined-ru` in `modern-ui/language-packs`, where
+  `declined-fr` already keeps the answer to the question about French. A choice in the list
+  of languages is an answer to that question, too, and while it downloads, the card of French
+  has no **Install**. **Play** refuses the
+  card as before, and says nothing about the language.
+- It is offered only for the English edition, if the pack will fit this version of Renaissance
+  once the patch is there, and if the player has not chosen a game language, English included.
+  With an `Arcanum5.dat` in the game folder no language is offered.
+- In the list, such a language is marked **Needs UAP 2.0.2** or **Needs Hotfixes 1.2.0**.
+  Choosing it opens the card with that language. If no patch can be installed, the reason is
+  shown instead. Packs can also be updated, removed and imported while the question is
+  open. A window of an older version has the page **Manage languages…** for that.
+- If the patch fails, the language is not tried. If the language fails or is cancelled, the
+  patch stays, and the language can be chosen again in the list.
+
+A launcher and a window of different versions, as in the middle of an update, ask one
+question at a time, and the game does not start by itself until it is answered.
 
 ## UAP and Hotfix preparation
 
 Before starting the game, the launcher checks for an optional UAP 2.0.2 Base +
-Race Mod installation or UAP Hotfixes 1.2.0. Offers require an explicit choice;
-automatic game startup pauses while an offer is shown. Skipping a Renaissance
+Race Mod installation or UAP Hotfixes 1.2.0. Nothing is installed without an explicit choice,
+and an offer does not hold the game. Skipping a Renaissance
 update does not skip this check. Closing an unanswered offer does not remember
-a refusal. A failed preparation leaves manual game startup available.
+a refusal. A failed preparation leaves manual game startup available. When you open
+**Improvements**, the launcher also finds out what was refused before or is installed already.
 
 The bundled UAP helper detects the game edition and preserves existing choices.
 It downloads the UAP installer and the Hotfixes ZIP from the Renaissance CDN.
@@ -47,21 +130,20 @@ starts and loads these overlays. HD map preparation remains in the game.
 
 ## HD download offer
 
-After the update, UAP and language checks, the launcher asks once whether to improve the
-graphics. It shows what is included, the download size and the free space. **Advanced**, in
-place of the language button, chooses the movie size or no movies. The pictures are never
-separate choices.
+After the update check, beside the question about UAP, the launcher asks once whether to
+improve the graphics. Its card shows what is included, the download size and the free space,
+and a key for each movie size and for no movies. The pictures are never separate choices.
 
 - **Install** starts `ArcanumModern/hd/hd-media-helper`, the same helper as in the game. The
   bar shows its progress. **Play** stops it, and the game continues the download.
-- **Continue without installing** is remembered as `SkipHdOffer=1` in `modern-ui/settings.ini`.
-  The download stays available in the game under **Options > Graphics**. The button does
-  not react in the first second, because **Play** was in its place.
-- Closing the launcher is no answer.
+- A refusal is remembered as `SkipHdOffer=1` in `modern-ui/settings.ini`. The download stays
+  available on the card and in the game under **Options > Graphics**.
 - A failure shows its reason and leaves the game playable. What was received is kept, and
   the game continues with it. A drive that HD files cannot be installed on safely is
-  remembered like a refusal.
-- Movies that do not fit are left out, and the pictures are installed.
+  remembered in `modern-ui/hd-unsafe-drive` with the folder of the game, so that the card
+  offers them again when the game has moved.
+- Movies that do not fit are left out, and the pictures are installed. The free space is
+  read again before the download starts.
 
 The launcher asks only if no HD file is installed or agreed to, the source answers
 within ten seconds, **Replacement media** is not **Originals only**, and the display
@@ -70,6 +152,19 @@ larger screen or an interrupted download, is left to [the window in the game](hd
 Both share the agreement and settings, so the game does not ask again. A package
 without the helper offers nothing. The answer and the helper's exit code are in
 `ArcanumModern/launcher.log`.
+
+## Try again and an open game
+
+When the update check, the update, the patch or the HD files have failed, **Try again** beside
+the lines below **Play** repeats exactly that, once the question about the patch or about French has its answer. No second job begins beside another one, and the key is not there when
+it would end the same way. The patch comes without another question, with the language that was
+chosen for it. An update first lets the HD files pause; what they have received is kept. The
+update itself is downloaded from the beginning.
+
+**Play** while the game is open keeps the launcher and says so. It refuses no card and stops no
+download. The launcher sees by itself that the game was closed. Then **Play** works again, and
+nothing starts without it. Starting the launcher over the game or over another launcher shows a short message, or
+writes to `ArcanumModern/launcher.log` that it could not be shown.
 
 ## Update boundaries
 
@@ -90,7 +185,7 @@ After a successful update, the launcher restarts automatically and resumes
 game preparation without repeating the game update check. Turning off automatic
 game startup keeps the new launcher open until you choose **Play**.
 
-After checking or updating the game, the launcher checks the catalogue for a
+After the question about UAP, the launcher checks the catalogue for a
 newer compatible version of your selected language pack. It verifies and
 installs the update before starting the game. If the download or verification
 fails, the installed files remain available. **Play without updating** skips
@@ -132,9 +227,11 @@ an HTTPS relay and Amazon SES. Enter an email address if you would like a reply.
 Leave it blank to send only the message and launcher version. No save,
 diagnostic log or installation identifier is attached. The launcher
 pauses automatic game startup while this tab is open. An unsuccessful send keeps
-both fields available for another attempt. Drafts are not saved when the launcher
-closes. The Privacy button explains what is sent, and the GitHub button opens
-the project repository.
+both fields available for another attempt. A message that is not sent is kept in
+`modern-ui/feedback-draft.txt` and is there the next time. The file holds the text only, never
+the email address, and is deleted once the message is sent or emptied. The Privacy button
+explains in the place of the message what is sent and what stays on the computer, and a second press brings the message
+back. The GitHub button opens the project repository.
 
 The recipient address and AWS credentials are not distributed in the launcher.
 The service configuration lives in `tools/community-service/`; its deployment
@@ -145,12 +242,21 @@ are collected by this feature.
 
 `tools/build-launcher.py --target windows|linux|macos --output PATH` uses Rust 1.85+
 and the shared Cargo lockfile. All three desktop packages include the
-`renaissance-launcher-ui` CMake target linked with SDL, the launcher background
-and the Book font. All platforms package the renderer as
+`renaissance-launcher-ui` CMake target linked with SDL. It draws with the Book and Heading
+fonts and the pictures of the menu in `game/modern-ui`. It needs `Book.ttf`; without
+one of the others it opens plainer. The launcher background is only for the windows of older launchers. All platforms package the renderer as
 `ArcanumModern/launcher/renaissance-launcher-ui` for compatibility with older
 updaters. Windows adds `.exe` to the temporary copy it runs. The Rust launcher handles updates,
 preferences and game startup. The SDL child process only handles presentation
 and input. Players need no separate SDL installation.
+
+The two programs talk through private files in a temporary directory and the output of
+the window. `state.txt` has the format of the first SDL launcher, so that during an update
+one of the two can still be older. What is newer is in `state.txt.window`: a name and its
+values on each line. It begins with the checksum of the `state.txt` it belongs to.
+`tools/launcher/src/window.rs` writes it, and `read_extra()` in
+`tools/launcher-ui/main.c` reads it. `tools/launcher-ui/export-signs.py` rebuilds the
+brass signs of the website, Discord and GitHub.
 
 Run `cargo test --locked -p renaissance-launcher` at the repository root. Tests cover verified downloads, corrupt
 archives, personal-file preservation, rollback, interrupted recovery and Unix
@@ -162,7 +268,7 @@ the bootstrap. Set `RENAISSANCE_ENGINE_BINARY` for the Windows engine redirect
 test. These tests use disposable fixtures.
 
 `tests/test_launcher_ui.py PATH_TO_RENDERER` exercises the SDL interface in the supported
-languages without a desktop. Release jobs run the launcher tests on their native
+languages without a desktop. `tools/launcher-ui/check.h` lists the steps that it can send. Release jobs run the launcher tests on their native
 platforms, validate archive contents and permissions, and retain the installer
 tests for shortcuts and uninstall behavior. macOS packaging signs the launcher,
 renderer, engine and application bundle with ad-hoc signatures, then verifies
