@@ -5,10 +5,16 @@
 /* The target fills the window from edge to edge, so all of it begins a little above the former text. */
 static const float COMBAT_TARGET_RISE = 1.65f;
 
-/* Large letters have a quarter more room here and no more. */
+/* At a larger size of text every line is as large as it was in the former panel, whose four rows were 24 high. */
 static float combat_target_letters(float size)
 {
-    return size * SDL_clamp(text_scale / 100.0f, 1, 1.25f);
+    return text_scale > 100 ? fmaxf(size, fminf(30.2f, fonts[0].size)) : size;
+}
+
+/* The same for the places: 0 as drawn, 1 where the lines stand as far apart as large letters need. */
+static float combat_target_spread(void)
+{
+    return fminf(1, (combat_target_letters(19.3f) - 19.3f) / 10.9f);
 }
 
 /* One line that ends before the edge. Long ones get smaller letters, down to a size that can still be read. */
@@ -102,7 +108,7 @@ static void draw_combat_gauges(const ModernDetails* details, float x, float y, f
     for (int i = 0; i < details->bar_count; i++) {
         int kind = SDL_clamp(details->bar_kinds[i], 0, 2), line = details->bar_lines[i];
         if (line < 0 || line >= details->count) continue;
-        float left = below ? x : x + i * (each + 18), middle = below ? y + i * 22 : y;
+        float left = below ? x : x + i * (each + 18), middle = below ? y + i * (22 + 2 * combat_target_spread()) : y;
         bottom_hover_gauge((SDL_FRect) { left + .2f, middle - 4.5f, each - room - 7, 9 }, kind, fmaxf(0, fminf(1, details->bar_values[i] / 100.0f)), colors[kind]);
         const char* value = game_text(details->lines[line]);
         float wide = combat_scale_width(0, value, size), fit = fminf(1, room / fmaxf(1, wide));
@@ -145,7 +151,7 @@ static void draw_combat_painted(const ModernDetails* details, const char* reason
     const struct ModernHit* hit = &details->hit;
     SDL_FRect frame = combat_points_rect(); /* Explanations stand on it. */
     r.y -= COMBAT_TARGET_RISE;
-    float x = r.x, width = r.w, size = combat_target_letters(19.3f);
+    float x = r.x, width = r.w, size = combat_target_letters(19.3f), spread = combat_target_spread();
     int hovered = -2;
     if (hit->shown) {
         hovered = draw_combat_target(hit, r.x + 1, r.y + 1);
@@ -164,8 +170,8 @@ static void draw_combat_painted(const ModernDetails* details, const char* reason
     if (!reason) hover_description(details, "   ·   ", description, sizeof(description));
     const char* facts = game_text(description);
     if (reason || (details->bar_count && !strchr(facts, '\n') && button_text_bounds(0, facts).w * COMBAT_TEXT_LEAST <= width)) {
-        combat_target_line(game_text(details->title), x, r.y + 18, width, combat_target_letters(22.6f), GAME_CHOSEN);
-        combat_target_line(reason ? reason : facts, x, r.y + 38, width, size, reason ? GAME_BAD : GAME_QUIET);
+        combat_target_line(game_text(details->title), x, r.y + 18 - 1.5f * spread, width, combat_target_letters(22.6f), GAME_CHOSEN);
+        combat_target_line(reason ? reason : facts, x, r.y + 38 + 2 * spread, width, size, reason ? GAME_BAD : GAME_QUIET);
     } else {
         /* Items and long descriptions fill their rows and cycle, like everywhere else. */
         float row = details->bar_count ? 22 : r.h / 4, k = fminf(1, row / text_line_height()), sx, sy;
@@ -174,9 +180,9 @@ static void draw_combat_painted(const ModernDetails* details, const char* reason
         draw_panel_text(details, (SDL_FRect) { x / k, r.y / k, width / k, (details->bar_count ? 2 : 4) * row / k }, row / k);
         SDL_SetRenderScale(renderer, sx, sy);
     }
-    draw_combat_gauges(details, x, r.y + (hit->shown ? 52 : 57), width, !hit->shown);
+    draw_combat_gauges(details, x, r.y + (hit->shown ? 52 + 4.5f * spread : 57 + 6 * spread), width, !hit->shown);
     if (!hit->shown) return;
-    if (hit->aims) draw_combat_aims(hit, (SDL_FRect) { x, r.y + 66, width, 30 });
+    if (hit->aims) draw_combat_aims(hit, (SDL_FRect) { x, r.y + 66 + 2.5f * spread, width, 30 });
     if (hovered > -2) draw_hit_hint(hit, hovered, frame);
 }
 
@@ -185,10 +191,11 @@ static void draw_combat_painted_actor(int64_t actor, const char* status, bool re
 {
     r.y -= COMBAT_TARGET_RISE;
     SDL_FRect face = { r.x + 2.3f, r.y + 12, 52, 68 };
+    float spread = combat_target_spread();
     char name[1024];
     object_examine_display(actor, player_get_local_pc_obj(), name, sizeof(name));
     draw_combat_frame(face);
     tactical_portrait_framed(actor, face);
-    combat_target_line(game_text(name), r.x + 70, r.y + 42, r.w - 70, combat_target_letters(24.5f), GAME_CHOSEN);
-    combat_target_line(status, r.x + 70, r.y + 66, r.w - 70, combat_target_letters(21.2f), refused ? GAME_BAD : GAME_QUIET);
+    combat_target_line(game_text(name), r.x + 70, r.y + 42 - spread, r.w - 70, combat_target_letters(24.5f), GAME_CHOSEN);
+    combat_target_line(status, r.x + 70, r.y + 66 + spread, r.w - 70, combat_target_letters(21.2f), refused ? GAME_BAD : GAME_QUIET);
 }
