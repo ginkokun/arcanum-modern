@@ -189,12 +189,12 @@ static void draw_combat_count(float x, float y, int points, int maximum, bool mi
     if (fit > .55f) combat_scale_word(0, most, x, y, end - x + 1, 19 * fit, GAME_QUIET);
 }
 
-/* The price, and what is left. Long words get 64 units, as many as they ever had, and the price gives way to them. */
+/* The price, and what is left. Long words get 62 units, as many as they ever had, and the price gives way to them. */
 static void draw_combat_price(float x, float y, float end, const char* price, SDL_Color color, const char* left, SDL_Color rest)
 {
     float large = fmaxf(1, text_scale / 100.0f), figure = 24.5f * fminf(large, 1.42f), letters = 20 * large;
     float wide = combat_scale_width(2, price, figure), words = left ? combat_scale_width(0, left, letters) : 0, gap = 7;
-    if (words > 64) letters *= 64 / words, words = 64;
+    if (words > 62) letters *= 62 / words, words = 62;
     if (wide + gap + words > end - x) x -= 6, gap = 5;
     if (wide + gap + words > end - x) figure *= (end - x - gap - words) / wide;
     x += combat_scale_word(2, price, x, y, end - x, figure, color) + gap;
