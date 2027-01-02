@@ -68,8 +68,8 @@ static SDL_FRect button_text_bounds(int font_id,const char* text);
 static float scale=1;
 static void SDL_GetRenderScale(void* r,float* x,float* y){(void)r;*x=*y=scale;}
 static void SDL_SetRenderScale(void* r,float x,float y){(void)r;assert(x==y);scale=x;}
-/* None of these places is a window of the menu, where labels have their own rule. */
-static const bool drawing_menu_window=false;static const int button_scale=100;static int text_scale;
+/* None of these places is a window of the menu or of the game, where labels have their own rule. */
+static const bool drawing_menu_window=false,drawing_game_window=false;static const int button_scale=100;static int text_scale;
 static void text_draw(int f,const char* s,float x,float y,SDL_Color c)
 {
     x*=scale;y*=scale;

@@ -350,7 +350,7 @@ static void draw_bottom_bar_pieces(int64_t purse,int64_t owner,bool available,bo
     if(!ammo)return;
     snprintf(value,sizeof(value),"%d",item_ammo_quantity_get(owner,ammo_type));
     world_icon(250+ammo_type,combat?bottom_bar_rect(179,237,42,30):bottom_bar_rect(172,290,56,40));
-    world_number(0,value,combat?bottom_bar_rect(245,234,175,30):bottom_bar_rect(245,284,175,51),GAME_GOLD);
+    world_number(0,value,combat?bottom_bar_rect(245,232.5f,175,33):bottom_bar_rect(245,284,175,51),GAME_GOLD);
 }
 
 static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals)
