@@ -83,12 +83,14 @@ static int carried_out(int64_t actor,int kind,int route,int step_cost,int action
     if(action)acted=combat_consume_action_points(actor,action);
     return combat_action_points;
 }
+static ModernCombatPreview order;
 static CombatSpending told(int64_t actor,int kind,int points,int route,int step_cost,int action,int rested)
 {
     turn.obj=actor;fatigue=rested;combat_action_points=points;
     ModernCombatPreview p={.actor=actor,.kind=kind,.cost=route*step_cost+action,.step_cost=step_cost,
         .count=route?route+1:0,.reachable=true,.resources=true};
     p.affordable=combat_plan_affordable(actor,route,step_cost,action,&p.fatigue);
+    order=p;
     return combat_spending(&p,false);
 }
 static void is(CombatSpending s,int left,int taken,int missing,int steps,bool none)
@@ -101,11 +103,15 @@ int main(void)
     int checked=0;
     for(int64_t actor=HERO;actor<=COMPANION;actor++)for(flags=0;flags<4;flags++)for(unsigned r=0;r<sizeof(rests)/sizeof(*rests);r++)
     for(int kind=0;kind<4;kind++)for(int step_cost=1;step_cost<3;step_cost++)
-    for(int points=0;points<=21;points++)for(int route=0;route<=14;route++)for(int action=kind?1:0;action<=(kind?9:0);action++) {
+    for(int points=0;points<=41;points++)for(int route=0;route<=24;route++)for(int action=kind?1:0;action<=(kind?9:0);action++) {
         /* A spell is cast from where one stands; who is exhausted cannot run, and who runs until then is not foretold. */
         if((!route && !action) || (kind==2 && route))continue;
         if(step_cost==1 && route && rests[r]<=route/combat_run_fatigue_interval(actor))continue;
         CombatSpending s=told(actor,kind,points,route,step_cost,action,rests[r]);
+        assert(s.none==(!order.affordable && (kind==1 || kind==2)));
+        /* An order refused for another reason spends nothing. */
+        CombatSpending refused=combat_spending(&order,true);
+        assert(refused.left==points && !refused.taken && !refused.missing && !refused.steps && refused.none);
         int left=carried_out(actor,kind,route,step_cost,action);
         if(s.left!=left || s.steps!=walked)fprintf(stderr,"actor %d kind %d fatigue %d: %d points, %d tiles of %d and %d: told %d left after %d tiles, was %d after %d\n",
             (int)actor,kind,rests[r],points,route,step_cost,action,s.left,s.steps,left,walked);

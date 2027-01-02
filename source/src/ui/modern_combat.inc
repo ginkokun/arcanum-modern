@@ -415,7 +415,9 @@ typedef struct CombatSpending {
 /* An attack or a spell that cannot be paid is refused as a whole. A walk, and the way to a thing, is
  * paid tile by tile, and who cannot pay for the next tile stops and keeps the rest. Who has reached
  * the thing and cannot pay for it loses what was left. Whether fatigue pays for one tile more is
- * asked of the engine: it does so for the player's own character only, and only for the last point. */
+ * asked of the engine: it does so for the player's own character only, and only for the last point.
+ * Not foretold, because the price of the order leaves it out: a thrown grenade, which the engine
+ * charges otherwise, getting up first, and running until one is exhausted. */
 static CombatSpending combat_spending(const ModernCombatPreview* p,bool refused)
 {
     int points=combat_action_points_get(),route=SDL_max(0,p->count-1);
