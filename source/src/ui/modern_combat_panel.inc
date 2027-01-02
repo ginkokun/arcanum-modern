@@ -10,6 +10,7 @@ static SDL_FRect combat_points_rect(void)
     if(!tactical_active() || hud_hidden)return (SDL_FRect){0};
     return (SDL_FRect){(canvas_w-640)/2,bottom_bar_rect(0,0,0,0).y-37,640,38};
 }
+static bool combat_keys_region(float x,float y);
 static SDL_FRect combat_end_turn_rect(void)
 {
     SDL_FRect r=combat_points_rect();
@@ -17,6 +18,7 @@ static SDL_FRect combat_end_turn_rect(void)
 }
 static bool combat_points_region(float x,float y)
 {
+    if(world_sheet)return combat_keys_region(x,y);
     SDL_FRect end=combat_end_turn_rect();
     return combat_points_rect().w>0 && (inside(combat_points_rect(),x,y)
         || inside((SDL_FRect){end.x-3,end.y-3,end.w+6,end.h+6},x,y));
@@ -105,6 +107,7 @@ static void draw_combat_cells(SDL_FRect r,int points,int maximum,int cost,bool r
     }
 }
 
+static void draw_combat_row(int64_t actor,bool ready);
 static void draw_combat_points(int64_t actor,bool ready)
 {
     SDL_FRect r=combat_points_rect();
@@ -336,14 +339,17 @@ static const char* combat_refusal_shown(int64_t actor)
 
 static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect content)
 {
-    SDL_FRect info={content.x,content.y+2,content.w-50,content.h-4};
+    SDL_FRect info={content.x,content.y+2,content.w-(world_sheet?0:50),content.h-4}; /* the painted keys lie above the panel */
     const ModernDetails* details=combat_panel_details();
     int64_t subject=modern_combat_subject();if(!subject)subject=hover_hold.object;
     const char* reason=combat_quoted(actor) && (!details || !subject || tactical_preview.target==subject)?combat_reason():NULL;
     if(!reason)reason=combat_refusal_shown(actor);
     hit_hint_visible=false;
-    draw_combat_points(actor,ready);
-    draw_combat_toggles(content);
+    if(world_sheet)draw_combat_row(actor,ready);
+    else {
+        draw_combat_points(actor,ready);
+        draw_combat_toggles(content);
+    }
     if(details) {
         draw_combat_subject(details,reason,info);
         hover_panel_drawn(info,details->hit.shown);

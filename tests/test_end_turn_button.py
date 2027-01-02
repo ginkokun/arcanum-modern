@@ -42,6 +42,7 @@ static void top_bar_native_button(SDL_FRect r,int action,int number,bool round,b
 {assert(action==1100 && number==357 && round);buttons++;enabled=available;place=r;}
 static void hud_control_hint(const char* s,SDL_FRect a,float x,float w){(void)x;(void)w;assert(a.y==685);snprintf(hint,sizeof(hint),"%s",s);}
 ''' + '\n'.join(line for line in controls.splitlines() if line.startswith('#define COMBAT_CONTROL')) + '\n' \
+    + function(controls, 'static void combat_end_turn_hint(SDL_FRect r)') \
     + function(controls, 'static void draw_end_turn_button(SDL_FRect r,bool ready)') + r'''
 static void draw(bool ready){rims=buttons=0;arrow=0;hint[0]=0;draw_end_turn_button((SDL_FRect){870,645,42,42},ready);assert(buttons==1);}
 int main(void)

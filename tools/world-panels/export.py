@@ -3,7 +3,7 @@
 
     python3 tools/world-panels/export.py [--browser PATH] [--output DIR] [--places DIR]
 
-Materials and light are those of tools/game-windows; panels.js, sky.js and slip.js have the parts. Nothing is cut out of
+Materials and light are those of tools/game-windows; panels.js, sky.js, thermometer.js and slip.js have the parts. Nothing is cut out of
 the original game: the signs on the buttons come from gamepad-wheel.png in game/modern-ui. The places
 of the pieces on world-panels.png go to source/src/ui/modern_world_pieces.inc. A headless Chrome,
 Chromium or Edge does the work, in several pages at once. A run takes about a minute.
@@ -21,7 +21,7 @@ spec = importlib.util.spec_from_file_location("game_windows_export", HERE.parent
 windows = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(windows)
 scene = windows.scene
-SCRIPTS = (HERE.parent / "game-windows/bench.js", HERE.parent / "game-windows/parts.js", HERE / "sky.js", HERE / "panels.js")
+SCRIPTS = (HERE.parent / "game-windows/bench.js", HERE.parent / "game-windows/parts.js", HERE / "sky.js", HERE / "thermometer.js", HERE / "panels.js")
 
 SIGNS = ("gear", "book", "map", "globe", "bag")
 # What one page makes; the two panels and the log take longest. The order in the table is that of all lists.
@@ -34,7 +34,7 @@ WORK = (("bottom",), ("top",),
         ("sky", "sky_pane") + tuple("moon_%d" % i for i in range(8)),
         # The fight
         ("order", "seat", "seat_on", "seat_wide", "seat_wide_on", "seat_can", "seat_can_wide", "seat_aim", "seat_aim_wide", "tube_ally", "tube_foe", "sign_cross",
-         "eye", "points", "points_left", "points_spent", "points_none", "rail", "post", "key_light", "spell_window", "thread_state", "purse_tall", "trough", "tube_health", "tube_fatigue", "tube_poison") + tuple("slat_%d" % i for i in range(5)) + tuple("slat_on_%d" % i for i in range(5)),
+         "eye", "scale", "scale_glass", "scale_rubbed", "scale_stays", "scale_taken", "scale_waits", "scale_missing", "scale_brim", "scale_index", "scale_point", "rail", "post", "key_light", "spell_window", "thread_state", "purse_tall", "trough", "tube_health", "tube_fatigue", "tube_poison") + tuple("slat_%d" % i for i in range(5)) + tuple("slat_on_%d" % i for i in range(5)),
         ("log",),
         # The conversation
         ("talk_words", "talk_answers", "talk_glass", "talk_strap", "talk_up", "talk_down"),

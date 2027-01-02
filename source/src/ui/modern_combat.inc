@@ -532,6 +532,7 @@ static SDL_FRect tactical_order_rect(int column)
 }
 
 #include "modern_combat_panel.inc"
+#include "modern_combat_scale.inc"
 
 /* Drawn after the maintained spells, which start just below this bar. */
 static void draw_tactical_order_hint(void)

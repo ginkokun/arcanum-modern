@@ -403,7 +403,7 @@ static const float MOST_STRETCH = 1.5f, FEWEST_PIXELS = 1.2f;
 static bool has_grain(int piece)
 {
     return !(piece >= PANEL_LIQUID_HEALTH && piece <= PANEL_BAR_POISON) && !(piece >= PANEL_SKY && piece <= PANEL_MOON_7)
-        && piece != PANEL_TUBE_ALLY && piece != PANEL_TUBE_FOE && !(piece >= PANEL_TUBE_HEALTH && piece <= PANEL_TUBE_POISON) && !(piece >= PANEL_POINTS_LEFT && piece <= PANEL_POINTS_NONE)
+        && piece != PANEL_TUBE_ALLY && piece != PANEL_TUBE_FOE && !(piece >= PANEL_TUBE_HEALTH && piece <= PANEL_TUBE_POISON) && !(piece >= PANEL_SCALE_RUBBED && piece <= PANEL_SCALE_MISSING)
         && piece != PANEL_THREAD_STATE && piece != PANEL_SPEECH_SHADE && piece != PANEL_SPEECH_TAIL_SHADE;
 }
 
@@ -430,6 +430,13 @@ static void probe_world(int piece, SDL_FRect rect, float across, float high)
         || (piece >= PANEL_KEY && piece <= PANEL_TINY_ON) || (piece >= PANEL_SEAT && piece <= PANEL_SEAT_WIDE_ON)
         || (piece >= PANEL_SLAT_0 && piece <= PANEL_SLAT_ON_4);
     probe_face(rect, face ? 'P' : piece <= PANEL_TOP || piece == PANEL_ORDER || piece == PANEL_LOG ? 'B' : 'G');
+}
+
+/* The board of the points reaches one unit into the bottom panel. */
+static void probe_strip(SDL_FRect rect)
+{
+    rect.h -= 2;
+    probe_face(rect, 'B');
 }
 
 /* This one is cut to its length. */

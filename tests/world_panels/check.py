@@ -34,6 +34,10 @@ HOOKS = {
     'modern_world_fight.inc': (
         ('static void world_length(int piece, SDL_FRect rect, SDL_Color tint)\n{\n',
          'static void world_length(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_length(piece, rect);\n'),),
+    'modern_combat_scale.inc': (
+        ('static void world_strip(SDL_FRect rect)\n{\n', 'static void world_strip(SDL_FRect rect)\n{\n    probe_strip(rect);\n'),
+        ('    SDL_RenderTexture(renderer, world_sheet, &wood, &middle);\n',
+         '    assert(middle.w / density <= wood.w / scale * MOST_STRETCH);\n    SDL_RenderTexture(renderer, world_sheet, &wood, &middle);\n'),),
     'modern_bottom_bar.inc': (
         ('static void world_icon(int number, SDL_FRect r)\n{\n',
          'static void world_icon(int number, SDL_FRect r)\n{\n    probe_icon(number, r);\n'),),
@@ -105,8 +109,8 @@ def quest(window):
     return [(rect, text) for rect, text in window.texts if rect[0] > window.canvas[2] - 335 and 85 < rect[1] < 201]
 
 
-# The round controls of a fight by turns have no painted face yet.
-ROUND = {'1100', '1109', '1112'}
+# The round controls of a fight by turns became keys above the bottom panel: lower, much wider, with more to hit.
+KEYS = '1100', '1109', '1112'
 
 
 def fighters(window):
@@ -115,7 +119,15 @@ def fighters(window):
 
 def moved(before, after):
     """Controls that do not answer where they did, but for those of the list."""
+    row = [rect for rect, _, action in after.controls if fighters(after) and action in KEYS]
+    for first, second in zip(row, row[1:]):
+        if first[1] != second[1] or first[3] != second[3] or second[0] < first[0] + first[2]:
+            yield f'the keys of a fight stand in no row: {first} and {second}'
     for (old, _, action), (new, _, other) in zip(before.controls, after.controls):
+        if action == other and action in KEYS and fighters(before):
+            if new[2] * new[3] < old[2] * old[3]:
+                yield f'control {action} has less to hit: {new} instead of {old}'
+            continue
         name, shift = next(((name, by) for name, (fits, by) in MOVED.items() if fits(action, old)), ('', (0, 0, 0, 0)))
         shift = shifted(name, shift, action, before)
         if action != other or not menu.near(new, tuple(a + b for a, b in zip(old, shift)), .1):
@@ -151,7 +163,7 @@ def misplaced(before, window):
             if menu.overlap(first, second) > 0 and not (first in log and second in plates and window.canvas[2] < 1190):
                 yield f'two panels overlap: {first} and {second}'
     for rect, _, action in window.controls:
-        if action not in BAKED and not (fighters(window) and action in ROUND) and not any(menu.outside(face, rect) < 1 and face[2] > rect[2] * .75 and face[3] > rect[3] * .75 for face in faces):
+        if action not in BAKED and not any(menu.outside(face, rect) < 1 and face[2] > rect[2] * .75 and face[3] > rect[3] * .75 for face in faces):
             yield f'control {action} is not drawn where it is clicked: {rect}'
         if action in BAKED and not any(menu.outside(rect, board) < 1 for board in boards):
             yield f'control {action} lies on no panel: {rect}'
@@ -255,7 +267,8 @@ def main():
             assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
             for old, new in zip(before, after):
                 faults = ['has pieces of the new look without its picture'] if any(SHEET in name or WINDOWS in name for _, name in old.pictures) else []
-                faults += [*game.lost(old, new), *moved(old, new), *misplaced(old, new)]
+                faults += [text for text in game.lost(old, new) if not (fighters(old) and text.startswith(tuple(f'has a smaller control {key}:' for key in KEYS)))]
+                faults += [*moved(old, new), *misplaced(old, new)]
                 faults += [f'does not say "{word}" any more' for word in said(old) - said(new)]
                 faulty += [f'{language}, {new.screen}: {new.name} {text}' for text in dict.fromkeys(faults)]
             return len(after), faulty

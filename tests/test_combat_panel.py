@@ -76,6 +76,7 @@ static void outline(SDL_FRect r,SDL_Color c){(void)r;(void)c;outlined++;}
 """
 code += r"""
 typedef struct {float x,y;} SDL_FPoint;
+static bool combat_keys_region(float x,float y){(void)x;(void)y;return false;} /* the painted keys: tests/world_panels */
 enum {TC_AP=1};
 static void *world_sheet,*slip_sheet;static int slips; /* the painted look */
 static void hud_slip(SDL_FRect r){assert(r.w>0);slips++;}

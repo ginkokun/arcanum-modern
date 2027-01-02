@@ -79,8 +79,8 @@ static void combat_toggle(SDL_FRect r,int action,int icon,bool on,bool pending,b
     }
 }
 
-/* These controls name their key in their own hint. */
-static bool combat_control_has_hint(int action){return action==1112 || action==1100;}
+/* During turns these controls name their key in their own hint. */
+static bool combat_control_has_hint(int action){return tactical_active() && (action==1112 || action==1100);}
 
 static void combat_toggle_hint(SDL_FRect r,const char* name,bool on,const char* key,const char* note)
 {
@@ -90,15 +90,28 @@ static void combat_toggle_hint(SDL_FRect r,const char* name,bool on,const char* 
     hud_control_hint(hint,bottom_bar_rect(0,0,0,0),r.x+r.w/2,700);
 }
 
+static void combat_toggle_hints(SDL_FRect companions,SDL_FRect turns,bool ai,bool pending)
+{
+    combat_toggle_hint(companions,tr("Compagnons manuels","Manual companions"),!ai,"",
+        pending?tr("Compagnons : changement après l’action en cours","Companions: change after the current action"):"");
+    combat_toggle_hint(turns,combat_mode_text(1),true,!gamepad.active && key_binding[KB_MODE]?key_name(KB_MODE):"","");
+}
+
 static void draw_combat_toggles(SDL_FRect content)
 {
     bool available=!tig_net_is_active(),manual=!combat_companion_ai_get(),pending=combat_companion_ai_pending();
     SDL_FRect companions=combat_control_rect(content,0),turns=combat_control_rect(content,1);
     combat_toggle(companions,1109,COMBAT_ICON_COMPANIONS,manual,pending,available);
     combat_toggle(turns,1112,COMBAT_ICON_TURNS,true,false,available && intgame_mode_get()!=INTGAME_MODE_DIALOG);
-    combat_toggle_hint(companions,tr("Compagnons manuels","Manual companions"),manual,"",
-        pending?tr("Compagnons : changement après l’action en cours","Companions: change after the current action"):"");
-    combat_toggle_hint(turns,combat_mode_text(1),true,!gamepad.active && key_binding[KB_MODE]?key_name(KB_MODE):"","");
+    combat_toggle_hints(companions,turns,!manual,pending);
+}
+
+static void combat_end_turn_hint(SDL_FRect r)
+{
+    if(!inside(r,mouse_x,mouse_y))return;
+    char hint[256];const char* key=gamepad.active?"L3":key_binding[KB_END]?key_name(KB_END):"";
+    snprintf(hint,sizeof(hint),"%s%s%s%s",tactical_text(TC_END),*key?"  [":"",key,*key?"]":"");
+    hud_control_hint(hint,bottom_bar_rect(0,0,0,0),r.x+r.w/2,700);
 }
 
 /* An action, not a setting: a green arrow, never lit red. A gold rim marks it
@@ -113,8 +126,5 @@ static void draw_end_turn_button(SDL_FRect r,bool ready)
     top_bar_native_button(r,1100,357,true,ready);
     if(ready && hovered && pressed_action!=1100)ellipse(cx,cy,r.w*.43f,r.h*.43f,(SDL_Color){255,220,140,38});
     combat_icon_draw(COMBAT_ICON_END,glyph,ready?(SDL_Color){88,205,98,255}:(SDL_Color){44,74,40,255});
-    if(!hovered)return;
-    char hint[256];const char* key=gamepad.active?"L3":key_binding[KB_END]?key_name(KB_END):"";
-    snprintf(hint,sizeof(hint),"%s%s%s%s",tactical_text(TC_END),*key?"  [":"",key,*key?"]":"");
-    hud_control_hint(hint,bottom_bar_rect(0,0,0,0),cx,700);
+    combat_end_turn_hint(r);
 }

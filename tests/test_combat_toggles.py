@@ -41,7 +41,8 @@ static const SDL_Color GOLD={204,170,95,255};
 static float canvas_w,canvas_h=900,mouse_x,mouse_y;
 static void* renderer;
 static struct {bool active;} gamepad;
-static bool net,companion_ai,companion_pending;static int mode;
+static bool net,companion_ai,companion_pending,turns=true;static int mode;
+static bool tactical_active(void){return turns;}
 static int key_binding[KB_COUNT]={44};
 static const char* key="Space";
 static bool tig_net_is_active(void){return net;}
@@ -67,7 +68,7 @@ static void hud_control_hint(const char* s,SDL_FRect anchor,float x,float w)
     + function(bar, 'static SDL_FRect bottom_bar_rect(float x,float y,float w,float h)') \
     + function(bar, 'static SDL_FRect bottom_bar_message_rect(void)') \
     + without(controls, 'static void combat_icons_load(void)', 'static void combat_icons_free(void)',
-              'static void draw_end_turn_button(SDL_FRect r,bool ready)') + r'''
+              'static void combat_end_turn_hint(SDL_FRect r)', 'static void draw_end_turn_button(SDL_FRect r,bool ready)') + r'''
 static void draw(void)
 {
     count=ellipses=icons=0;hint[0]=0;draw_combat_toggles(bottom_bar_message_rect());
@@ -107,6 +108,8 @@ int main(void)
     net=true;draw();assert(!drawn[0].available && !drawn[1].available);net=false;
     mode=INTGAME_MODE_DIALOG;draw();assert(!drawn[1].available);
     assert(combat_control_has_hint(1112) && !combat_control_has_hint(5));
+    /* In real time the button for turns has no hint of its own, and the general one names its key. */
+    turns=false;assert(!combat_control_has_hint(1112));turns=true;
     /* Both glyphs are drawn, stay inside their cell and differ. */
     int ink[2]={0},differ=0;
     for(int y=0;y<40;y++)for(int x=0;x<40;x++) {
@@ -127,7 +130,7 @@ with tempfile.TemporaryDirectory(prefix='arcanum-toggles-') as folder:
 
 # Each action still does what it did.
 content = function(panel, 'static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect content)')
-assert 'draw_combat_toggles(content);' in content
+assert 'draw_combat_toggles(content);' in content and 'combat_toggle_hints(keys.allies, keys.mode, ai, pending);' in (ui / 'modern_combat_scale.inc').read_text()
 # Real time keeps its original button.
 assert 'if(!combat && combat_realtime_active()){\n        draw_combat_mode_button(content,false);' in bar
 assert 'combat_companion_ai_set(!combat_companion_ai_get());return true;' in combat

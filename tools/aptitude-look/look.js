@@ -136,7 +136,7 @@ async function makeLook(names, fitted, pictures) {
   patches = !names.includes("talk_answers");
   const art = cutSigns(await load(pictures.wheel)), still = [], live = [];
   for (const name of names) {
-    const made = panel(name, art), { edge } = made, T = bench, id = 'PANEL_' + name.toUpperCase();
+    const made = PAINTED[name] ? flat(name, PAINTED[name]()) : panel(name, art), { edge } = made, T = bench, id = 'PANEL_' + name.toUpperCase();
     /* as large as its place on world-panels.png, which may be one pixel more than what was drawn */
     const picture = painted(made.w + 2 * edge, made.h + 2 * edge, g => g.drawImage(made.picture, 0, 0));
     const put = (list, c, more, light) => { for (const b of boxes(c, light)) list.push({ panel: id, picture: cutout(c, b), left: b[0] - edge, top: b[1] - edge, ...more }); };

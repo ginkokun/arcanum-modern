@@ -186,7 +186,7 @@ function seatLight(wide, aim) {
 
 /* ---- what a fight lays on the dark screen: the face, the points of action, four keys in one rail. Units of the screen ---- */
 const un = (...l) => l.map(v => v * 1.2);
-const RAIL = [443, 31.5], KEY_SIZE = [330, 23.4], POINTS = [386, 14.5];
+const RAIL = [443, 31.5], KEY_SIZE = [330, 23.4];
 /* the keys are as long as their words: five lengths, so that none is drawn out or pressed by more than a quarter */
 const SLATS = [50, 76, 112, 165, 240];
 const railLong = [...un(...RAIL), { left: 9, right: 9 }, T => {
@@ -199,7 +199,6 @@ const slat = (i, on) => [...un(SLATS[i], KEY_SIZE[1]), { left: 9, right: 9 }, T 
 function keyLight() {
   const c = canvas(KEY_SIZE[0] * 2, KEY_SIZE[1] * 2), g = c.getContext('2d'); g.scale(2, 2); g.shadowColor = 'rgba(255,186,84,.75)'; g.shadowBlur = 8; g.strokeStyle = '#e9b95f'; g.lineWidth = 1.6; g.beginPath(); g.roundRect(1.6, 1.6, KEY_SIZE[0] - 3.2, KEY_SIZE[1] - 3.2, 1.8); g.stroke(); return c;
 }
-const cells = ([top, mid, low]) => () => { const c = canvas(762, 16.4), g = c.getContext('2d'); g.fillStyle = shades(g, [0, 0, 0, c.height], [[0, top], [.4, mid], [1, low]]); g.fillRect(0, 0, c.width, c.height); return c; };
 /* glass of a gauge in a groove of the order: bright to its very end, or a little of it could not be seen */
 const tubeGlass = ([top, mid, low], h = 10) => () => { const c = canvas(200, h), g = c.getContext('2d'); g.beginPath(); g.roundRect(0, 0, 200, h, 4); g.clip(); g.fillStyle = shades(g, [0, 0, 0, h], [[0, top], [.4, mid], [1, low]]); g.fillRect(0, 0, 200, h); g.fillStyle = 'rgba(255,236,205,.20)'; g.fillRect(0, h * .16, 200, h * .18); return c; };
 /* the thread of a slip in the colour of what it says: drawn white, the engine gives the colour */
@@ -283,10 +282,6 @@ const PANELS = {
   eye: [...un(45, 54.4), {}, T => T.window(...p(...un(2.2, 2.2, 40.6, 50)), { t: 2.2 * 1.2 * U, r: 1.4, h: 2, deep: 2.2, m: brass({ x: 9, age: .6 }), fill: bed() }), { on: 0, edge: 3 }],
   /* one groove for health, fatigue or poison of whoever is looked at, in the brass of the eye; cut to its length */
   trough: [...un(330, 12.6), { left: 9, right: 9 }, T => T.window(...p(...un(2.2, 2.2, 325.6, 8.2)), { t: 2.2 * 1.2 * U, r: 1.4, h: 2, deep: 2.2, m: brass({ x: 9, y: 30, age: .6 }), fill: bed() }), { on: 0, edge: 3 }],
-  points: [...un(...POINTS), {}, T => {
-    const q = p(...un(0, 0, ...POINTS)), w = p(...un(2.5, 2.2, POINTS[0] - 5, 10.1)); T.part({ box: pad(...q), draw: rr(...q, 3), z: 'on', prof: P.round(2.4, 1.8), m: oldBrass({ x: 8, age: .7 }) });
-    T.part({ box: pad(...w), draw: rr(...w, 1.5), z: { cut: 2.4 }, prof: P.flat(0), m: bed() });
-  }, { on: 0, edge: 3 }],
   rail: railLong, post, ...Object.fromEntries([0, 1].flatMap(on => SLATS.map((_, i) => [(on ? 'slat_on_' : 'slat_') + i, slat(i, on)]))),
   spell_window: [...un(41, 46), {}, T => T.window(...p(3.6, 3.6, 42, 48), { t: 3.4 * U, r: 2, h: 2.4, deep: 5, fill: walnut({ gain: .26, y: 7 }), m: brass({ x: 50, y: 77 }) }), { on: 0, edge: 3 }],
   log: [...LOG, {}, logBoard, { edge: 18, seed: 96, fine: 1 }], // as fine as the boards of the windows
@@ -414,7 +409,7 @@ const PAINTED = {
   liquid_health: () => liquid(LIQUIDS.health), liquid_fatigue: () => liquid(LIQUIDS.fatigue), surface_health: () => surface(LIQUIDS.health), surface_fatigue: () => surface(LIQUIDS.fatigue), glass, thread, rings,
   bar_health: () => bar(['#3d0a08', '#8f1f16', '#d0463a']), bar_fatigue: () => bar(['#0c1a3d', '#274a94', '#5f87d8']), bar_poison: () => bar(['#12300d', '#346f27', '#6cb858']),
   seat_can: () => seatLight(0, 0), seat_can_wide: () => seatLight(1, 0), seat_aim: () => seatLight(0, 1), seat_aim_wide: () => seatLight(1, 1),
-  key_light: keyLight, points_left: cells(['#5b8f4e', '#86bd70', '#3d6b33']), points_spent: cells(['#b8782c', '#e2a950', '#7d4c17']), points_none: cells(['#1d1811', '#39311f', '#2a2419']),
+  key_light: keyLight, ...thermometer, scale_stays: thermometer.liquid([108, 126, 50]), scale_taken: thermometer.liquid([206, 134, 34]), scale_waits: thermometer.liquid([96, 92, 80]),
   tube_ally: tubeGlass(['#3f7a3a', '#69b358', '#234a20']), tube_foe: tubeGlass(['#8c1f16', '#c23426', '#6d0f0c']),
   tube_health: tubeGlass(['#a62a1e', '#d0463a', '#7a140e'], 16), tube_fatigue: tubeGlass(['#3a62b4', '#5f87d8', '#274a94'], 16), tube_poison: tubeGlass(['#4b9440', '#6cb858', '#2c6225'], 16), thread_state: thread_,
   speech, speech_shade: () => softShade(100, 100, g => g.roundRect(0, 0, 100, 100, 4 * FINE)), speech_tail_shade: () => softShade(27, 17, g => { g.moveTo(0, 0); g.lineTo(27, 0); g.lineTo(13.5, 17); }),
