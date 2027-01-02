@@ -130,11 +130,11 @@ static SDL_FRect combat_keys_rect(void)
 }
 
 /* Words too long for their key get smaller letters: they stay whole and in one line. */
-static void combat_row_key(SDL_FRect r, int action, const char* label, bool available, float most)
+static void combat_row_key(SDL_FRect r, int action, const char* label, bool chosen, bool available, float most)
 {
     SDL_FRect ink = button_text_bounds(BUTTON_FONT, label), capital = button_text_bounds(BUTTON_FONT, "H");
     float scale = fminf(most, (r.w - COMBAT_SIDE_AIR + .01f) / fmaxf(1, ink.w));
-    SDL_Color color = world_slat_face(r, action, false, available);
+    SDL_Color color = world_slat_face(r, action, chosen, available);
     text_draw_scaled(BUTTON_FONT, label, r.x + (r.w - ink.w * scale) / 2 - ink.x * scale, r.y + (r.h - capital.h * scale) / 2 - capital.y * scale, color, scale);
 }
 
@@ -145,9 +145,9 @@ static void draw_combat_keys(void)
     SDL_FRect row = keys.allies;
     row.w = keys.mode.x + keys.mode.w - row.x;
     world_rail(row);
-    combat_row_key(keys.allies, 1109, combat_allies_text(ai), available, keys.letters);
+    combat_row_key(keys.allies, 1109, combat_allies_text(ai), false, available, keys.letters);
     world_piece(PANEL_POST, (SDL_FRect) { keys.allies.x + keys.allies.w, row.y + 1.75f, 3, 26.5f });
-    combat_row_key(keys.mode, 1112, combat_mode_text(0), available && intgame_mode_get() != INTGAME_MODE_DIALOG, keys.letters);
+    combat_row_key(keys.mode, 1112, combat_mode_text(0), false, available && intgame_mode_get() != INTGAME_MODE_DIALOG, keys.letters);
     if (pending) {
         /* The choice waits for the action in progress. */
         float x = keys.allies.x + keys.allies.w - 5, y = keys.allies.y + 6;
@@ -231,7 +231,7 @@ static void draw_combat_row(int64_t actor, bool ready)
     if (keys.named) snprintf(end, sizeof(end), "%s [%s]", tactical_text(TC_END), combat_end_key());
     else SDL_strlcpy(end, tactical_text(TC_END), sizeof(end));
     world_rail(keys.end);
-    combat_row_key(keys.end, 1100, end, ready, 1);
+    combat_row_key(keys.end, 1100, end, false, ready, 1);
     combat_end_turn_hint(keys.end);
     draw_combat_keys();
 }

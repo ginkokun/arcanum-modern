@@ -1,4 +1,4 @@
-/* The scale of the points of action: a thermometer that lies on a worn plate. Glass, liquid and
+/* The scale of the points of action, a thermometer that lies on a worn plate, and the target. Glass, liquid and
  * metal are painted at 4.8 pixels to a unit and come onto the sheet with two. The engine lays the
  * liquids between the plate and the glass, each cut to its length, and adds the marks and figures,
  * because their number differs from hero to hero. */
@@ -19,8 +19,8 @@ const thermometer = (() => {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x, r = all[i]; if (!r) continue;
       let nx = -(h[y * W + Math.min(W - 1, x + 1)] - h[y * W + Math.max(0, x - 1)]) * .5, ny = -(h[Math.min(H - 1, y + 1) * W + x] - h[Math.max(0, y - 1) * W + x]) * .5, nz = 1;
-      const m = Math.hypot(nx, ny, nz); nx /= m; ny /= m; nz /= m; const d = Math.max(0, nx * -.42 + ny * -.66 + nz * .62), s = Math.pow(Math.max(0, 2 * d * nz - .62), r.g || 10) * (r.s || 0), k = .26 + d * 1.18;
-      for (let j = 0; j < 3; j++) D[i * 4 + j] = Math.min(255, r.c[j] * k + s * GLEAM[r.side ?? SIDES][j]); D[i * 4 + 3] = 255 * (r.a ?? 1);
+      const m = Math.hypot(nx, ny, nz); nx /= m; ny /= m; nz /= m; const d = Math.max(0, nx * -.42 + ny * -.66 + nz * .62), s = Math.pow(Math.max(0, 2 * d * nz - .62), r.g || 10) * (r.s || 0), k = (.26 + d * 1.18) * (r.o ?? 1), gleam = r.gleam || GLEAM[r.side ?? SIDES];
+      for (let j = 0; j < 3; j++) D[i * 4 + j] = Math.min(255, r.c[j] * k + s * gleam[j]); D[i * 4 + 3] = 255 * (r.a ?? 1);
     }
     g.putImageData(im, 0, 0); return c;
   }
@@ -43,6 +43,22 @@ const thermometer = (() => {
     return relief(W, H, (i, j) => {
       const v = j / H * 2 - 1, n = .5 + (.5 * n1(i / 60 + x, j / 5, 3) + .5 * n1(i / 9 + x + 50, j / 9, 3) - .5) * 1.2, ex = Math.min(i, W - 1 - i), ey = Math.min(j, H - 1 - j), R = Math.min(W, H) * round; if (ex < R && ey < R && Math.hypot(R - ex, R - ey) > R) return null;
       return { h: Math.sqrt(Math.max(0, 1 - v * v)) * H * .42 + (n - .5) * 1.6, c: mix(mix(B, [44, 30, 17], .62), B, .12 + .8 * step(.28, .78, n)), s: .16, g: 8, side };
+    });
+  }
+  /* The target of a shooting gallery: cast iron in a turned rim, its old paint worn and dented by shots. */
+  const DENTS = [[.52, -.38, .07], [-.6, .2, .055], [.2, .66, .06], [-.3, -.62, .05], [.7, .24, .045], [-.16, .44, .04], [.38, -.72, .035], [-.74, -.24, .04], [.05, -.8, .045]];
+  const GROOVES = [.50, .67, .83], PAINT = [[27, 22, 18], [98, 32, 22], [62, 54, 41], [92, 30, 21]];
+  function iron(size) {
+    const N = Math.round(size * Q), R = N / 2, n1 = grain(3), n2 = grain(11), B = METAL[SIDES];
+    return relief(N, N, (px, py) => {
+      const x = (px + .5 - R) / R, y = (py + .5 - R) / R, r = Math.hypot(x, y); if (r > .995) return null;
+      const n = n1(x * 9 + 20, y * 9 + 20, 4), m = n2(x * 26 + 40, y * 26 + 40, 3);
+      if (r > .845) { const t = (r - .845) / .15, w = step(.35, .75, n); return { h: Math.sin(Math.min(1, t) * Math.PI) * N * .026 + m * 1.6, c: mix(mix(B, [52, 36, 20], .55), B, .25 + .75 * w), s: .16 * w, g: 9, a: step(.995, .98, r), o: .72 + .28 * step(0, .25, t) }; }
+      const q = r / .845, edge = Math.min(...GROOVES.map(k => Math.abs(q - k))); let h = (m - .5) * 3.4 + (n - .5) * 5 + Math.cos(q * 1.2) * 5, bare = 0;
+      for (const k of GROOVES) h -= Math.exp(-(((q - k) / .016) ** 2)) * 6.5;
+      for (const [a, b, d] of DENTS) { const e = Math.hypot(x / .845 - a, y / .845 - b) / d; if (e < 1.7) { h += Math.exp(-(((e - 1.1) / .25) ** 2)) * 2.4 - Math.exp(-e * e * 1.8) * 9; bare = Math.max(bare, step(1.35, .5, e + (m - .5) * .7)); } }
+      const wear = step(.50, .66, n * .72 + m * .28 + (.05 - Math.min(.05, edge)) * 3), metal = mix([38, 34, 31], [62, 40, 27], step(.4, .7, n2(x * 5 + 3, y * 5 + 9, 3)));
+      return { h: h - wear * 1.5, c: mix(mix(PAINT[GROOVES.filter(k => q >= k).length], metal, wear * .92), [92, 87, 80], bare * .7), s: .05 + .10 * bare, g: 9, gleam: [255, 232, 190], o: (step(1, .86, q) * .45 + .55) * (1 - .28 * step(.15, -.9, y - .25 * q)) }; // the rim throws its shade
     });
   }
   const down = (g, list) => (y0, y1) => shades(g, [0, y0, 0, y1], list);
@@ -72,6 +88,20 @@ const thermometer = (() => {
       tube(g, 11, LENGTH, front);
       for (const x of [4, 11 + LENGTH]) shaded(g, ['rgba(0,0,0,.75)', 4, 1, 2], () => g.drawImage(block(7, 13.8, x + 580, .2, SIDES), x * Q, 1.2 * Q));
       g.fillStyle = shades(g, [(8 + LENGTH) * Q, 0, (11 + LENGTH) * Q, 0], [[0, 'rgba(8,5,3,0)'], [.7, 'rgba(8,5,3,.75)'], [1, 'rgba(8,5,3,.9)']]); g.fillRect((8 + LENGTH) * Q, 2.4 * Q, 3 * Q, 11.4 * Q);
+    }),
+    target: () => small(96, 96, 20, g => {
+      shaded(g, ['rgba(0,0,0,.85)', 9, 2, 4], () => g.drawImage(iron(96), 0, 0, 96 * Q, 96 * Q));
+      /* a dark breath behind the chance */
+      const c = 48 * Q, q = g.createRadialGradient(c, c, 0, c, c, c * .6); q.addColorStop(0, 'rgba(8,5,3,.72)'); q.addColorStop(.6, 'rgba(8,5,3,.5)'); q.addColorStop(1, 'rgba(8,5,3,0)');
+      g.translate(0, c * .45); g.scale(1, .55); g.fillStyle = q; g.beginPath(); g.arc(c, c, c * .68, 0, 7); g.fill();
+    }),
+    /* where a sign of what lowers the chance sits on the rim */
+    target_seat: () => small(26, 26, 2, g => {
+      const W = 26 * Q, n1 = grain(47), B = METAL[SIDES]; g.fillStyle = 'rgba(0,0,0,.65)'; g.beginPath(); g.arc(W / 2, W / 2, 13.2 * Q, 0, 7); g.fill();
+      g.drawImage(relief(Math.round(W), Math.round(W), (x, y) => {
+        const a = (x + .5) / Q - 13, b = (y + .5) / Q - 13, r = Math.hypot(a, b), n = n1(x / 14, y / 14, 4), t = (r - 10) / 2.8; if (r > 12.8) return null;
+        return t < 0 ? { h: 0, c: [26, 15, 8], o: .72 + .28 * step(10, 7, r) } : { h: Math.sin(t * Math.PI) * 6 + n, c: mix(mix(B, [52, 36, 20], .55), B, .1 + .55 * step(.35, .75, n)), s: .07, g: 9, o: .86, a: step(12.8, 12.4, r) };
+      }), 0, 0);
     }),
     /* the metal behind a figure, rubbed bright by fingers */
     scale_rubbed: () => { const c = canvas(40, 26), g = c.getContext('2d'); g.fillStyle = shades(g, [0, 0, 40, 0], [[0, 'rgba(0,0,0,0)'], [.1, 'rgba(0,0,0,.12)'], [.26, 'rgba(0,0,0,.92)'], [.5, '#000'], [.74, 'rgba(0,0,0,.92)'], [.9, 'rgba(0,0,0,.12)'], [1, 'rgba(0,0,0,0)']]); g.fillRect(0, 0, 40, 26); g.globalCompositeOperation = 'source-in'; g.fillStyle = rgba(mix(METAL[SIDES], GLEAM[SIDES], .34), .99, .62); g.fillRect(0, 0, 40, 26); return c; },

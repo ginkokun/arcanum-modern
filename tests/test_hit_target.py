@@ -218,7 +218,7 @@ assert "hit_hint" not in cost and "if(hud_hidden && !refused && p->chance>=0)" i
 listed = "if(button_count<MAX_BUTTONS)buttons[button_count++]=(Button){b,COMBAT_AIM_ACTION+i,ready};"
 aim_buttons = function(read("ui/modern_combat_panel.inc"), "static void draw_combat_aim(const struct ModernHit* hit,SDL_FRect r)")
 assert listed in aim_buttons
-aim_buttons = aim_buttons.replace(listed, "aims[aim_count].r=b;aims[aim_count].action=COMBAT_AIM_ACTION+i;aims[aim_count].enabled=ready;")
+aim_buttons = function(read("ui/modern_combat_panel.inc"), "static void combat_aim_label(int location,char* text,size_t capacity)") + aim_buttons.replace(listed, "aims[aim_count].r=b;aims[aim_count].action=COMBAT_AIM_ACTION+i;aims[aim_count].enabled=ready;")
 examine = function(intgame, "void intgame_examine_critter(int64_t pc_obj, int64_t critter_obj, char* str)")
 assert examine.index("modern_details_capture = NULL;") < examine.index("sub_554830(") < examine.index("modern_details_capture = capture;")
 

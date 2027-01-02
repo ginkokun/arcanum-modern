@@ -68,6 +68,16 @@ static void combat_text(int font,const char* text,SDL_FRect r,int align,SDL_Colo
     SDL_SetRenderScale(renderer,sx,sy);
 }
 
+/* Whether what can be done of an order that is too long costs fatigue as well: the last tile, or getting up. */
+static bool combat_tires(const ModernCombatPreview* p)
+{
+    CombatSpending spending=combat_spending(p,false);
+    bool rising=false;
+    if(spending.none)return false;
+    if(p->rise)combat_plan_affordable(p->actor,0,0,p->rise,&rising);
+    return rising || spending.steps*p->step_cost>SDL_max(0,combat_action_points_get()-p->rise);
+}
+
 /* What stops the order or adds to its price, each reason once. */
 static const char* combat_reason(void)
 {
@@ -88,7 +98,7 @@ static const char* combat_reason(void)
     int missing=p->cost-combat_action_points_get();
     if(missing<=0)return NULL;
     snprintf(line,sizeof(line),p->affordable?tr("Il manque %d PA, payés en fatigue","%d AP short, paid with Fatigue")
-        :tr("Il manque %d PA","%d AP short"),missing);
+        :combat_tires(p)?tr("Il manque %d PA, avec de la fatigue","%d AP short, still costs Fatigue"):tr("Il manque %d PA","%d AP short"),missing);
     return line;
 }
 
@@ -264,20 +274,24 @@ static const char* key_aim_name(int location)
     const SDL_Scancode keys[]={SDL_SCANCODE_COMMA,SDL_SCANCODE_PERIOD,SDL_SCANCODE_SLASH};
     return SDL_GetKeyName(SDL_GetKeyFromScancode(keys[location],SDL_KMOD_NONE,false));
 }
-static void draw_combat_aim(const struct ModernHit* hit,SDL_FRect r)
+static void combat_aim_label(int location,char* text,size_t capacity)
 {
     const char* names[]={tr("Corps","Body"),tr("Tête","Head"),tr("Bras","Arm"),tr("Jambe","Leg")};
+    const char* key=location && !gamepad.active?key_aim_name(location-1):"";
+    /* ", (comma)" is explained in the key list; the key is enough here. */
+    const char* explained=strstr(key," (");
+    int length=explained && explained>key?(int)(explained-key):(int)strlen(key);
+    snprintf(text,capacity,"%s%s%.*s%s",names[location],length?" [":"",length,key,length?"]":"");
+}
+static void draw_combat_aim(const struct ModernHit* hit,SDL_FRect r)
+{
     bool ready=combat_input_ready(combat_input_actor());
     float gap=4,room=r.w-3*gap-4*8,ink[4],all=0,x=r.x;
     char text[4][128];
     float size=1;
     combat_aim_rect=r;
     for(int i=0;i<4;i++) {
-        const char* key=i && !gamepad.active?key_aim_name(i-1):"";
-        /* ", (comma)" is explained in the key list; the key is enough here. */
-        const char* explained=strstr(key," (");
-        int length=explained && explained>key?(int)(explained-key):(int)strlen(key);
-        snprintf(text[i],sizeof(text[i]),"%s%s%.*s%s",names[i],length?" [":"",length,key,length?"]":"");
+        combat_aim_label(i,text[i],sizeof(text[i]));
         ink[i]=fmaxf(1,button_text_bounds(0,text[i]).w);all+=ink[i];
     }
     /* As wide as its text, so that all four share the largest size. */
@@ -344,6 +358,8 @@ static const char* combat_refusal_shown(int64_t actor)
     return combat_refusal.actor==actor && *combat_refusal.text && SDL_GetTicks()-combat_refusal.time<4000?combat_refusal.text:NULL;
 }
 
+static void draw_combat_painted(const ModernDetails* details,const char* reason,SDL_FRect r);
+static void draw_combat_painted_actor(int64_t actor,const char* status,bool refused,SDL_FRect r);
 static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect content)
 {
     SDL_FRect info={content.x,content.y+2,content.w-(world_sheet?0:50),content.h-4}; /* the painted keys lie above the panel */
@@ -358,12 +374,14 @@ static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect cont
         draw_combat_toggles(content);
     }
     if(details) {
-        draw_combat_subject(details,reason,info);
+        if(world_sheet)draw_combat_painted(details,reason,info);
+        else draw_combat_subject(details,reason,info);
         hover_panel_drawn(info,details->hit.shown);
     } else {
         const char* status=ready?tr("À vous de jouer","Your turn")
             :!combat_player_controls(actor) && player_is_local_pc_obj(critter_pc_leader_get(actor))?tr("Tour du compagnon","Companion turn")
             :tactical_text(combat_player_controls(actor)?TC_BUSY:TC_WAIT);
-        draw_combat_actor(actor,reason?reason:status,reason!=NULL,info);
+        if(world_sheet)draw_combat_painted_actor(actor,reason?reason:status,reason!=NULL,info);
+        else draw_combat_actor(actor,reason?reason:status,reason!=NULL,info);
     }
 }

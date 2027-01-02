@@ -81,6 +81,7 @@ enum {TC_AP=1};
 static void *world_sheet,*slip_sheet;static int slips; /* the painted look */
 static void hud_slip(SDL_FRect r){assert(r.w>0);slips++;}
 static void world_thread(SDL_FRect r,SDL_Color c){assert(r.w>0 && c.a);}
+static bool tires;static bool combat_tires(const ModernCombatPreview* p){(void)p;return tires;} /* tests/test_combat_spending.py */
 static SDL_FRect tactical_quote_rect;static bool tactical_log_open,over_hud;static char label[900];
 static bool hud_region(float x,float y){(void)x;(void)y;return over_hud;}
 static bool pad_target_locked(void){return false;}
@@ -166,7 +167,7 @@ int main(void)
     tactical_preview.blocked=false;reason("Out of range (10)");
     tactical_preview=fine();tactical_preview.resources=false;reason("Insufficient fatigue");assert(combat_refused());
     tactical_preview=fine();tactical_preview.cost=12;reason("2 AP short, paid with Fatigue");assert(!combat_refused());
-    tactical_preview.affordable=false;reason("2 AP short");
+    tactical_preview.affordable=false;reason("2 AP short");tires=true;reason("2 AP short, still costs Fatigue");tires=false;
     tactical_preview.skill_blocked=true;reason("Firearms");assert(combat_refused() && !combat_cost_known());
 
     /* A refused order is said for a moment, and only to the character it was given to. */
@@ -230,6 +231,8 @@ content = function(panel, "static void draw_tactical_bottom_content(int64_t acto
 assert "if(world_sheet)draw_combat_row(actor,ready);\n    else {\n        draw_combat_points(actor,ready);\n        draw_combat_toggles(content);\n    }" in content
 row = read("modern_combat_scale.inc")
 assert "combat_spending(p, refused)" in row and "SDL_max(5, stat_level_get(actor, STAT_SPEED))" in row and "SDL_max(5,stat_level_get(actor,STAT_SPEED))" in panel
+assert "if(world_sheet)draw_combat_painted(details,reason,info);\n        else draw_combat_subject(details,reason,info);" in content
+assert "if(world_sheet)draw_combat_painted_actor(" in content and content.count("hover_panel_drawn(info,details->hit.shown);") == 1
 # Outside fights the original description box stays.
 assert "hover_hold" not in read("modern_bottom_bar.inc") and "bullseye" not in read("modern_bottom_bar.inc")
 # Every order, the cursor and the chance use the same answer.

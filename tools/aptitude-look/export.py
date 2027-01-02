@@ -26,7 +26,7 @@ spec.loader.exec_module(panels)
 windows, scene = panels.windows, panels.scene
 FITTED = ("bottom",), ("top",)
 # These only change their wood and metal
-TONED = (("plate", "plate_on", "purse", "purse_tall", "face_cover", "frame_keys", "key", "key_on", "tiny", "tiny_on", "eye", "scale", "scale_glass", "scale_rubbed", "rail", "post", "spell_window", "trough"),
+TONED = (("plate", "plate_on", "purse", "purse_tall", "face_cover", "frame_keys", "key", "key_on", "tiny", "tiny_on", "eye", "scale", "scale_glass", "scale_rubbed", "target", "target_seat", "rail", "post", "spell_window", "trough"),
          ("order", "seat", "seat_on", "seat_wide", "seat_wide_on") + tuple("slat_%s%d" % (on, i) for on in ("", "on_") for i in range(5)),
          ("log",),
          ("talk_words", "talk_answers", "talk_glass", "talk_strap", "talk_up", "talk_down"))

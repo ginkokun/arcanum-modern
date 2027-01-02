@@ -54,7 +54,8 @@ static int critter_fatigue_current(int64_t obj){(void)obj;return fatigue;}
 static bool combat_critter_is_combat_mode_active(int64_t obj){(void)obj;return true;}
 static int combat_action_points_get(void){return combat_action_points;}
 static void sub_4B2210(int64_t from,int64_t to,CombatContext* c){(void)from;memset(c,0,sizeof(*c));c->actor=to;}
-static void combat_dmg(CombatContext* c){fatigue-=c->dam[DAMAGE_TYPE_FATIGUE];}
+static int tired; /* for points that were not there */
+static void combat_dmg(CombatContext* c){tired++;fatigue-=c->dam[DAMAGE_TYPE_FATIGUE];}
 static void modern_combat_rejected(int64_t actor,int64_t target,int reason,int required){(void)actor;(void)target;(void)reason;(void)required;}
 static void combat_turn_based_next_subturn(void){ended=true;}
 ''' + between(header, 'typedef struct ModernCombatPreview {', '} ModernCombatPreview;\n') \
@@ -64,7 +65,8 @@ static void combat_turn_based_next_subturn(void){ended=true;}
         'bool combat_check_action_points(int64_t obj, int required_action_points)',
         'bool combat_consume_action_points(int64_t obj, int action_points)')) \
     + between(ui, 'typedef struct CombatSpending {', '} CombatSpending;\n') \
-    + function(ui, 'static CombatSpending combat_spending(const ModernCombatPreview* p,bool refused)') + r'''
+    + function(ui, 'static CombatSpending combat_spending(const ModernCombatPreview* p,bool refused)') \
+    + function(panel, 'static bool combat_tires(const ModernCombatPreview* p)') + r'''
 /* The preview's own answer whether the order can be paid. */
 static bool quote(ModernCombatPreview* p)
 {
@@ -76,7 +78,7 @@ static bool acted;
 static int carried_out(int64_t actor,int kind,int route,int step_cost,int action)
 {
     int ran=0;
-    walked=0;acted=false;ended=false;
+    walked=0;acted=false;ended=false;tired=0;
     /* manual_attack_ready: an attack that cannot be paid does not even begin. */
     if((kind==1 || kind==2) && !combat_plan_affordable(actor,route,step_cost,action,NULL))return combat_action_points;
     if(rise) { /* AGbeginGetUpAnim; then the order begins anew and an attack is asked for again. */
@@ -123,7 +125,10 @@ int main(void)
         /* An order refused for another reason spends nothing. */
         CombatSpending refused=combat_spending(&order,true);
         assert(refused.left==points && !refused.taken && !refused.missing && !refused.steps && refused.none);
+        bool tires=combat_tires(&order);
         int left=carried_out(actor,kind,route,step_cost,action);
+        /* The words say so when only a part can be done and even that costs fatigue. */
+        if(!order.affordable)assert(tires==(tired>0));
         /* What is promised is done, and nothing else. */
         assert(order.affordable==(walked==route && (!action || acted)));
         if(s.left!=left || s.steps!=walked)fprintf(stderr,"actor %d kind %d fatigue %d: %d points, %d tiles of %d and %d: told %d left after %d tiles, was %d after %d\n",

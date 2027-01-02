@@ -801,6 +801,64 @@ static void look_check(void)
     stdout = lines;
 }
 
+/* The target of a fight with up to eight signs: every sign lies in the window, answers on no less than before
+ * and never for its neighbour, and the four aims lie side by side between the target and the edge. */
+static void target_check(void)
+{
+    if (!world_sheet) return;
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    while (!has(FIGHT)) scene++;
+    static ModernDetails who = { .count = 4, .icon = -1, .portrait = -1, .bar_count = 2, .bar_values = { 100, 20 }, .bar_lines = { 2, 3 }, .bar_kinds = { 0, 1 },
+        .title = "Timber Wolf", .lines = { "Timber Wolf", "Level: 9", "1234 / 1234", "9 / 44" }, .hit = { .shown = true, .aims = true, .actor = HERO, .chance = 100 } };
+    SDL_FRect window = bottom_bar_message_rect(), info = { window.x, window.y + 2, window.w, window.h - 4 };
+    float scale = text_scale;
+    for (int large = 100; large <= 150; large += 25) for (int count = 0; count <= 8; count++) {
+        text_scale = large;
+        who.hit.count = count;
+        who.hit.location = count % 4;
+        for (int i = 0; i < count; i++) who.hit.penalties[i].icon = 583 + i, who.hit.penalties[i].kind = i;
+        mouse_x = mouse_y = -100;
+        laid_count = button_count = 0;
+        draw_combat_painted(&who, NULL, info);
+        SDL_FRect seats[8], target = { 0 };
+        int found = 0;
+        for (int i = 0; i < laid_count; i++) {
+            SDL_FRect r = laid[i].rect;
+            if (laid[i].piece == PANEL_TARGET) target = r;
+            if (laid[i].piece == PANEL_TARGET_SEAT) seats[found++] = r;
+            assert(r.x > window.x - 4 && r.x + r.w < window.x + window.w + 4 && r.y > window.y - 4 && r.y + r.h < window.y + window.h + 4);
+        }
+        assert(found == count && target.w == 96 && button_count == 4);
+        for (int i = 0; i < count; i++) {
+            float x = seats[i].x + seats[i].w / 2, y = seats[i].y + seats[i].h / 2;
+            for (int j = 0; j < i; j++) assert(hypotf(x - seats[j].x - 13, y - seats[j].y - 13) > 23);
+            /* Its own place as far as the edge of the seat, and with no neighbour all of the former 32 by 20. */
+            for (int k = 0; k < 9; k++) {
+                mouse_x = x + (k % 3 - 1) * (count < 3 ? 15.5f : 7.5f);
+                mouse_y = y + (k / 3 - 1) * (count < 3 ? 9.5f : 7.5f);
+                laid_count = 0;
+                assert(draw_combat_target(&who.hit, target.x, target.y) == i);
+            }
+        }
+        mouse_x = target.x + 48;
+        mouse_y = target.y + 48;
+        assert(draw_combat_target(&who.hit, target.x, target.y) == -1);
+        for (int i = 0; i < 4; i++) {
+            SDL_FRect r = buttons[i].rect;
+            assert(buttons[i].action == COMBAT_AIM_ACTION + i && r.h == 30 && r.x >= target.x + target.w && r.x + r.w < window.x + window.w + 0.1f);
+            assert(!i || fabsf(r.x - buttons[i - 1].rect.x - buttons[i - 1].rect.w - 3) < 0.01f);
+        }
+    }
+    text_scale = scale;
+    mouse_x = mouse_y = -100;
+    button_count = 0;
+    scene = 0;
+    fclose(stdout);
+    stdout = lines;
+}
+
 /* The orders of a companion: as many as before, each at least as large, one right below the other
  * so that no place between them is without an answer, and the whole menu on the screen. */
 static void orders_check(void)
@@ -1607,6 +1665,7 @@ int main(int argc, char** argv)
         names_check();
         buttons_check();
         look_check();
+        target_check();
         orders_check();
         question_check();
         talk_check();
