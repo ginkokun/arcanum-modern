@@ -114,14 +114,14 @@ code += 'return combat_consume_action_points(source_obj, action_points); }\n'
 
 # Exercise the exact end of the preview, including its movement/action split.
 code += r'''
-typedef struct {int64_t actor;int kind,cost,step_cost,count;bool reachable,resources,affordable,fatigue;} Quote;
+typedef struct {int64_t actor;int kind,cost,step_cost,count,rise;bool reachable,resources,affordable,fatigue;} Quote;
 static bool quote(Quote* p){
 '''
 start = ui.index('    int steps = p->count', ui.index('bool modern_combat_preview_at('))
 code += ui[start:ui.index('\n}', start)+2]
 code += r'''
 /* The preview's own decision for an attack, up to the search for a route. */
-typedef struct {int64_t actor,target,location;int range,chance;bool in_range,blocked,reachable;} Decision;
+typedef struct {int64_t actor,target,location;int range,chance,cost;bool in_range,blocked,reachable;} Decision;
 typedef struct {int64_t source,target,item;int skill,hit_loc;unsigned flags;} SkillInvocation;
 enum {HIT_LOC_TORSO,SKILL_THROWING=3,SKILL_INVOCATION_AIM=1,SKILL_INVOCATION_BLOCKED_SHOT=2};
 static bool scenery;
@@ -129,7 +129,10 @@ static bool scenery;
 #define sub_4440E0(o,out) (*(out)=(o))
 #define item_weapon_skill(w) 1
 #define intgame_called_shot(...) HIT_LOC_TORSO
-#define intgame_weapon_aims(weapon) true
+static bool grenade;
+#undef SDL_min
+#define SDL_min(a,b) ((a)<(b)?(a):(b))
+#define intgame_weapon_aims(weapon) (!grenade)
 #define IS_TECH_SKILL(s) false
 #define GET_TECH_SKILL(s) (s)
 #define GET_BASIC_SKILL(s) (s)
@@ -183,6 +186,14 @@ static void agree(void){
     assert(accepted && refusals);
     setup(1,30,3);weapon_range=8;cover=30;
     Decision d={.actor=1,.target=9,.location=100+distance};bool route;assert(!decide(&d,&route) && d.blocked && d.in_range);
+    /* Nothing stops a grenade: the click throws it without asking for the points or the way. */
+    grenade=true;
+    for(int actor=1;actor<=2;actor++)for(int ap=1;ap<4;ap++){
+        setup(actor,ap,9);weapon_range=actor==1?1:5;wall=true;
+        d=(Decision){.actor=actor,.target=9,.location=100+distance,.cost=7};
+        assert(decide(&d,&route) && !route && d.cost==(actor==1?0:SDL_min(2,ap)));
+    }
+    grenade=false;wall=false;
     cover=0;weapon_range=1;
 }
 static void refused(bool result,int ap,int why){

@@ -14,7 +14,7 @@ panel = (ui / "modern_combat_panel.inc").read_text(encoding="utf-8")
 start = intgame.index("bool modern_combat_preview_at(")
 begin = intgame.index("        p->reachable = p->in_range && !p->blocked;\n    } else", intgame.index("p->kind = 1;", start))
 begin = intgame.index("    } else", begin)
-quote = "    if (false) {\n" + intgame[begin:intgame.index("    int steps = p->count", begin)]
+quote = "    if (attack) {\n" + intgame[begin:intgame.index("    int steps = p->count", begin)]
 
 start = panel.index("static bool combat_quoted(int64_t actor)")
 shown = panel[start:panel.index("/* Text that shrinks", start)]
@@ -28,7 +28,7 @@ code = r"""
 #define OBJ_HANDLE_NULL 0
 enum { GROUND, DOOR, ITEM, WALL, LOG };
 typedef struct { int max; unsigned char rotations[200]; } AnimPath;
-typedef struct { int64_t actor, target, location, path[201]; int kind, cost, count, step_cost, range; bool reachable, resources, skill_blocked; } ModernCombatPreview;
+typedef struct { int64_t actor, target, location, path[201]; int kind, cost, count, step_cost, range, rise; bool reachable, resources, skill_blocked; } ModernCombatPreview;
 static bool alt, open = true, tactical_has_preview = true, panel, over_hud;
 static ModernCombatPreview tactical_preview;
 enum { SDL_KMOD_ALT = 1 };
@@ -43,12 +43,19 @@ static bool anim_preview_interaction_path(int64_t a, int64_t t, AnimPath* path) 
 static bool anim_preview_full_path(int64_t a, int64_t to, int64_t attack, AnimPath* path)
 { assert(a == 1); return steps(path, to - 100 - (attack != OBJ_HANDLE_NULL)); }
 static bool location_in_dir(int64_t loc, int rot, int64_t* out) { (void)rot; *out = loc + 1; return true; }
+static bool prone, aims = true, dagger;
+enum { ITEM_INV_LOC_WEAPON };
+static bool critter_is_prone(int64_t a) { (void)a; return prone; }
+static int64_t item_wield_get(int64_t a, int slot) { (void)slot; return a + 10; }
+static bool intgame_weapon_aims(int64_t w) { assert(w == 11); return aims; }
+static bool modern_equipped_throw(int64_t w) { assert(w == 11); return dagger; }
 static bool native_panel(void) { return panel; }
 static bool tactical_preview_over_hud(void) { return over_hud; }
+static int attack; /* an attack or a spell, whose price is settled before this */
 static bool quote(ModernCombatPreview* p, int target, int64_t location, int step, bool through)
 {
     int target_type = target; int64_t from = 100; bool needs_path = false;
-    *p = (ModernCombatPreview){ .actor = 1, .target = target, .location = location, .step_cost = step };
+    *p = (ModernCombatPreview){ .actor = 1, .target = target, .location = location, .step_cost = step, .kind = attack, .cost = attack ? 7 : 0 };
     (void)through;
 """ + quote + r"""
     return true;
@@ -68,6 +75,16 @@ int main(void)
     assert(!quote(&p, WALL, 103, 2, false));
     alt = true; assert(!quote(&p, DOOR, 105, 2, false)); alt = false;
     assert(!quote(&p, GROUND, 100, 2, true));
+    /* Who lies on the ground gets up first, unless the thing is within reach or something is thrown. */
+    prone = true;
+    assert(quote(&p, DOOR, 105, 2, false) && p.rise == 5 && p.cost == 5 + 2 + 8);
+    assert(quote(&p, GROUND, 103, 1, true) && p.rise == 5 && p.cost == 5 + 3);
+    assert(quote(&p, ITEM, 100, 2, false) && !p.rise && p.cost == 1);
+    attack = 1; assert(quote(&p, WALL, 101, 2, false) && p.rise == 5 && p.cost == 12);
+    aims = false; assert(quote(&p, WALL, 101, 2, false) && !p.rise && p.cost == 7); aims = true;
+    dagger = true; assert(quote(&p, WALL, 101, 2, false) && !p.rise && p.cost == 7); dagger = false;
+    attack = 2; assert(quote(&p, WALL, 101, 2, false) && p.rise == 5 && p.cost == 12);
+    attack = 0; prone = false;
     open = false; assert(quote(&p, DOOR, 105, 2, false) && !p.reachable); open = true;
 
     /* Only whoever acts has a price, and only for something in the world or a chosen target. */

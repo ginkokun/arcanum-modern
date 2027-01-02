@@ -179,7 +179,8 @@ int main(void)
     tactical_preview.cost=12;quoted("~12 AP  ·  2 AP short, paid with Fatigue");
     tactical_preview.reachable=false;quoted("No path");
     hud_hidden=false;quoted("");
-    tactical_preview=fine();over_hud=true;quoted("");over_hud=false;tactical_preview.cost=0;quoted("");
+    tactical_preview=fine();over_hud=true;quoted("");over_hud=false;tactical_preview.cost=0;quoted("0 AP"); /* a thrown grenade */
+    tactical_preview.kind=0;quoted("");
 
     /* The bar and the whole End turn button take their own clicks, only in turns. */
     SDL_FRect bar=combat_points_rect(),end=combat_end_turn_rect();
