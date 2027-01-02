@@ -76,6 +76,7 @@ static void world_strip(SDL_FRect rect)
 
 typedef struct CombatKeys {
     SDL_FRect end, allies, mode;
+    float letters; /* of the two keys beside the board */
     bool named; /* there is room for the key that ends the turn */
 } CombatKeys;
 
@@ -85,9 +86,9 @@ static const char* combat_end_key(void)
 }
 
 /* The two keys beside the board have letters a little smaller than the one on it. */
-static const float COMBAT_SIDE_LETTERS = .92f;
+static const float COMBAT_SIDE_LETTERS = .88f, COMBAT_SIDE_AIR = 7.2f;
 
-/* Each is as long as its words, and both words of a key count, so that a click moves nothing. */
+/* Each is as long as the longer of its two words, so that a click moves nothing: in real time the last key says Turn-Based. */
 static CombatKeys combat_keys(void)
 {
     SDL_FRect bar = combat_points_rect();
@@ -103,15 +104,16 @@ static CombatKeys combat_keys(void)
     if (!keys.named) wide = button_text_bounds(BUTTON_FONT, tactical_text(TC_END)).w + air;
     wide = SDL_clamp(wide, 110, most);
     keys.end = (SDL_FRect) { bar.x + 606 - wide, bar.y + 4, wide, 30 };
-    float allies = fmaxf(button_text_bounds(BUTTON_FONT, combat_allies_text(true)).w, button_text_bounds(BUTTON_FONT, combat_allies_text(false)).w) * COMBAT_SIDE_LETTERS + 9;
-    float mode = button_text_bounds(BUTTON_FONT, combat_mode_text(0)).w * COMBAT_SIDE_LETTERS + 9, x = bar.x + bar.w + 10, room = canvas_w - 6 - x - 3;
-    allies = fmaxf(82, allies);
-    mode = fmaxf(73, mode);
-    if (allies + mode > room) {
-        /* The longer one gives way. */
-        if (allies > mode) allies = fmaxf(room / 2, room - mode);
-        else mode = fmaxf(room / 2, room - allies);
-        if (allies + mode > room) allies = mode = room / 2;
+    float allies = fmaxf(button_text_bounds(BUTTON_FONT, combat_allies_text(true)).w, button_text_bounds(BUTTON_FONT, combat_allies_text(false)).w);
+    float mode = fmaxf(button_text_bounds(BUTTON_FONT, combat_mode_text(0)).w, button_text_bounds(BUTTON_FONT, combat_mode_text(1)).w);
+    float x = bar.x + bar.w + 10, room = canvas_w - 6 - x - 3;
+    /* Where there is no room for the words, both keys get the same smaller letters. */
+    keys.letters = fminf(COMBAT_SIDE_LETTERS, (room - 2 * COMBAT_SIDE_AIR) / (allies + mode));
+    allies = allies * keys.letters + COMBAT_SIDE_AIR;
+    mode = mode * keys.letters + COMBAT_SIDE_AIR;
+    if (allies + mode < room) {
+        allies = fmaxf(allies, fminf(76, room - mode));
+        mode = fmaxf(mode, fminf(79, room - allies));
     }
     keys.allies = (SDL_FRect) { x, bar.y + 4, allies, 30 };
     keys.mode = (SDL_FRect) { x + allies + 3, bar.y + 4, mode, 30 };
@@ -131,7 +133,7 @@ static SDL_FRect combat_keys_rect(void)
 static void combat_row_key(SDL_FRect r, int action, const char* label, bool available, float most)
 {
     SDL_FRect ink = button_text_bounds(BUTTON_FONT, label), capital = button_text_bounds(BUTTON_FONT, "H");
-    float scale = fminf(most, (r.w - 8.5f) / fmaxf(1, ink.w));
+    float scale = fminf(most, (r.w - COMBAT_SIDE_AIR + .01f) / fmaxf(1, ink.w));
     SDL_Color color = world_slat_face(r, action, false, available);
     text_draw_scaled(BUTTON_FONT, label, r.x + (r.w - ink.w * scale) / 2 - ink.x * scale, r.y + (r.h - capital.h * scale) / 2 - capital.y * scale, color, scale);
 }
@@ -143,9 +145,9 @@ static void draw_combat_keys(void)
     SDL_FRect row = keys.allies;
     row.w = keys.mode.x + keys.mode.w - row.x;
     world_rail(row);
-    combat_row_key(keys.allies, 1109, combat_allies_text(ai), available, COMBAT_SIDE_LETTERS);
+    combat_row_key(keys.allies, 1109, combat_allies_text(ai), available, keys.letters);
     world_piece(PANEL_POST, (SDL_FRect) { keys.allies.x + keys.allies.w, row.y + 1.75f, 3, 26.5f });
-    combat_row_key(keys.mode, 1112, combat_mode_text(0), available && intgame_mode_get() != INTGAME_MODE_DIALOG, COMBAT_SIDE_LETTERS);
+    combat_row_key(keys.mode, 1112, combat_mode_text(0), available && intgame_mode_get() != INTGAME_MODE_DIALOG, keys.letters);
     if (pending) {
         /* The choice waits for the action in progress. */
         float x = keys.allies.x + keys.allies.w - 5, y = keys.allies.y + 6;
