@@ -1255,15 +1255,18 @@ static void tips_plate_check(void)
     probe_near = 0;
 }
 
-/* The row goes below the target it would lie on. */
+/* The row goes below the target it would lie on, unless the open log is there. */
 static void tips_aim_check(void)
 {
+    const SDL_FRect before = shade;
     float from = shade.y - 20, to = shade.y + shade.h + 20;
+    bool log = fight_log_covers((SDL_FRect) { before.x, to + 6, before.w, before.h });
     probe_aimed = true;
     stands = (TigRect) { screen_w / 2 - 30, (int)(from * screen_h / canvas_h), 60, (int)((to - from) * screen_h / canvas_h) };
     tips_draw();
     probe_aimed = false;
-    tip_check(shade.y > to && shade.y < to + 9 && shade.y + shade.h < canvas_h * 2 / 3 && !memcmp(&shade, &pad_tips_over, sizeof(shade)));
+    if (log) tip_check(!memcmp(&shade, &before, sizeof(shade)));
+    else tip_check(shade.y > to && shade.y < to + 9 && shade.y + shade.h < canvas_h * 2 / 3 && !memcmp(&shade, &pad_tips_over, sizeof(shade)));
     tips_draw();
 }
 
