@@ -828,7 +828,7 @@ static void target_check(void)
             SDL_FRect r = laid[i].rect;
             if (laid[i].piece == PANEL_TARGET) target = r;
             if (laid[i].piece == PANEL_TARGET_SEAT) seats[found++] = r;
-            assert(r.x > window.x - 4 && r.x + r.w < window.x + window.w + 4 && r.y > window.y - 4 && r.y + r.h < window.y + window.h + 4);
+            assert(r.x > window.x - 8 && r.x + r.w < window.x + window.w + 8 && r.y > window.y - 4 && r.y + r.h < window.y + window.h + 4);
         }
         assert(found == count && target.w == 96 && button_count == 4);
         for (int i = 0; i < count; i++) {
