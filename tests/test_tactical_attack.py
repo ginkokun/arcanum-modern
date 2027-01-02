@@ -130,7 +130,11 @@ static bool scenery;
 #define sub_4440E0(o,out) (*(out)=(o))
 #define item_weapon_skill(w) 1
 #define intgame_called_shot(...) HIT_LOC_TORSO
-static bool grenade;
+static bool grenade,shift;
+#define SDL_KMOD_SHIFT 1
+#define tig_kb_get_modifier(m) (shift)
+#undef SDL_max
+#define SDL_max(a,b) ((a)>(b)?(a):(b))
 #undef SDL_min
 #define SDL_min(a,b) ((a)<(b)?(a):(b))
 #define intgame_weapon_aims(weapon) (!grenade)
@@ -185,6 +189,25 @@ static void agree(void){
         if(offered)accepted++;else refusals++;
     }
     assert(accepted && refusals);
+    /* With Shift the click asks only whether the target is within reach now: nobody walks up to it. */
+    shift=true;accepted=refusals=0;
+    for(int actor=1;actor<=2;actor++)for(int range=-1;range<=8;range++)for(int tiles=0;tiles<=9;tiles++)
+    for(int c=0;c<=60;c+=20)for(int way=0;way<6;way++){
+        if(!range)continue;
+        setup(actor,30,tiles);weapon_range=range;cover=c;blocked=way%3==1;wall=way%3==2;scenery=way>=3;
+        Decision d={.actor=actor,.target=9,.location=100+distance,.chance=-1,.cost=4};bool route=false;
+        bool offered=decide(&d,&route);
+        assert(!route && d.cost==4 && offered==attack_in_range(actor,9));
+        assert(d.in_range==(distance<=SDL_max(1,range)) && d.range==SDL_max(1,range));
+        if(!offered && !scenery)assert(d.chance==0);
+        if(offered)accepted++;else refusals++;
+    }
+    assert(accepted && refusals);
+    /* In real time it still does. */
+    setup(1,30,3);combat_turn_based_active=false;
+    Decision walk={.actor=1,.target=9,.location=100+distance};bool way=false;decide(&walk,&way);
+    assert(way && walk.in_range);
+    combat_turn_based_active=true;shift=false;
     setup(1,30,3);weapon_range=8;cover=30;
     Decision d={.actor=1,.target=9,.location=100+distance};bool route;assert(!decide(&d,&route) && d.blocked && d.in_range);
     /* Nothing stops a grenade: the click throws it without asking for the points or the way. */

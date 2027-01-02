@@ -9357,10 +9357,14 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
          * the player's own character and the last two points of a companion (sub_433270 in anim.c). */
         bool thrown = !intgame_weapon_aims(weapon);
         int range = !weapon ? 1 : thrown ? item_throwing_distance(weapon, p->actor) : item_weapon_range(weapon, p->actor);
+        /* With Shift the attack begins with AG_ATTEMPT_ATTACK. During turns it does not walk up to
+         * the target: out of reach it ends at once and costs nothing (sub_429760 in anim.c). */
+        bool stays = tig_kb_get_modifier(SDL_KMOD_SHIFT) && combat_turn_based_is_active();
+        if (stays) range = SDL_max(1, range);
         p->range = range;
         if (thrown) p->cost = player_is_local_pc_obj(p->actor) ? 0 : SDL_min(2, combat_action_points_get());
-        needs_path = !thrown && range <= 1 && location_dist(from, p->location) > 1;
-        p->in_range = (range <= 1 && !thrown) || location_dist(from, p->location) <= range;
+        needs_path = !thrown && !stays && range <= 1 && location_dist(from, p->location) > 1;
+        p->in_range = (range <= 1 && !thrown && !stays) || location_dist(from, p->location) <= range;
         /* The click's own answer: heavy cover refuses an attack as an obstacle does. */
         bool refused = !thrown && !needs_path && p->in_range && !attack_in_range(p->actor, p->target);
         if (obj_type_is_critter(target_type)) {
