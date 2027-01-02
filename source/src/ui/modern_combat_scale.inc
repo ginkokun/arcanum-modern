@@ -118,12 +118,13 @@ static CombatKeys combat_keys(void)
     return keys;
 }
 
-/* From the board to the end of the keys, and down to the panel. */
-static bool combat_keys_region(float x, float y)
+/* From the board to the end of the keys, and down into the panel: a click between them is no order to walk. */
+static SDL_FRect combat_keys_rect(void)
 {
     SDL_FRect bar = combat_points_rect();
     CombatKeys keys = combat_keys();
-    return bar.w > 0 && inside((SDL_FRect) { bar.x, bar.y, keys.mode.x + keys.mode.w - bar.x, bar.h }, x, y);
+    if (bar.w <= 0) return bar;
+    return (SDL_FRect) { bar.x, bar.y, keys.mode.x + keys.mode.w - bar.x, bottom_bar_rect(0, 0, 0, 0).y + 1 - bar.y };
 }
 
 /* Words too long for their key get smaller letters: they stay whole and in one line. */
@@ -188,13 +189,14 @@ static void draw_combat_count(float x, float y, int points, int maximum, bool mi
     if (fit > .55f) combat_scale_word(0, most, x, y, end - x + 1, 19 * fit, GAME_QUIET);
 }
 
-/* The price, and what is left. The price keeps its size, for it is what one looks for. */
+/* The price, and what is left. Long words get 64 units, as many as they ever had, and the price gives way to them. */
 static void draw_combat_price(float x, float y, float end, const char* price, SDL_Color color, const char* left, SDL_Color rest)
 {
     float large = fmaxf(1, text_scale / 100.0f), figure = 24.5f * fminf(large, 1.42f), letters = 20 * large;
     float wide = combat_scale_width(2, price, figure), words = left ? combat_scale_width(0, left, letters) : 0, gap = 7;
     if (words > 64) letters *= 64 / words, words = 64;
     if (wide + gap + words > end - x) x -= 6, gap = 5;
+    if (wide + gap + words > end - x) figure *= (end - x - gap - words) / wide;
     x += combat_scale_word(2, price, x, y, end - x, figure, color) + gap;
     if (left) combat_scale_word(0, left, x, y, end - x + 1, letters * fminf(1, (end - x) / words), rest);
 }

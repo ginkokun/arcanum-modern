@@ -10,7 +10,12 @@ static SDL_FRect combat_points_rect(void)
     if(!tactical_active() || hud_hidden)return (SDL_FRect){0};
     return (SDL_FRect){(canvas_w-640)/2,bottom_bar_rect(0,0,0,0).y-(world_sheet?39.6f:37),640,38}; /* the painted board stands clear of the panel */
 }
-static bool combat_keys_region(float x,float y);
+static SDL_FRect combat_keys_rect(void);
+/* Everything that stands in the row of points, with the keys beside it. */
+static SDL_FRect combat_row_rect(void)
+{
+    return world_sheet?combat_keys_rect():combat_points_rect();
+}
 static SDL_FRect combat_end_turn_rect(void)
 {
     SDL_FRect r=combat_points_rect();
@@ -18,7 +23,7 @@ static SDL_FRect combat_end_turn_rect(void)
 }
 static bool combat_points_region(float x,float y)
 {
-    if(world_sheet)return combat_keys_region(x,y);
+    if(world_sheet)return combat_row_rect().w>0 && inside(combat_row_rect(),x,y);
     SDL_FRect end=combat_end_turn_rect();
     return combat_points_rect().w>0 && (inside(combat_points_rect(),x,y)
         || inside((SDL_FRect){end.x-3,end.y-3,end.w+6,end.h+6},x,y));

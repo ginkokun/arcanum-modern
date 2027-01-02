@@ -259,7 +259,7 @@ static int SDL_GetKeyFromScancode(int s,int m,bool e){(void)m;(void)e;return s;}
 static const char* key_aim_name(int location){static const char* names[]={", (comma)",".","/"};return names[location];}
 static struct { SDL_FRect r; int action; char label[128]; bool lit,enabled; } aims[4];static int aim_count;
 static SDL_FRect points_bar;
-static SDL_FRect combat_points_rect(void){return points_bar;}
+static SDL_FRect combat_row_rect(void){return points_bar;}
 static bool native_panel(void){return panel_open;}
 static bool obj_handle_is_valid(int64_t o){return o && !gone[o];}
 static ObjectID obj_get_id(int64_t o){return (ObjectID){ids[o]};}

@@ -33,7 +33,7 @@ static void hover_hold_set(int64_t object)
     hover_hold.object=object;hover_hold.fresh=true;hover_hold.behind=false;hover_hold.approached=0;
     if(object)hover_hold.id=obj_get_id(object);
 }
-static SDL_FRect combat_points_rect(void);
+static SDL_FRect combat_row_rect(void);
 
 static float hover_panel_distance(void)
 {
@@ -127,7 +127,7 @@ static SDL_FRect hover_panel_rect(void)
  * symbol, which stands on the panel, or the quote of an action. */
 static float hover_panel_clear(SDL_FRect notice)
 {
-    const SDL_FRect shown[]={hover_panel_rect(),combat_points_rect(),hit_hint_visible?hit_hint_rect:(SDL_FRect){0},
+    const SDL_FRect shown[]={hover_panel_rect(),combat_row_rect(),hit_hint_visible?hit_hint_rect:(SDL_FRect){0},
         tactical_has_preview?tactical_quote_rect:(SDL_FRect){0}};
     for(int i=0;i<4;i++)if(shown[i].h>0 && notice.x<shown[i].x+shown[i].w && notice.x+notice.w>shown[i].x
         && notice.y<shown[i].y+shown[i].h && notice.y+notice.h>shown[i].y)notice.y=fmaxf(8,shown[i].y-notice.h-6);

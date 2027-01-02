@@ -126,6 +126,8 @@ def moved(before, after):
         if action == other and action in KEYS and fighters(before):
             if new[2] * new[3] < old[2] * old[3]:
                 yield f'control {action} has less to hit: {new} instead of {old}'
+            if new[3] < 29.9:
+                yield f'control {action} is too low to hit: {new}'
             continue
         name, shift = next(((name, by) for name, (fits, by) in MOVED.items() if fits(action, old)), ('', (0, 0, 0, 0)))
         shift = shifted(name, shift, action, before)
