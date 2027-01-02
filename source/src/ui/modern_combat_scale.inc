@@ -68,10 +68,10 @@ static void draw_combat_scale(float x, float y, CombatSpending spending, int poi
             snprintf(text, sizeof(text), "%d", i);
             wide = button_text_bounds(0, text).w * scale;
             world_piece(PANEL_SCALE_RUBBED, (SDL_FRect) { at - (i < 10 ? 6.5f : 10), y + 18.5f, i < 10 ? 13 : 20, 11.5f });
-            text_draw_scaled(0, text, at - wide / 2 + .7f, y + 30.2f - 18.2f, (SDL_Color) { 255, 232, 180, 97 }, scale);
+            text_draw_scaled(0, text, at - wide / 2 + .7f, y + 29.9f - 18.2f, (SDL_Color) { 255, 232, 180, 97 }, scale);
             /* Engraved figures are bolder than printed ones. */
-            text_draw_scaled(0, text, at - wide / 2 - .25f, y + 29.2f - 18.2f, (SDL_Color) { 16, 8, 4, 255 }, scale);
-            text_draw_scaled(0, text, at - wide / 2 + .25f, y + 29.2f - 18.2f, (SDL_Color) { 16, 8, 4, 255 }, scale);
+            text_draw_scaled(0, text, at - wide / 2 - .25f, y + 28.9f - 18.2f, (SDL_Color) { 16, 8, 4, 255 }, scale);
+            text_draw_scaled(0, text, at - wide / 2 + .25f, y + 28.9f - 18.2f, (SDL_Color) { 16, 8, 4, 255 }, scale);
         }
         combat_scale_mark(at, y + 14.8f, y + (figure ? 18.9f : 17.6f), figure ? 1.1f : .84f);
     }
@@ -119,7 +119,8 @@ static CombatKeys combat_keys(void)
     if (bar.w <= 0) return keys;
     char text[160];
     const char* key = combat_end_key();
-    const float air = 14, most = 128;
+    /* Large letters give way here: beside them the price needs its place. */
+    const float air = 8.5f, most = text_scale > 100 ? 110 : 122;
     snprintf(text, sizeof(text), "%s [%s]", tactical_text(TC_END), key);
     float wide = button_text_bounds(BUTTON_FONT, text).w + air;
     keys.named = *key && wide <= most;
@@ -187,21 +188,37 @@ static float combat_scale_word(int font, const char* text, float x, float baseli
     return world_line(font, text, x, baseline, width, scale, false, color);
 }
 
-/* Words of one line that keep their proportion when they have to give way. */
-static void combat_scale_words(const char* const* texts, const int* fonts_used, const float* sizes, const float* gaps, const SDL_Color* colors,
-    int count, SDL_FRect place)
+static float combat_scale_width(int font, const char* text, float size)
 {
-    float total = 0, large = SDL_clamp(text_scale / 100.0f, 1, 1.25f), air = 0;
-    for (int i = 0; i < count; i++) {
-        total += button_text_bounds(fonts_used[i], texts[i]).w * sizes[i] / fonts[fonts_used[i]].size;
-        air += gaps[i];
-    }
-    if (total <= 0) return;
-    float scale = fmaxf(.62f, fminf(large, (place.w - air) / total)), x = place.x;
-    for (int i = 0; i < count; i++) {
-        x += gaps[i];
-        x += combat_scale_word(fonts_used[i], texts[i], x, place.y, place.x + place.w - x, sizes[i] * scale, colors[i]);
-    }
+    return button_text_bounds(font, text).w * size / fonts[font].size;
+}
+
+/* Whose points these are and how many, in letters that grow with the size of the text. The maximum
+ * also stands at the end of the scale and gives way first. */
+static void draw_combat_count(float x, float y, int points, int maximum, bool mine)
+{
+    const float end = x + 81;
+    float large = SDL_clamp(text_scale / 100.0f, 1, 1.18f), name = 19 * large, figure = 27 * fminf(large, 1.1f);
+    char have[16], most[16];
+    snprintf(have, sizeof(have), "%d", points);
+    snprintf(most, sizeof(most), "/ %d", maximum);
+    float taken = combat_scale_width(0, tactical_text(TC_AP), name) + combat_scale_width(3, have, figure) + 4.5f, rest = combat_scale_width(0, most, 19);
+    /* A large text begins nearer to the portrait. */
+    if (taken + rest > end - x) x -= 3;
+    x += combat_scale_word(0, tactical_text(TC_AP), x, y, 40, name, GAME_QUIET) + 2;
+    x += combat_scale_word(3, have, x, y, end - x, figure, mine ? GAME_CHOSEN : GAME_QUIET) + 2.5f;
+    float fit = fminf(1, (end - x) / rest);
+    if (fit > .55f) combat_scale_word(0, most, x, y, end - x + 1, 19 * fit, GAME_QUIET);
+}
+
+/* The price, and what is left. The price keeps its size, for it is what one looks for. */
+static void draw_combat_price(float x, float y, float end, const char* price, SDL_Color color, const char* left, SDL_Color rest)
+{
+    float large = SDL_clamp(text_scale / 100.0f, 1, 1.25f), figure = 24.5f * large, letters = 20 * large;
+    float wide = combat_scale_width(2, price, figure), words = left ? combat_scale_width(0, left, letters) : 0, gap = 7;
+    if (wide + gap + words > end - x) x -= 6, gap = 5;
+    x += combat_scale_word(2, price, x, y, end - x, figure, color) + gap;
+    if (left) combat_scale_word(0, left, x, y, end - x + 1, letters * fminf(1, (end - x) / words), rest);
 }
 
 static void draw_combat_row(int64_t actor, bool ready)
@@ -214,24 +231,19 @@ static void draw_combat_row(int64_t actor, bool ready)
     CombatSpending spending = { points, 0, 0, true };
     if (quoted) spending = combat_spending(p, points, refused, player_is_local_pc_obj(actor) && critter_fatigue_current(actor) > 1);
     CombatKeys keys = combat_keys();
-    char have[16], most[16], price[16], left[64];
-    SDL_Color light = mine ? GAME_CHOSEN : GAME_QUIET;
     world_strip(r);
     world_piece(PANEL_EYE, (SDL_FRect) { r.x + 24.8f, r.y + 3.3f, 25.4f, 31.4f });
     tactical_portrait_framed(actor, (SDL_FRect) { r.x + 27, r.y + 5.5f, 21, 27 });
-    snprintf(have, sizeof(have), "%d", points);
-    snprintf(most, sizeof(most), "/ %d", maximum);
-    combat_scale_words((const char*[]) { tactical_text(TC_AP), have, most }, (int[]) { 0, 3, 0 }, (float[]) { 19, 27, 19 }, (float[]) { 0, 2, 2.5f },
-        (SDL_Color[]) { GAME_QUIET, light, GAME_QUIET }, 3, (SDL_FRect) { r.x + 55, r.y + 25.5f, 79, 0 });
+    draw_combat_count(r.x + 55, r.y + 25.5f, points, maximum, mine);
     draw_combat_scale(r.x + 148, r.y + 3.5f, spending, points, maximum, mine);
     if (quoted && p->cost > 0) {
         bool over = !refused && p->cost > points;
-        if (refused) snprintf(price, sizeof(price), "(%d)", p->cost);
-        else snprintf(price, sizeof(price), "−%d", p->cost);
+        char price[16], left[64];
+        snprintf(price, sizeof(price), refused ? "(%d)" : "−%d", p->cost);
         snprintf(left, sizeof(left), tr("reste %d", "%d left"), spending.left);
-        combat_scale_words((const char*[]) { price, left }, (int[]) { 2, 0 }, (float[]) { 24.5f, 19 }, (float[]) { 0, 7 },
-            (SDL_Color[]) { refused ? GAME_QUIET : over ? GAME_BAD : GAME_GOLD, over ? GAME_BAD : GAME_TEXT }, spending.none ? 1 : 2,
-            (SDL_FRect) { r.x + 399, r.y + 26, keys.end.x - r.x - 399 - 5, 0 });
+        /* Nothing is left to tell when nothing will be spent. */
+        draw_combat_price(r.x + 399, r.y + 26, keys.end.x - 4, price, refused ? GAME_QUIET : over ? GAME_BAD : GAME_GOLD,
+            spending.none ? NULL : left, over ? GAME_BAD : GAME_TEXT);
     }
     char end[160];
     if (keys.named) snprintf(end, sizeof(end), "%s [%s]", tactical_text(TC_END), combat_end_key());
