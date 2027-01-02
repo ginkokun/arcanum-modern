@@ -65,7 +65,7 @@ static const struct {
     { "hint-slot", 1, 1, HINT, 301 },
     { "hint-key", 1, 1, HINT, 9 },
     { "hint-cut", 1, 1, HINT, CUT },
-    { "hint-seat", 1, 3, FIGHT | HINT | QUOTE, 1201 },
+    { "hint-seat", 1, 3, FIGHT | HINT | QUOTE, 1203 }, /* the hero: a name over an enemy is that of the bottom panel */
     { "hint-seat-last", 7, 1, FIGHT | HINT | QUOTE | LARGE, 1209 },
 };
 

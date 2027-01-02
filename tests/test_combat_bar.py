@@ -42,7 +42,7 @@ hover = function(panel, "static void hover_description(const ModernDetails* deta
 hover = function(bottom, """static void draw_hover_text(const ModernDetails* detail, int font, float step,
     const char* text, SDL_FRect rect, int offset, bool has_title)""") + hover
 hover += function(panel, "static void draw_panel_text(const ModernDetails* detail,SDL_FRect text,float line_height)")
-paragraph = function(main, "static int text_paragraph(int font,float line_height,const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center)")
+paragraph = function(main, "static const char* text_line_end(int font,const char* start,float room)") + function(main, "static int text_paragraph(int font,float line_height,const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center)")
 order_rect = function(combat, "static bool tactical_order_wide(void)") + function(combat, "static SDL_FRect tactical_order_rect(int column)")
 order_hint = function(combat, "static void draw_tactical_order_hint(void)")
 

@@ -132,6 +132,7 @@ int64_t inven_ui_drag_item_obj_get(void) { return 0; }
 bool tig_net_is_active(void) { return false; }
 bool dialog_ui_is_local_pc_in_dialog(void) { return false; }
 bool combat_turn_based_is_active(void) { return false; }
+bool combat_tactical_enabled(void) { return false; }
 bool combat_realtime_active(void) { return false; }
 int64_t combat_input_actor(void) { return HERO; }
 int hrp_iso_window_width_get(void) { return screen_w; }
