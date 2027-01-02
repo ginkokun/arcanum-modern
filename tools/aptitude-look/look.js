@@ -15,9 +15,9 @@ function technology(T) {
       lights[1].push({ x: cx, y: 135, z: 33, r: 112, s: 30, i: 7.6, c: AMBER });
     }
   });
-  /* the frame of the slot; the wheels in it are a film */
+  /* the frame of the slot, below the thin line of brass; the wheels in it are a film */
   at(2, () => {
-    const [x, y, w, h] = [68.5, 15, 36, 64];
+    const [x, y, w, h] = [68.5, 20, 36, 64];
     T.part({ box: pad(x, y, w, h), draw: rr(x, y, w, h, 2.5), z: 9, prof: P.rail(5, 3), m: cop({ x: 40, age: .6 }) });
     T.part({ box: pad(x, y, w, h), draw: rr(x + 3.2, y + 3.2, w - 6.4, h - 6.4, 1), z: 3, prof: P.flat(0), m: lacquer([.005, .004, .003], { r: .7, s: .3 }) });
     for (const [a, b] of [[1.9, 1.9], [34.1, 1.9], [1.9, 62.1], [34.1, 62.1]]) T.rivet(x + a, y + b, 1.35, iron({ age: .3 }));
@@ -143,7 +143,7 @@ async function makeLook(names, fitted, pictures) {
     still.push({ panel: id, step: 0, picture, left: -edge, top: -edge }); if (!fitted) continue;
     const top = name === 'top', scale = top ? FINE / U : PX;
     /* the faces lie in their collars while the light is drawn */
-    const rounds = top ? [['face_blank', ...tp(39, 45)]] : FACES.map((n, i) => [n, BUTTONS[i][0] + T.dx, BUTTONS[i][1] + T.dy]), r = (top ? 30 * TOP * U * ROUND.face : 34.4 * WIDE.face) * scale;
+    const rounds = top ? [['face_blank', ...tp(39, 45)]] : FACES.map((n, i) => [n, BUTTONS[i][0] + T.dx, BUTTONS[i][1] + T.dy]), r = (top ? 30 * TOP * U * ROUND.face : WHEEL * WIDE.face) * scale;
     /* Each step is drawn with what is there by then and no more, or a lamp would light a root that has not grown yet.
      * Where a further step leaves the light as it was and adds nothing in its place, its picture lasts longer. */
     const plain = [T.z, T.id, T.parts, OX, OY], layers = {};

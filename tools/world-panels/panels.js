@@ -110,7 +110,7 @@ function bottomPanel(T) {
     T.part({ box: B, draw: disc(x, 28, 13.2), z: 11, prof: P.flat(0), m: dull() }); T.part({ box: B, draw: ring(x, 28, 9.6, 12), z: 11, prof: P.round(2, 1), m: oldBrass() });
     T.part({ box: B, draw: disc(x, 28, 7.6), z: 11, prof: P.dome(6.5, 7.6), m: steel({ age: .3, spots: .3 }) });
   }
-  for (const [x, y] of BUTTONS) collar(T, x, y, 34.4, x * 2, WIDE);
+  for (const [x, y] of BUTTONS) collar(T, x, y, WHEEL, x * 2, WIDE);
   T.window(81.5, 94.7, 129.5, 31, { t: 5, r: 2.5, h: 3.4, deep: 5 });
   /* the gauges: clamps, cap and foot of brass around a dark bed; the liquid and the glass are pieces */
   for (const f of [0, 1]) {
@@ -135,13 +135,14 @@ function bottomPanel(T) {
     for (const y of [115.5, 126.5, 150.5, 161.5]) seg(20.8, y, 1.4, oldBrass(), 1.08);
   }
 }
-const BUTTONS = [[146.5, 49.4], [923.5, 48.8], [864.8, 100.3], [923.2, 161.2]];
+/* the round buttons and the radius of their collars: the two upper ones leave wood below the thin line of brass */
+const BUTTONS = [[146.5, 53.5], [923.5, 53.5], [864.8, 100.3], [923.2, 161.2]], WHEEL = 31.8;
 
 /* ---- what lies on them ---- */
 const keyFace = (name, lit) => [51, 51, {}, (T, art) => { const q = p(0, 0, 51, 51); T.part({ box: pad(...q), draw: rr(...q, 3), z: 'on', prof: P.round(3.8, 3), m: enamel() }); sign(T, art, name, ...p(25.5, 25.5), (name === 'globe' ? 42 : name === 'map' ? 50 : name === 'bag' ? 51 : 52) * U, lit && ember()); }, { edge: 3, on: -4.6 }];
 /* a round face; r is the radius of the collar around it */
 const roundFace = (r, draw, o = ROUND) => { const d = Math.ceil(r * o.face / U * 2 / 3) * 3; return [d, d, {}, (T, art) => draw(T, art, ...p(d / 2, d / 2)), { edge: 3, on: -4 }]; };
-const signFace = (name, size) => roundFace(34.4, (T, art, x, y) => { face(T, x, y, 34.4, enamel(), .2, WIDE); sign(T, art, name, x - .7, y, size, picture({ gain: .8 })); }, WIDE);
+const signFace = (name, size) => roundFace(WHEEL, (T, art, x, y) => { face(T, x, y, WHEEL, enamel(), .2, WIDE); sign(T, art, name, x - .7, y, size, picture({ gain: .8 })); }, WIDE);
 /* The red of a plate glows in its middle and dies away to the sides and below. The even red of the windows (hot)
  * is for pieces that get longer; a plate never gets wider. */
 const glow = (x, y, w, h) => { const wood = walnut({ gain: 2, x: x * 3, y: y * 2 }); return (M, ux, uy, cav) => {
@@ -252,14 +253,14 @@ const PANELS = {
   lit_gear: keyFace('gear', 1), lit_book: keyFace('book', 1), lit_map: keyFace('map', 1), lit_globe: keyFace('globe', 1), lit_bag: keyFace('bag', 1),
   face_blank: roundFace(30 * TOP * U, (T, art, x, y) => face(T, x, y, 30 * TOP * U, lacquer([.022, .0165, .0075], { r: .2 }), .24)),
   /* combat: a shield of red enamel with the old slash */
-  face_fight: roundFace(34.4, (T, art, x, y) => {
+  face_fight: roundFace(WHEEL, (T, art, x, y) => {
     const shield = s => g => { g.translate(x, y); g.scale(s, s); g.beginPath(); g.moveTo(-14, -15); g.quadraticCurveTo(0, -11, 14, -15); g.bezierCurveTo(15.5, 2, 10, 12, 0, 17); g.bezierCurveTo(-10, 12, -15.5, 2, -14, -15); g.fill(); }, B = pad(x - 27, y - 27, 54, 54);
-    face(T, x, y, 34.4, enamel(), .2, WIDE); T.part({ box: B, draw: shield(1.36), z: 'on', prof: P.round(2, 1.1), m: brass() }); T.part({ box: B, draw: shield(1.18), z: 'on', prof: P.dome(1.6, 9), m: lacquer([.30, .012, .010], { r: .12 }) });
-    T.part({ box: B, draw: g => { shield(1.18)(g); g.globalCompositeOperation = 'destination-in'; g.lineWidth = 5.2; g.beginPath(); g.moveTo(-15, 15); g.lineTo(15, -15); g.stroke(); }, z: 'on', prof: P.round(1.2, 1), m: lacquer([.010, .008, .007], { r: .2 }) });
+    face(T, x, y, WHEEL, enamel(), .2, WIDE); T.part({ box: B, draw: shield(1.26), z: 'on', prof: P.round(2, 1.1), m: brass() }); T.part({ box: B, draw: shield(1.09), z: 'on', prof: P.dome(1.6, 9), m: lacquer([.30, .012, .010], { r: .12 }) });
+    T.part({ box: B, draw: g => { shield(1.09)(g); g.globalCompositeOperation = 'destination-in'; g.lineWidth = 5.2; g.beginPath(); g.moveTo(-15, 15); g.lineTo(15, -15); g.stroke(); }, z: 'on', prof: P.round(1.2, 1), m: lacquer([.010, .008, .007], { r: .2 }) });
   }, WIDE),
-  face_skills: signFace('key', 58.5), face_spells: signFace('turn', 59), face_schematics: signFace('cog', 55.5),
+  face_skills: signFace('key', 54), face_spells: signFace('turn', 54.5), face_schematics: signFace('cog', 51.3),
   /* a button that has nothing to do in a fight gets a blind cover */
-  face_cover: roundFace(34.4, (T, art, x, y) => { face(T, x, y, 34.4, steel({ x: 3, y: 9, age: .8, rust: .3 }), .1, WIDE); for (let i = 0; i < 4; i++) T.screw(x + Math.cos(i * Math.PI / 2 + .6) * 22, y + Math.sin(i * Math.PI / 2 + .6) * 22, 2.6, oldBrass(), i * 1.3 + .4); }, WIDE),
+  face_cover: roundFace(WHEEL, (T, art, x, y) => { face(T, x, y, WHEEL, steel({ x: 3, y: 9, age: .8, rust: .3 }), .1, WIDE); for (let i = 0; i < 4; i++) T.screw(x + Math.cos(i * Math.PI / 2 + .6) * 20.3, y + Math.sin(i * Math.PI / 2 + .6) * 20.3, 2.6, oldBrass(), i * 1.3 + .4); }, WIDE),
   /* a window in the brass of the purse, for the ammunition, and the frame of the two keys of a fight */
   purse: [156, 45, { left: 12, top: 12, right: 12, bottom: 12 }, T => T.window(5, 5, 156 * U - 10, 45 * U - 10, { t: 5, r: 2.5, h: 3.4, deep: 5 }), { on: 0 }],
   purse_tall: [156, 58, { left: 12, top: 12, right: 12, bottom: 12 }, T => T.window(5, 5, 156 * U - 10, 58 * U - 10, { t: 5, r: 2.5, h: 3.4, deep: 5 }), { on: 0 }],

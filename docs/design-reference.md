@@ -516,14 +516,14 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2112 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
-| world-panels.png | 2048 × 2472 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
+| world-panels.png | 2048 × 2516 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
 | game-fittings.png | 2048 × 1340 | What the inventory does not need: for spells, skills, schematics, sleep, fate, amounts and maps, on the same scale. |
 | game-hero.png | 2048 × 1920 | The character sheet: lens, dials, plates, keys, tubes and wheels, 2.32 pixels to a unit of the sheet of 800 × 400. |
 | game-book.png | 128 × 752 | The ribbon and the marks of the log book. |
 | game-signs.png | 508 × 508 | The nine signs of containers, each as large as a screen of 3840 × 2160 shows it. |
 | game-papers.png | 2048 × 2252 | What one reads: the book, a sheet, a plaque, the writing pad and the print, and the slip of a note, 1.2 pixels to a unit. |
-| aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 2180, 2048 × 2092 | The panels in the wood and metal of a side, and the fittings of its steps. |
-| aptitude-technology-live.png, aptitude-magick-live.png | 2048 × 1012, 2048 × 1368 | What moves on them, and the light of each step. |
+| aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 2168, 2048 × 2152 | The panels in the wood and metal of a side, and the fittings of its steps. |
+| aptitude-technology-live.png, aptitude-magick-live.png | 2048 × 1012, 2048 × 1352 | What moves on them, and the light of each step. |
 | aptitude-technology-hero.png, aptitude-magick-hero.png | 2048 × 1920 | game-hero.png in the wood and metal of a side. |
 | aptitude-technology-board.png, aptitude-magick-board.png | 1856 × 996 | game-board.png in the wood and metal of a side. |
 | aptitude-technology-sheet.png, aptitude-magick-sheet.png | 2048 × 872, 2048 × 1900 | The fittings of the character sheet for each step, their light and what moves. |

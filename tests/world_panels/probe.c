@@ -1015,14 +1015,14 @@ static void talk_check(void)
             /* Each is as far from the middle as the other, its bend lies on the rounded edge, and it is 3 units clear of
              * the nearest collar and of the brass before the gears. The places are those of bottomPanel() in panels.js. */
             SDL_FRect panel = bottom_bar_rect(0, 0, BOTTOM_BAR_SOURCE_WIDTH, BOTTOM_BAR_SOURCE_HEIGHT);
-            static const float collars[][2] = { { 146.5f, 49.4f }, { 923.5f, 48.8f } };
+            static const float collars[][2] = { { 146.5f, 53.5f }, { 923.5f, 53.5f } };
             const float drawn = panel.w / 1040;
             bool left = r.x < canvas_w / 2;
             strap_from[left] = fabsf(r.x + r.w / 2 - panel.x - panel.w / 2);
             assert(r.y + r.h * 35.5f / 54 < panel.y + 3 * drawn && r.y + r.h * 47 / 54 > panel.y + 9 * drawn);
             for (int c = 0; c < 2; c++) {
                 float x = panel.x + collars[c][0] * drawn, y = panel.y + collars[c][1] * drawn;
-                assert(hypotf(x - fmaxf(r.x, fminf(r.x + r.w, x)), y - fmaxf(r.y, fminf(r.y + r.h, y))) >= 34.4f * drawn + 3);
+                assert(hypotf(x - fmaxf(r.x, fminf(r.x + r.w, x)), y - fmaxf(r.y, fminf(r.y + r.h, y))) >= 31.8f * drawn + 3);
             }
             assert(left ? r.x + r.w + 3 <= panel.x + 199.8f * drawn : r.x - 3 >= panel.x + 844.7f * drawn);
         }

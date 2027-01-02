@@ -11,7 +11,7 @@ enum { APTITUDE_CALM = 10 };
 static const int APTITUDE_STEPS[] = { APTITUDE_CALM, 15, 30, 45, 60, 75 };
 /* Places on the bottom panel are halves of the picture that bottom_bar_rect measures with. */
 static const float APTITUDE_HALVES = 1040, APTITUDE_ROUND = 25.4f, APTITUDE_BALL = 20.32f, APTITUDE_STONE = 50;
-static const SDL_FRect APTITUDE_TRAIN = { 71.5f, 18, 30, 58 };
+static const SDL_FRect APTITUDE_TRAIN = { 71.5f, 23, 30, 58 };
 /* The small balls of the top panel, in the places of its former picture, which was so wide. */
 static const float APTITUDE_TOP = 1370;
 static const SDL_FPoint APTITUDE_BEADS[] = { { 13.5f, 15 }, { 13.5f, 77.5f }, { 463, 15 }, { 884, 15 }, { 1356.5f, 15 }, { 1356.5f, 77.5f } };

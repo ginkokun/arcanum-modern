@@ -309,7 +309,7 @@ static void draw_combat_mode_button(SDL_FRect content,bool turn_based);
 /* A round button. x and y are the middle of its rim. */
 static void bottom_bar_round(int piece,float x,float y,SDL_FRect zone,int action,bool available)
 {
-    world_button(piece,bottom_bar_rect(x-61,y-61,122,122),zone,action,available,255);
+    world_button(piece,bottom_bar_rect(x-55.75f,y-55.75f,111.5f,111.5f),zone,action,available,255);
 }
 
 /* A sign of the game beside a figure. It brings a black field of its own, which would
@@ -331,11 +331,11 @@ static void world_icon(int number, SDL_FRect r)
  * round button with a cover and has two keys at the left. */
 static void draw_bottom_bar_pieces(int64_t purse,int64_t owner,bool available,bool combat,int ammo_type)
 {
-    bottom_bar_round(PANEL_FACE_FIGHT,293,98.8f,bottom_bar_rect(226,36,134,136),combat?1103:7,available);
-    bottom_bar_round(PANEL_FACE_SKILLS,1847,97.6f,bottom_bar_rect(1774,36,134,136),5,available);
+    bottom_bar_round(PANEL_FACE_FIGHT,293,107,bottom_bar_rect(226,36,134,136),combat?1103:7,available);
+    bottom_bar_round(PANEL_FACE_SKILLS,1847,107,bottom_bar_rect(1774,36,134,136),5,available);
     bottom_bar_round(PANEL_FACE_SPELLS,1729.6f,200.6f,bottom_bar_rect(1657,138,134,136),6,available);
     if(combat) {
-        world_piece(PANEL_FACE_COVER,bottom_bar_rect(1785.4f,261.4f,122,122));
+        world_piece(PANEL_FACE_COVER,bottom_bar_rect(1790.65f,266.65f,111.5f,111.5f));
         world_piece(PANEL_FRAME_KEYS,bottom_bar_rect(189,287,206.9f,111.4f));
         top_bar_key(0,bottom_bar_rect(200,298,90.2f,90.2f),bottom_bar_rect(174,287,118.5f,111),1105,available);
         top_bar_key(1,bottom_bar_rect(294.8f,298,90.2f,90.2f),bottom_bar_rect(292.5f,287,103,111),1104,available);
