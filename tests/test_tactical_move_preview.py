@@ -87,7 +87,7 @@ int main(void)
 
 assert 'p->reachable = anim_preview_full_path(p->actor, p->location, p->target, &path);' in intgame, \
     'the tactical preview must quote the full route'
-assert 'if((refused && !reason) || (!refused && p->cost<=0)' in combat_ui and 'if(!refused)snprintf(text' in combat_ui, \
+assert 'if((refused && !reason) || (!refused && p->cost<=0 && p->kind!=1)' in combat_ui and 'if(!refused)snprintf(text' in combat_ui, \
     'a blocked preview must not quote a cost'
 
 with tempfile.TemporaryDirectory(prefix='arcanum-move-preview-') as d:

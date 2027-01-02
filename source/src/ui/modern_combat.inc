@@ -416,11 +416,12 @@ typedef struct CombatSpending {
  * paid tile by tile, and who cannot pay for the next tile stops and keeps the rest. Who has reached
  * the thing and cannot pay for it loses what was left. Whether fatigue pays for one tile more is
  * asked of the engine: it does so for the player's own character only, and only for the last point.
- * Not foretold, because the price of the order leaves it out: a thrown grenade, which the engine
- * charges otherwise, getting up first, and running until one is exhausted. */
+ * Getting up is paid before all this. The engine asks for the price of an attack or a spell without
+ * it, so that one may get up and find that the rest does not suffice.
+ * Not foretold: running until one is exhausted. */
 static CombatSpending combat_spending(const ModernCombatPreview* p,bool refused)
 {
-    int points=combat_action_points_get(),route=SDL_max(0,p->count-1);
+    int points=combat_action_points_get(),route=SDL_max(0,p->count-1),standing=SDL_max(0,points-p->rise);
     CombatSpending result={points,0,0,0,true};
     if(refused || p->cost<=0)return result;
     result.missing=SDL_max(0,p->cost-points);
@@ -428,11 +429,13 @@ static CombatSpending combat_spending(const ModernCombatPreview* p,bool refused)
         result.steps=route;
         result.left=SDL_max(0,points-p->cost);
     } else if(p->kind==0 || p->kind==3) {
-        int steps=p->step_cost>0?SDL_min(route,points/p->step_cost):0;
-        result.left=points-steps*p->step_cost;
-        if(steps<route && combat_plan_affordable(p->actor,steps+1,p->step_cost,0,NULL)){steps++;result.left=0;}
+        int steps=p->step_cost>0?SDL_min(route,standing/p->step_cost):0;
+        result.left=standing-steps*p->step_cost;
+        if(steps<route && result.left>0 && combat_plan_affordable(p->actor,steps+1,p->step_cost,p->rise,NULL)){steps++;result.left=0;}
         if(p->kind==3 && steps==route)result.left=0;
         result.steps=steps;
+    } else if(p->rise && combat_plan_affordable(p->actor,route,p->step_cost,p->cost-p->rise-route*p->step_cost,NULL)) {
+        result.left=p->kind==1?standing:0; /* a spell is not asked for again */
     } else return result;
     result.none=false;
     result.taken=points-result.left;

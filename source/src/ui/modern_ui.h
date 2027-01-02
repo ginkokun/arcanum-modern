@@ -12,6 +12,7 @@
 typedef struct ModernCombatPreview {
     int64_t actor, target, location;
     int kind, cost, step_cost, chance, radius, count, range, fatigue_cost;
+    int rise; /* part of the cost: who lies on the ground pays for getting up first */
     bool reachable, affordable, fatigue, blocked, in_range, resources, skill_blocked;
     int64_t path[201];
 } ModernCombatPreview;

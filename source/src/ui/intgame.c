@@ -9355,7 +9355,11 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
         }
         int range = weapon ? item_weapon_range(weapon, p->actor) : 1;
         p->range = range;
-        needs_path = range <= 1 && location_dist(from, p->location) > 1;
+        /* A grenade is thrown from where one stands, whatever is in the way. It costs nothing of
+         * the player's own character and the last two points of a companion (sub_433270 in anim.c). */
+        bool thrown = !intgame_weapon_aims(weapon);
+        if (thrown) p->cost = player_is_local_pc_obj(p->actor) ? 0 : SDL_min(2, combat_action_points_get());
+        needs_path = !thrown && range <= 1 && location_dist(from, p->location) > 1;
         p->in_range = range <= 1 || location_dist(from, p->location) <= range;
         /* The click's own answer: heavy cover refuses an attack as an obstacle does. */
         bool refused = !needs_path && p->in_range && !attack_in_range(p->actor, p->target);
@@ -9376,7 +9380,7 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
             /* The current-position hit chance is only meaningful once in range. */
             if (!needs_path) p->chance = effectiveness < 0 || !p->in_range || p->blocked ? 0 : effectiveness;
         } else p->blocked = refused;
-        p->reachable = p->in_range && !p->blocked;
+        p->reachable = thrown || (p->in_range && !p->blocked);
     } else if (p->target) {
         /* Using or picking up: the approach is spent too. */
         bool item = obj_type_is_item(target_type);
@@ -9403,10 +9407,21 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
         }
     }
     if (through && p->location == from) return false;
+    /* Getting up (AGbeginGetUpAnim) comes before a walk, a spell and an attack, but not before a throw
+     * or before something within reach. */
+    if (critter_is_prone(p->actor)) {
+        int64_t held = item_wield_get(p->actor, ITEM_INV_LOC_WEAPON);
+        bool strikes = p->kind == 1 && intgame_weapon_aims(held) && !modern_equipped_throw(held);
+        if (strikes || p->kind == 2 || p->count > 1) p->rise = 5;
+        p->cost += p->rise;
+    }
     int steps = p->count > 0 ? p->count - 1 : 0;
     int action_cost = p->cost - steps * p->step_cost;
     p->fatigue = false;
     p->affordable = p->reachable && p->resources
         && combat_plan_affordable(p->actor, steps, p->step_cost, action_cost, &p->fatigue);
+    /* Fatigue pays for the last point only, so getting up must leave one for what comes last. */
+    if (p->rise && combat_action_points_get() <= p->cost - (action_cost > p->rise ? action_cost - p->rise : p->step_cost))
+        p->affordable = p->fatigue = false;
     return true;
 }

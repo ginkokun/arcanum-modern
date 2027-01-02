@@ -133,7 +133,7 @@ static void draw_combat_points(int64_t actor,bool ready)
     if(refused) {
         snprintf(text,sizeof(text),"(%d)",cost);
         combat_text(2,text,right,1,MUTED,1);
-    } else if(quoted) {
+    } else if(quoted && cost>0) {
         bool over=cost>points;
         snprintf(text,sizeof(text),"−%d",cost);
         combat_text(2,text,(SDL_FRect){right.x,right.y,46,right.h},2,over?POINTS_MISSING:POINTS_SPENT,1);
@@ -150,7 +150,7 @@ static void draw_combat_cost(const ModernCombatPreview* p)
 {
     const char* reason=hud_hidden?combat_reason():NULL;
     bool refused=combat_refused();
-    if((refused && !reason) || (!refused && p->cost<=0) || (hud_region(mouse_x,mouse_y) && !pad_target_locked()))return;
+    if((refused && !reason) || (!refused && p->cost<=0 && p->kind!=1) || (hud_region(mouse_x,mouse_y) && !pad_target_locked()))return;
     char text[800]="";
     if(!refused)snprintf(text,sizeof(text),"%s%d %s",p->count>1?"~":"",p->cost,tactical_text(TC_AP));
     if(hud_hidden && !refused && p->chance>=0)
